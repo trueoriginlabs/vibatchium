@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html><head><title>Captcha challenge fixture</title></head>
+<body>
+<button id="go" onclick="document.getElementById('out').textContent='clicked'">Go</button>
+<p id="out"></p>
+<!-- An open reCAPTCHA image challenge: the bframe covers the page. -->
+<div style="position:fixed;top:0;left:0;z-index:2000000000;">
+  <iframe title="recaptcha challenge expires in two minutes"
+          src="blank.html?k=/recaptcha/api2/bframe" width="400" height="580"
+          style="border:0;background:#fff"></iframe>
+</div>
+</body></html>

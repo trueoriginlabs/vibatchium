@@ -46,6 +46,7 @@ from .paths import (
 )
 from . import ambient as _ambient
 from . import freeze as _freeze
+from . import captcha_gate as _captcha
 from .registry import (SessionEntry, SessionRegistry, current_session_ctx,
                        get_agent_session_idle_s, session_explicit_ctx)
 
@@ -760,7 +761,8 @@ class Daemon:
             # the caller sees the actionable text verbatim. SessionNotStarted so
             # wait_*/UNLOCKED_VERBS match click/fill; HeadedNoDisplayError so the
             # "use vb show" guidance isn't buried behind a type name.
-            if isinstance(exc, (SessionNotStarted, HeadedNoDisplayError)):
+            if isinstance(exc, (SessionNotStarted, HeadedNoDisplayError,
+                                _captcha.CaptchaPending)):
                 return {"id": req_id, "ok": False, "error": str(exc)}
             reason = explain_action_timeout(exc)
             if reason:
@@ -797,17 +799,14 @@ class Daemon:
         handler = self._handlers[cmd]
         if os.environ.get("VIBATCHIUM_SELF_HEAL", "1").lower() in (
                 "0", "false", "no", "off"):
-            async with entry.lock:
-                await _freeze.lift(entry)
-                return await handler(self, args)
+            async with _captcha.locked(entry, cmd, name) as waited:
+                return _captcha.annotate(await handler(self, args), waited)
         from .browser import is_crash_error, revive_page
-        async with entry.lock:
-            # 0.16.0: a parked (idle-frozen) session thaws before its verb
-            # runs — under the same lock, so the freezer can't re-apply
-            # mid-verb.
-            await _freeze.lift(entry)
+        # entry.lock, with the session thawed (0.16.0 idle-freeze) and no
+        # captcha challenge in the way of an input verb (captcha_gate).
+        async with _captcha.locked(entry, cmd, name) as waited:
             try:
-                return await handler(self, args)
+                return _captcha.annotate(await handler(self, args), waited)
             except Exception as exc:  # noqa: BLE001
                 if not is_crash_error(exc):
                     raise

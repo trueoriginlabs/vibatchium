@@ -307,6 +307,20 @@ X11/XWayland. Gotchas it removes (these burned earlier debugging):
   instead of Chromium exiting with a cryptic "Missing X server or $DISPLAY" and
   no pointer to the right command.
 
+**Captcha hand-off is automatic.** To drive a `vb show` window from the CLI,
+point at its socket: `XDG_RUNTIME_DIR=/run/user/$UID/vblogin-<name> vb --session
+<name> …`. When a captcha challenge is open there (reCAPTCHA/hCaptcha grid,
+Arkose, DataDome, a Cloudflare interstitial), input verbs (`click`, `fill`,
+`type`, `mouse`, `scroll`, …) **pause** until the human solves it, then run
+(the result has `captcha_waited`). Reads such as `screenshot` keep working
+meanwhile. After 75s (`VIBATCHIUM_CAPTCHA_WAIT_S`) the verb fails with "still
+showing": tell the human, then re-issue. On a headless daemon the same verbs
+fail with the `vb show` command (after a 10s grace for a Cloudflare/DataDome
+interstitial); `mouse` and `vision_click` stay allowed there. Don't work
+around it with `eval` clicks: they skip the hit test, so they do reach the
+page, but as untrusted synthetic events while the challenge is still
+unsolved.
+
 ## Multi-step interactive
 
 When `explore`/`research` aren't enough:
