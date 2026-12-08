@@ -6,6 +6,38 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+### fix: input verbs no longer fight an open captcha challenge
+
+On 2026-12-07 an agent filling a form in a `vb login` window clicked radio
+buttons while a reCAPTCHA image challenge was open. The challenge covered the
+page, so each click failed Playwright's hit test and retried for its full 30s,
+re-scrolling the target into view on every attempt: about 60 scroll-jumps per
+click, while a human was trying to solve the captcha in that window.
+
+Input verbs (`click`, `fill`, `type`, `keys`, `press`, `hover`, `focus`,
+`check`, `uncheck`, `select`, `upload`, `mouse`, `scroll`, `act`,
+`vision_click`, `vision_type`, `dismiss_banners`) now check for a visible
+challenge first: a reCAPTCHA or hCaptcha challenge frame, Arkose, a DataDome
+captcha, or a Cloudflare/PerimeterX challenge page (its title and its own
+challenge markup; a wall-like title alone doesn't count).
+
+- In a `vb show` / `vb login` window the verb pauses, touching nothing, and
+  runs once the challenge is gone. The result carries
+  `captcha_waited: {kind, waited_s}`. The wait holds no session lock, so
+  `screenshot`, `title` and other verbs keep working while the human solves
+  it. It is capped by `VIBATCHIUM_CAPTCHA_WAIT_S` (default 75s: with a verb's
+  own 30s timeout that stays under the client's 120s timeout, so a verb never
+  runs after its caller gave up); after that the verb fails with
+  "still showing … re-issue the command".
+- Anywhere else (no human to solve it) the verb fails with the `vb show`
+  hand-off command: at once for a captcha grid, after a 10s grace for a
+  Cloudflare or DataDome interstitial, which usually clears by itself.
+  `mouse` and `vision_click` are not gated there: raw coordinate input can't
+  retry-scroll, and it may be how the agent gets past a Turnstile checkbox.
+- The check gives up after 5s on a page too busy to answer, and the verb then
+  runs with its own timeout.
+- An unticked captcha checkbox doesn't count: it covers nothing.
+- `VIBATCHIUM_CAPTCHA_GATE=0` turns the gate off.
 ### perf: the default disk cache cap drops from 256 MB to 128 MB
 
 Chrome applies `--disk-cache-size` to the HTTP cache and the code cache

@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><title>Captcha closed fixture</title></head>
+<body>
+<button id="go" onclick="document.getElementById('out').textContent='clicked'">Go</button>
+<p id="out"></p>
+<!-- A closed reCAPTCHA challenge: parked off-screen and hidden, as Google does. -->
+<div style="visibility:hidden;position:absolute;top:-10000px;">
+  <iframe title="recaptcha challenge expires in two minutes"
+          src="blank.html?k=/recaptcha/api2/bframe" width="400" height="580"></iframe>
+</div>
+</body></html>
