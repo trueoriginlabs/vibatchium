@@ -6,6 +6,17 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+## [0.21.1] — 2026-12-08
+
+Input verbs now pause for a visible captcha challenge instead of clicking
+under it, and the default per-profile disk cache halves.
+
+**Behaviour changes:** in a `vb show` / `vb login` window an input verb waits
+up to 75s for a human to solve an open challenge; on a headless daemon it
+fails with the `vb show` hand-off instead of retrying for 30s
+(`VIBATCHIUM_CAPTCHA_GATE=0` restores the old behaviour). The disk cache cap
+default is 128 MB (`VIBATCHIUM_DISK_CACHE_MB=256` restores it).
+
 ### fix: input verbs no longer fight an open captcha challenge
 
 On 2026-12-07 an agent filling a form in a `vb login` window clicked radio
