@@ -755,7 +755,13 @@ class Daemon:
                         self._scan_pool, _safety.scan_response, cmd, snapshot, mode)
             return {"id": req_id, "ok": True, "result": result}
         except Exception as exc:  # noqa: BLE001
-            log.exception("handler %s failed (session=%s)", cmd, session_name)
+            if cmd == "fetch" and type(exc).__module__.startswith("curl_cffi."):
+                # The remote end failed (dead host, bad certificate, timeout),
+                # not the daemon. The caller gets the error either way.
+                log.warning("fetch failed (session=%s): %s: %s", session_name,
+                            type(exc).__name__, exc)
+            else:
+                log.exception("handler %s failed (session=%s)", cmd, session_name)
             from .handlers import HeadedNoDisplayError, SessionNotStarted
             # These carry a user-facing message that already matches the
             # dispatcher-level format — emit it bare (no `ClassName:` prefix) so

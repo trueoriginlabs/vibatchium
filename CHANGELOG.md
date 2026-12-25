@@ -38,6 +38,19 @@ refused. See `docs/explore-session-leak.md`.
   them orphans. It prints the close command for any up over a day.
 - A client that disconnects before its reply no longer logs a traceback.
 
+### fix: a shared daemon that stays off the desktop, and a quieter log
+
+- After a shutdown, whichever client called first started the shared daemon with its
+  own environment. If that was a desktop terminal, any caller could then open windows
+  there. `touch ~/.config/vibatchium/daemon-no-display` makes the primary daemon start
+  without a display whoever starts it. Nothing changes without the file, and `vb show`
+  and isolated daemons ignore it.
+- Closing a session no longer tries to reopen its last tab, which failed and logged
+  "last-page revive failed" on nearly every explore.
+- `vb fetch` of a dead host, a bad certificate or a timeout logs one warning line, not
+  a daemon error with a traceback.
+- The test suite removes its temp dirs. Each run used to leave about 20 MB in `/tmp`.
+
 ## [0.21.1] — 2026-12-08
 
 Input verbs now pause for a visible captcha challenge instead of clicking

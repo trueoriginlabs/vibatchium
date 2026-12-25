@@ -324,6 +324,8 @@ class BrowserSession:
     # can await it and reuse its fresh page instead of opening a second one.
     _reviving: bool = False
     _revive_task: object = None
+    # Set by close_session: the pages it closes must not be revived.
+    _closing: bool = False
     # 0.19.4: the browser-level CDP session of the file: load guard
     # (daemon/file_guard.py), or None if it couldn't be armed.
     file_guard: object = None
@@ -511,9 +513,10 @@ def _schedule_revive(session: BrowserSession) -> None:
     Guarded by ``session._reviving`` so a burst of close events opens exactly
     one replacement page. Best-effort: any failure (e.g. context already dead)
     is logged, not raised — the next session verb will trigger the dispatch-
-    level recovery if the session is genuinely gone.
+    level recovery if the session is genuinely gone. A session that is being
+    closed is left alone.
     """
-    if session._reviving:
+    if session._reviving or session._closing:
         return
     session._reviving = True
 
@@ -829,6 +832,7 @@ async def attach_session(cdp_url: str, *, pw: Playwright | None = None) -> Brows
 
 async def close_session(session: BrowserSession) -> None:
     log.info("closing session mode=%s owns_pw=%s", session.mode, session.owns_pw)
+    session._closing = True
     # 0.8.0: explicitly detach a live console-capture CDP session so its
     # Log/Runtime domains are reverted. Matters most in ATTACH mode, where we
     # neither context.close() nor pw.stop() the user's foreign Chrome — without

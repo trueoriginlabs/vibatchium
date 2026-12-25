@@ -301,6 +301,9 @@ X11/XWayland. Gotchas it removes (these burned earlier debugging):
 - A Chrome killed earlier leaves a stale `SingletonLock` in the profile that
   silently blocks a headed relaunch; `vb login` clears it (only if its owner is
   dead / on another host).
+- The shared daemon gets its environment from whichever client starts it. To keep
+  it display-less on a shared box no matter who that is, the operator runs
+  `touch ~/.config/vibatchium/daemon-no-display`. `vb show` still works.
 - If you ignore the above and run `vb start --headed` against a display-less
   daemon anyway, `start` now **refuses before the doomed launch** with a clear
   error (`cannot launch headed: this daemon has no DISPLAY … use vb show …`) —

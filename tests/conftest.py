@@ -6,8 +6,10 @@ from a clean state.
 """
 from __future__ import annotations
 
+import atexit
 import http.server
 import os
+import shutil
 import socketserver
 import tempfile
 import threading
@@ -28,7 +30,15 @@ from pathlib import Path
 # un-pinned headless GPU session flips Intel→NVIDIA and the de-twin test
 # breaks. Linking wayland/dbus/etc. back preserves graphics behavior while the
 # vibatchium socket namespace stays private.
-_iso_rt = tempfile.mkdtemp(prefix="vbtest-rt-")
+def _run_dir(name: str) -> str:
+    """A temp dir for this run, removed when pytest exits. rmtree unlinks the
+    symlinks into the real runtime dir below; it does not follow them."""
+    d = tempfile.mkdtemp(prefix=f"vbtest-{name}-")
+    atexit.register(shutil.rmtree, d, ignore_errors=True)
+    return d
+
+
+_iso_rt = _run_dir("rt")
 _real_rt = os.environ.get("XDG_RUNTIME_DIR")
 if _real_rt and os.path.isdir(_real_rt):
     for _ent in os.listdir(_real_rt):
@@ -39,7 +49,7 @@ if _real_rt and os.path.isdir(_real_rt):
             except OSError:
                 pass
 os.environ["XDG_RUNTIME_DIR"] = _iso_rt
-os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="vbtest-st-")
+os.environ["XDG_STATE_HOME"] = _run_dir("st")
 
 # The default session's Chrome profile. Per-RUN, not a fixed /tmp path: Chrome
 # takes a ProcessSingleton lock on the profile dir, so two suites running at
@@ -48,14 +58,14 @@ os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="vbtest-st-")
 # HOME, XDG_RUNTIME_DIR and XDG_STATE_HOME were all isolated. Isolating those
 # three is NOT sufficient; the profile path has to move too.
 os.environ.setdefault("VIBATCHIUM_TEST_PROFILE",
-                      tempfile.mkdtemp(prefix="vbtest-prof-"))
+                      _run_dir("prof"))
 
 # An operator's recorded swipe library (~/.config/vibatchium/gestures.json) would
 # turn every humanized and ambient wheel in the suite into a replay of it. Point
 # the in-process code and the test daemon at a file that doesn't exist, so the
 # suite pins the no-library behaviour; tests that want a library set their own.
 os.environ["VIBATCHIUM_GESTURES"] = os.path.join(
-    tempfile.mkdtemp(prefix="vbtest-gest-"), "gestures.json")
+    _run_dir("gest"), "gestures.json")
 
 # Vault isolation MUST run BEFORE any vibatchium import (same as SOCK_PATH above):
 # secrets.py freezes VAULT_PATH from this env at import time, and the fixed test key
@@ -68,12 +78,12 @@ os.environ["VIBATCHIUM_GESTURES"] = os.path.join(
 import base64 as _b64
 os.environ["VIBATCHIUM_SECRETS_KEY"] = _b64.b64encode(b"\x02" * 32).decode()
 os.environ["VIBATCHIUM_VAULT_PATH"] = str(
-    Path(tempfile.mkdtemp(prefix="vbtest-vault-")) / "secrets.enc"
+    Path(_run_dir("vault")) / "secrets.enc"
 )
 
 import pytest
 
-from vibatchium.client import call, daemon_is_running, spawn_daemon
+from vibatchium.client import _lock_holder_pid, call, daemon_is_running, spawn_daemon
 
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -108,6 +118,10 @@ def _daemon_lifecycle():
         call("shutdown")
     except Exception:  # noqa: BLE001
         pass
+    # It still writes its log while it exits; the run dirs go after that.
+    deadline = time.time() + 15
+    while _lock_holder_pid() is not None and time.time() < deadline:
+        time.sleep(0.1)
 
 
 @pytest.fixture(scope="session")
