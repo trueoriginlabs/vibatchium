@@ -34,7 +34,7 @@ Holes 2 and 3 leave no traces on your machine. A new password closes hole 2. Aft
    vb show --close NAME        # close each of them first
    vb update
    vb install --skip-chrome    # if it says "lane:fetch: unavailable", run the command it prints
-   vb shutdown                 # vb starts again by itself with the next command
+   vb shutdown                 # vb starts again by itself with the next command that opens a page
    vb daemon reap --all        # only if you use private daemons (`--isolated`)
    ```
    If your Chrome is version 147 or older, update that too.
