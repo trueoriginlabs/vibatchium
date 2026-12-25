@@ -13,9 +13,13 @@ Public API:
 """
 from __future__ import annotations
 
+import asyncio
 import difflib
 import re
 from dataclasses import dataclass, field
+
+from . import secret_guard as _guard
+from .settle import bounded
 
 
 REF_RE = re.compile(r"\[ref=((?:f\d+)?e\d+)\]")  # f1e5 = element e5 in the page's frame 1
@@ -58,10 +62,88 @@ class Snapshot:
         return {"url": self.url, "yaml": self.text(indent=True), "refs": self.refs}
 
 
-async def take_snapshot(page, depth: int | None = None) -> Snapshot:
+# ─── vault secrets ────────────────────────────────────────────────────────
+#
+# The pixel mask hides a filled secret from screenshots, but an ARIA snapshot
+# prints a field's value inline. It is stripped here, where snapshots are made:
+# they are also kept (`diff_map` prints the old one after the page has moved on)
+# and sent to a model (`observe --llm`).
+
+_SECRET_VALUES_JS = """() => {
+  const out = [];
+  const walk = (root) => {
+    for (const el of root.querySelectorAll('[data-vb-secret]')) {
+      if (el.value) out.push(el.value);
+    }
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(document);
+  return out;
+}"""
+_REF_MARK_RE = re.compile(r"(\[ref=[^\]]*\])")
+_JS_SPACE_RE = re.compile("[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+")
+_YAML_ESCAPES = {"\\": "\\\\", '"': '\\"', "\b": "\\b", "\f": "\\f",
+                 "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
+class SecretsUnchecked(RuntimeError):
+    """A frame that may hold a vault secret did not say which values to strip."""
+
+
+def _frames_under(surface) -> list:
+    """Every frame a snapshot of `surface` (a page or a frame) can include."""
+    if hasattr(surface, "frames"):
+        return list(surface.frames)
+    out = [surface]
+    for child in getattr(surface, "child_frames", []):
+        out += _frames_under(child)
+    return out
+
+
+def _as_shown(value: str) -> set[str]:
+    """The forms `value` can take in a snapshot. Playwright drops zero-width spaces and
+    soft hyphens, collapses whitespace, then escapes (yamlEscapeValueIfNeeded)."""
+    bare = value.replace("\u200b", "").replace("\u00ad", "")
+    forms = {value, _JS_SPACE_RE.sub(" ", bare).strip()}
+    return forms | {re.sub(r'[\\"\x00-\x1f\x7f-\x9f]', lambda m: _YAML_ESCAPES.get(
+        m[0], f"\\x{ord(m[0]):02x}"), f) for f in forms}
+
+
+async def _secret_forms(surface, strict: bool) -> list[str]:
+    """What to strip from a snapshot of `surface`, longest first: one value may contain
+    another. Every frame is asked, because what we remember of a fill dies with the
+    session while an attached Chrome keeps the filled field."""
+    page = getattr(surface, "page", surface)
+    frames = _frames_under(surface)
+    must = [strict or _guard.may_hold_secret(page, f) for f in frames]
+    found = await asyncio.gather(
+        *(bounded(f.evaluate(_SECRET_VALUES_JS), "secret lookup", 10 if m else 3)
+          for f, m in zip(frames, must, strict=True)), return_exceptions=True)
+    for res, m in zip(found, must, strict=True):
+        if m and isinstance(res, Exception):
+            raise SecretsUnchecked(
+                f"this page could not be checked for vault secrets, so its text is "
+                f"withheld; try again ({res})") from res
+    forms = {f for res in found if isinstance(res, list) for v in res for f in _as_shown(v)}
+    return sorted(filter(None, forms), key=len, reverse=True)
+
+
+async def take_snapshot(page, depth: int | None = None, *, strict: bool = False) -> Snapshot:
+    """`strict`: raise SecretsUnchecked if any frame at all could not be checked, not
+    only one we know we filled. For text that leaves this machine."""
+    # Asked first: a reload after the snapshot would take the answer with it.
+    secrets = await _secret_forms(page, strict)
     # A Frame has no aria_snapshot of its own; its <body> locator does.
     surface = page if hasattr(page, "aria_snapshot") else page.locator("body")
     raw = await surface.aria_snapshot(mode="ai", depth=depth)
+    if secrets:
+        parts = _REF_MARK_RE.split(raw)         # a short secret must not break a ref
+        for n in range(0, len(parts), 2):
+            for s in secrets:
+                parts[n] = parts[n].replace(s, "«secret»")
+        raw = "".join(parts)
     refs = REF_RE.findall(raw)
     return Snapshot(url=page.url, raw_yaml=raw, refs=refs)
 

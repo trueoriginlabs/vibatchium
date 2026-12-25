@@ -41,9 +41,9 @@ _STILL_JS = """(s) => {
 }"""
 
 
-# With a 75s captcha wait before it, still under the clients' 120s: the caller
-# must hear that the input may yet land.
-INPUT_TIMEOUT_S = 40.0
+# A captcha wait (75s) and its probes can come first, and the clients hang up at
+# 120s: the caller must hear that the input may yet land.
+INPUT_TIMEOUT_S = 30.0
 
 
 async def bounded(call, what: str, timeout_s: float | None = PAGE_CALL_TIMEOUT_S,

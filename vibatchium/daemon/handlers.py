@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import json
 import logging
 import os
 import shlex
@@ -318,70 +317,6 @@ _UNMASK_JS = """el => {
   }
 }"""
 
-# The pixel mask (-webkit-text-security) hides a secret from SCREENSHOTS, but the DOM
-# value is untouched (so the form still submits) and the accessibility snapshot renders
-# it inline — so `map`/`diff_map` text would carry the plaintext secret straight into the
-# tool response / model. This pulls the live value of every masked field so we can strip
-# it from any snapshot/diff text before it egresses (0.16.3 masked pixels only).
-_SECRET_VALUES_JS = """() => {
-  const out = [];
-  const walk = (root) => {
-    for (const el of root.querySelectorAll('[data-vb-secret]')) {
-      if (el.value) out.push(el.value);
-    }
-    for (const el of root.querySelectorAll('*')) {
-      if (el.shadowRoot) walk(el.shadowRoot);
-    }
-  };
-  walk(document);
-  return out;
-}"""
-
-
-def _frames_under(surface) -> list:
-    """Every frame a snapshot of `surface` (a page or a frame) can include."""
-    if hasattr(surface, "frames"):
-        return list(surface.frames)
-    out = [surface]
-    for child in getattr(surface, "child_frames", []):
-        out += _frames_under(child)
-    return out
-
-
-def _as_shown(value: str) -> set[str]:
-    """The forms `value` can take in a snapshot, which collapses whitespace and
-    escapes quotes and backslashes."""
-    forms = {value, " ".join(value.split())}
-    return forms | {json.dumps(f, ensure_ascii=False)[1:-1] for f in forms}
-
-
-async def _redact_secret_values(entry, surface, text: str) -> str:
-    """Strip any masked-secret VALUE out of snapshot/diff text before it leaves the
-    daemon. Targeted (only `data-vb-secret` field values), so non-secret input values in
-    `map` are unaffected.
-
-    Every frame is always asked: what we remember of a fill dies with the session, but
-    an attached Chrome keeps the filled field. If a frame that may hold a secret does
-    not answer, this raises, because the text may hold a value we could not look up."""
-    if not text:
-        return text
-    page = getattr(surface, "page", surface)
-    frames = _frames_under(surface)
-    risky = [_secret_guard.may_hold_secret(entry, page, f) for f in frames]
-    found = await asyncio.gather(
-        *(bounded(f.evaluate(_SECRET_VALUES_JS), "secret redaction", 10 if r else 3)
-          for f, r in zip(frames, risky, strict=True)), return_exceptions=True)
-    failed = next((res for res, r in zip(found, risky, strict=True) if r and isinstance(res, Exception)), None)
-    if failed is not None:
-        raise RuntimeError(
-            f"a vault secret was filled in this session and the page could not be "
-            f"checked for it, so its text is withheld; try again ({failed})") from failed
-    forms = {f for res in found if isinstance(res, list) for v in res for f in _as_shown(v)}
-    for f in sorted(filter(None, forms), key=len, reverse=True):    # one may contain another
-        text = text.replace(f, "«secret»")
-    return text
-
-
 async def _mask_secret_render(loc):
     """Hide a just-filled secret from every screenshot path. Returns the
     outcome ('masked' | 'password' | 'failed' | 'error') — never the value."""
@@ -661,6 +596,7 @@ async def _fill_secret(args, loc, entry=None):
         # BEFORE writing, so even a half-finished fill is covered.
         if entry is not None:
             entry.flags["secret_filled"] = True
+        _guard.mark_frame(page, frame)
 
         async def _scrub_all():
             # The value may be in the pinned node or in whatever the locator
@@ -3279,7 +3215,7 @@ def register_all(daemon) -> None:
         return {
             "url": snap.url,
             "count": len(snap.refs),
-            "text": await _redact_secret_values(d.registry.get(current_session_ctx.get()), surface, text),
+            "text": text,
         }
 
     @daemon.handler("diff_map")
@@ -3290,8 +3226,7 @@ def register_all(daemon) -> None:
         new = await elements.take_snapshot(surface)
         d._prev_snapshot = prev
         d._snapshot = new
-        return {"text": await _redact_secret_values(
-            d.registry.get(current_session_ctx.get()), surface, elements.diff(prev, new))}
+        return {"text": elements.diff(prev, new)}
 
     @daemon.handler("click")
     async def _click(d, args):

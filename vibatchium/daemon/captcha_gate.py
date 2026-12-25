@@ -15,7 +15,7 @@ first. When a challenge is showing:
   wait happens with ``entry.lock`` RELEASED, so reads (``screenshot``,
   ``title``…) keep working and a second queued verb waits its own budget
   rather than the first one's plus its own. The wait is bounded by
-  ``VIBATCHIUM_CAPTCHA_WAIT_S`` (default 75 s: with a verb's own 30-40 s timeout
+  ``VIBATCHIUM_CAPTCHA_WAIT_S`` (default 75 s: with a verb's own 30 s timeout
   that stays under the client's 120 s socket timeout, so a verb never runs
   after its caller gave up); past it the verb fails with ``CaptchaPending``
   and the caller re-issues once the human is done;

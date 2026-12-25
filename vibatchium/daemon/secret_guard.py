@@ -56,6 +56,8 @@ _TAINT: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _CDP: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 # page -> [ElementHandle] of fields we filled from the vault
 _FILLED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# page -> {frames a vault secret was ever written into}
+_HELD_IN: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 # browser context -> {serialized origin a fulfill rule answered a request for}
 _FULFILLED_ORIGINS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _SW_STORAGE = "service_workers,cache_storage"
@@ -338,13 +340,15 @@ async def track_secret_field(page, handle, frame=None) -> bool:
     return True
 
 
-def may_hold_secret(entry, page, frame) -> bool:
-    """Whether `frame` may hold a value we filled. With no record for the page (a fill
-    that failed halfway), the session's own flag decides."""
-    tracked = _FILLED.get(page)
-    if tracked is None:
-        return bool(entry is not None and entry.flags.get("secret_filled"))
-    return any(f is None or f is frame for _h, f, _token in tracked)
+def mark_frame(page, frame) -> None:
+    """Record, before the write, that `frame` may hold a vault secret from now on.
+    Kept for as long as the page lives: unlike _FILLED it is never trimmed, and it
+    covers a fill that fails halfway."""
+    _HELD_IN.setdefault(page, weakref.WeakSet()).add(frame)
+
+
+def may_hold_secret(page, frame) -> bool:
+    return frame in _HELD_IN.get(page, ())
 
 
 async def _same_document(frame, token) -> bool | None:

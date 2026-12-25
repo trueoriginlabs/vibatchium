@@ -36,9 +36,11 @@ refused. See `docs/explore-session-leak.md`.
   returned with `screenshot_error`.
 - Vault secrets could leak in page snapshots. `map` and `diff_map` missed a secret
   inside an iframe or a shadow root, and one with a quote, a backslash or repeated
-  spaces. If the check for secrets failed, for example during a reload, the text came
-  back unredacted; now the verb fails instead. `observe --llm` sent the snapshot to the
-  model API without any redaction.
+  spaces. `diff_map` printed a secret after its page had moved on. `observe --llm` sent
+  the snapshot to the model API with no redaction. Snapshots are now redacted as they
+  are taken. If a frame that this session filled can't be checked, the verb fails
+  instead of returning the text; `observe --llm` plans without the model if any frame
+  can't be.
 - `vb daemon list` shows uptime and names `vb show` daemons instead of calling
   them orphans. It prints the close command for any up over a day.
 - A client that disconnects before its reply no longer logs a traceback.

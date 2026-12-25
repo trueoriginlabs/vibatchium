@@ -432,7 +432,15 @@ async def observe(page, intent: str, *, use_llm: bool = False,
     the snapshot-specific @eN ref, and falls back to re-observe if the
     durable selector fails (the page changed).
     """
-    snap = await elements.take_snapshot(page)
+    snap = None
+    if use_llm:
+        try:
+            snap = await elements.take_snapshot(page, strict=True)
+        except elements.SecretsUnchecked as exc:
+            log.warning("observe: planning without the model: %s", exc)
+            use_llm = False
+    if snap is None:
+        snap = await elements.take_snapshot(page)
     yaml_text = snap.text(indent=True)
     url = page.url
 
@@ -448,12 +456,7 @@ async def observe(page, intent: str, *, use_llm: bool = False,
     plan: list[dict] = []
     source = "heuristic"
     if use_llm:
-        from .handlers import _redact_secret_values
-        try:
-            llm = await llm_plan(intent, url, await _redact_secret_values(None, page, yaml_text))
-        except RuntimeError as exc:     # it may hold a vault secret: nothing is sent
-            log.warning("observe: planning without the model: %s", exc)
-            llm = None
+        llm = await llm_plan(intent, url, yaml_text)
         if llm:
             plan = llm
             source = "llm"
