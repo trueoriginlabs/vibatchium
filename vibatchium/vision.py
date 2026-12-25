@@ -43,6 +43,8 @@ import time
 from collections import deque
 from pathlib import Path
 
+from .daemon.settle import bounded
+
 log = logging.getLogger("vibatchium.vision")
 
 
@@ -354,14 +356,14 @@ async def find_element(page, intent: str, *,
     if cache_log is not None:
         check_rate_limit(cache_log, max_per_minute=max_per_minute)
 
-    screenshot_bytes = await page.screenshot(type='png')
+    screenshot_bytes = await bounded(page.screenshot(type='png'), "screenshot", 35)
 
     # Try cache
     if use_cache:
         cached = cache_get(screenshot_bytes, intent)
         if cached and cached.get("confidence", 0) >= min_confidence:
             try:
-                dpr = await page.evaluate("() => window.devicePixelRatio || 1")
+                dpr = await bounded(page.evaluate("() => window.devicePixelRatio || 1"), "pixel ratio")
             except Exception:  # noqa: BLE001
                 dpr = 1
             return {
@@ -397,7 +399,7 @@ async def find_element(page, intent: str, *,
         "rationale": result.get("rationale", ""),
     })
     try:
-        dpr = await page.evaluate("() => window.devicePixelRatio || 1")
+        dpr = await bounded(page.evaluate("() => window.devicePixelRatio || 1"), "pixel ratio")
     except Exception:  # noqa: BLE001
         dpr = 1
     return {

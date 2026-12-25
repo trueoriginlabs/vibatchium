@@ -20,13 +20,14 @@ from . import elements
 from . import freeze as _freeze
 from . import lease as _lease
 from . import secret_guard as _secret_guard
-from .settle import RequestWatch, wait_settled
+from .settle import RequestWatch, bounded, wait_settled
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, PROFILES_DIR, get_active_session_name,
     list_session_names, secure_mkdir, secure_write, session_dir,
     set_active_session_name, validate_name, validate_session_ref,
 )
-from .registry import (current_session_ctx, get_explore_queue_s, get_max_ephemeral,
+from .registry import (current_session_ctx, get_explore_queue_s,
+                       get_explore_timeout_s, get_max_ephemeral,
                        SessionLimitError,
                        session_explicit_ctx)
 
@@ -212,7 +213,14 @@ async def _frameset_children(surface) -> list:
     """The child frames if this document is a frameset, else []. A frameset page
     has no <body>, so its text only exists in its frames."""
     frame = getattr(surface, "main_frame", surface)
-    if not await frame.locator("frameset").count():
+    try:
+        if not await bounded(frame.locator("frameset").count(), "frameset check", 5):
+            return []
+    except Exception as exc:  # noqa: BLE001
+        # Unanswered, or the document navigated away under us. Framesets are
+        # rare: read it as a normal page, which has a timeout and waits for the
+        # new document. A closed page fails there with the same error.
+        log.debug("frameset check failed: %s", exc)
         return []
     return [f for f in frame.child_frames if not f.is_detached()]
 
@@ -322,17 +330,19 @@ _SECRET_VALUES_JS = """() => {
 }"""
 
 
-async def _redact_secret_values(surface, text: str) -> str:
+async def _redact_secret_values(entry, surface, text: str) -> str:
     """Strip any masked-secret VALUE out of snapshot/diff text before it leaves the
     daemon. Targeted (only `data-vb-secret` field values), so non-secret input values in
-    `map` are unaffected. Best-effort: if the surface can't be evaluated we return the
-    text unchanged (the pixel mask still covers every screenshot path)."""
-    if not text:
+    `map` are unaffected. Free when the session never filled a secret. When it did,
+    a failed lookup raises: the text may hold a value we could not look up."""
+    if not text or entry is None or not entry.flags.get("secret_filled"):
         return text
     try:
-        vals = await surface.evaluate(_SECRET_VALUES_JS)
-    except Exception:  # noqa: BLE001
-        return text
+        vals = await bounded(surface.evaluate(_SECRET_VALUES_JS), "secret redaction", 30)
+    except Exception as exc:
+        raise RuntimeError(
+            f"a vault secret was filled in this session and the page could not be "
+            f"checked for it, so its text is withheld; try again ({exc})") from exc
     for v in vals or []:
         if v:
             text = text.replace(v, "«secret»")
@@ -343,7 +353,7 @@ async def _mask_secret_render(loc):
     """Hide a just-filled secret from every screenshot path. Returns the
     outcome ('masked' | 'password' | 'failed' | 'error') — never the value."""
     try:
-        return await loc.evaluate(_MASK_JS)
+        return await bounded(loc.evaluate(_MASK_JS), "secret mask")
     except Exception:  # noqa: BLE001
         # Masking is defence in depth; never fail the fill over it. The caller
         # sees the outcome in `render_masked` and can decide.
@@ -352,7 +362,7 @@ async def _mask_secret_render(loc):
 
 async def _unmask_secret_render(loc):
     try:
-        await loc.evaluate(_UNMASK_JS)
+        await bounded(loc.evaluate(_UNMASK_JS), "secret unmask", 35)
     except Exception:  # noqa: BLE001
         pass
 
@@ -371,7 +381,7 @@ async def _resolve_action_target(daemon, args):
     idx = args.get("index")
     if idx is not None:
         idx = int(idx)
-        n = await loc.count()
+        n = await bounded(loc.count(), "element count", 30)
         if idx < 0 or idx >= n:
             raise RuntimeError(
                 f"index {idx} out of range — {args['target']!r} matched {n} element(s) "
@@ -505,7 +515,7 @@ async def _secret_swap_guard(loc, handle, pre_origin) -> str | None:
     if now is None:
         return "the target no longer resolves after fill (field replaced)"
     try:
-        same = await handle.evaluate("(a, b) => a === b", now)
+        same = await bounded(handle.evaluate("(a, b) => a === b", now), "field check")
     except Exception:  # noqa: BLE001
         same = False
     finally:
@@ -1475,7 +1485,7 @@ def register_all(daemon) -> None:
                 try:
                     await page.goto("https://api.ipify.org?format=json",
                                      timeout=10_000, wait_until="domcontentloaded")
-                    body = await page.evaluate("() => document.body.innerText")
+                    body = await bounded(page.evaluate("() => document.body.innerText"), "exit IP")
                     import json as _json
                     parsed = _json.loads(body)
                     out["exit_ip"] = parsed.get("ip")
@@ -1554,9 +1564,9 @@ def register_all(daemon) -> None:
                     # mutate_lock and entry.lock and wedge the whole daemon
                     # (session_close, another registry verb, would block too).
                     await _freeze.lift(entry)
-                    live = await entry.session.page.evaluate(
+                    live = await bounded(entry.session.page.evaluate(
                         "() => ({tz: Intl.DateTimeFormat().resolvedOptions().timeZone,"
-                        " offset: new Date().getTimezoneOffset()})")
+                        " offset: new Date().getTimezoneOffset()})"), "timezone probe")
                 out["browser_timezone"] = live.get("tz")
                 out["browser_utc_offset_min"] = live.get("offset")
             except Exception as exc:  # noqa: BLE001
@@ -1650,7 +1660,7 @@ def register_all(daemon) -> None:
                     # this (untimed) evaluate forever under both locks. See
                     # geo_info.
                     await _freeze.lift(entry)
-                    r = await entry.session.page.evaluate(WEBGL_PROBE)
+                    r = await bounded(entry.session.page.evaluate(WEBGL_PROBE), "WebGL probe")
                 out["renderer"] = r.get("renderer")
                 out["renderer_vendor"] = r.get("vendor")
                 out["renderer_is_real"] = renderer_is_real(r.get("renderer"))
@@ -1755,11 +1765,11 @@ def register_all(daemon) -> None:
             if p.is_closed():
                 continue
             try:
-                title = await p.title()
+                title = await bounded(p.title(), "tab title")
             except Exception:  # noqa: BLE001
                 title = ""
             try:
-                scroll_y = await p.evaluate("() => window.scrollY")
+                scroll_y = await bounded(p.evaluate("() => window.scrollY"), "scroll position")
             except Exception:  # noqa: BLE001
                 scroll_y = 0
             tabs.append({"url": p.url, "title": title, "scroll_y": scroll_y})
@@ -1848,7 +1858,9 @@ def register_all(daemon) -> None:
                 await first.goto(tabs[0]["url"], wait_until="domcontentloaded",
                                   timeout=30_000)
                 if tabs[0].get("scroll_y"):
-                    await first.evaluate(f"() => window.scrollTo(0, {int(tabs[0]['scroll_y'])})")
+                    await bounded(
+                        first.evaluate(f"() => window.scrollTo(0, {int(tabs[0]['scroll_y'])})"),
+                        "scroll restore")
             except Exception:  # noqa: BLE001
                 pass
             # Open additional tabs
@@ -1858,7 +1870,9 @@ def register_all(daemon) -> None:
                     await np.goto(tab["url"], wait_until="domcontentloaded",
                                    timeout=30_000)
                     if tab.get("scroll_y"):
-                        await np.evaluate(f"() => window.scrollTo(0, {int(tab['scroll_y'])})")
+                        await bounded(
+                            np.evaluate(f"() => window.scrollTo(0, {int(tab['scroll_y'])})"),
+                            "scroll restore")
                 except Exception:  # noqa: BLE001
                     pass
 
@@ -2280,7 +2294,7 @@ def register_all(daemon) -> None:
         from . import backends as _backends
         wall = None
         try:
-            wall = _backends.is_walled(await s.page.title(), None)
+            wall = _backends.is_walled(await bounded(s.page.title(), "page title"), None)
         except Exception:  # noqa: BLE001
             wall = None
         allow_walled = bool(args.get("allow_walled", False))
@@ -2376,24 +2390,60 @@ def register_all(daemon) -> None:
                     "error": v.get("error"),
                     "elapsed_ms": int((_time.time() - t0) * 1000),
                 }
+        page: dict = {}     # what _read_page has so far, once it has the text
+
+        async def _run_body():
+            """`_read_page` with the two guards every explore needs. The session
+            must be running already: the deadline would otherwise cancel a
+            Chrome launch halfway and orphan the process."""
+            # The dispatcher marks the session it ROUTED to as in flight, which
+            # is never the minted one and is nothing at all for a cold pinned
+            # explore. Without this the idle-freezer SIGSTOPs the page mid-read.
+            entry = d.registry.peek(current_session_ctx.get())
+            limit = get_explore_timeout_s()
+            if limit:
+                # Queueing and a slow launch already used part of the client's
+                # 240s. Answer before it hangs up, but leave time to load a page.
+                limit = min(limit, max(30.0, 225.0 - (_time.time() - t0)))
+            if entry is not None:
+                entry.inflight += 1
+            try:
+                async with asyncio.timeout(limit or None) as clock:
+                    return await _read_page()
+            except TimeoutError:
+                if not clock.expired():
+                    raise       # an inner call's own timeout; its message is better
+                log.warning("explore gave up after %.0fs session=%s url=%s",
+                            limit, current_session_ctx.get(), url)
+                if page:        # only the optional screenshot was still missing
+                    page["screenshot_error"] = f"gave up after {limit:g}s"
+                    return page
+                raise TimeoutError(
+                    f"explore gave up on {url} after {limit:g}s: the page never "
+                    f"finished loading or reading") from None
+            finally:
+                if entry is not None:
+                    entry.inflight -= 1
+
         # 0.7.0: the inner go → text → screenshot sequence, run under whatever
         # session the contextvar currently names.
-        async def _run_body():
+        async def _read_page():
             go_res = await d._handlers["go"](d, {"url": url})
             text_res = await d._handlers["text"](d, {})
             text = (text_res.get("text", "") if isinstance(text_res, dict)
                     else str(text_res))
-            body = {
+            body = page
+            body.update({
                 "url": go_res.get("url", url),
                 "title": go_res.get("title"),
                 "status": go_res.get("status"),
                 "text": text,
                 "session": current_session_ctx.get(),
-            }
+            })
             if go_res.get("walled"):
                 body["walled"] = go_res["walled"]
                 body["advice"] = go_res.get("advice")
-            for key in ("blocked", "hint", "still_rendering"):
+            for key in ("blocked", "hint", "still_rendering", "title_error"):
                 if key in go_res:
                     body[key] = go_res[key]
             # Skills surfaced during the inner `go` (opt-in via VIBATCHIUM_SKILLS).
@@ -2425,6 +2475,7 @@ def register_all(daemon) -> None:
             return body
 
         async def _pinned_body():
+            await _autostart(d)
             out = await _run_body()
             out["closed"] = False
             # 0.18.13: say which lane ran. Pinning a session on explore is a
@@ -2573,23 +2624,9 @@ def register_all(daemon) -> None:
 
     # ─── navigation ───────────────────────────────────────────────────────
 
-    @daemon.handler("go")
-    async def _go(d, args):
-        """Navigate. Wave 5.4: detect Cloudflare/DataDome walls and surface
-        an advisory in the response so callers can switch backends.
-
-        Wave 7.7.5 ergonomic: if no session is running for the current
-        session-name, auto-spawn one (headless by default for `go`-first
-        callers — the assumption is they're using vibatchium for content
-        extraction, not visual debugging). Set VIBATCHIUM_NO_AUTO_START=1
-        to disable and require explicit `start` first.
-        """
-        from . import backends as _backends
-        # 0.19.4: a file: URL is a disk read (and a directory URL a listing) —
-        # judge it like any caller path; refuse view-source:/chrome:/… outright.
-        # Before the auto-start, so a refused URL never costs a Chrome.
-        fspolicy.check_nav_url(args.get("url"), verb="go")
-        # Wave 7.7.5: auto-start if no session present
+    async def _autostart(d) -> None:
+        """Start the current session if it isn't running (Wave 7.7.5), unless
+        VIBATCHIUM_NO_AUTO_START is set."""
         name = current_session_ctx.get()
         if (d.registry.get(name) is None
                 and os.environ.get("VIBATCHIUM_NO_AUTO_START", "0").lower()
@@ -2611,6 +2648,26 @@ def register_all(daemon) -> None:
             async with d.registry.mutate_lock:
                 if d.registry.get(name) is None:
                     await d._handlers["start"](d, {"headless": resolve_headless({})})
+
+    @daemon.handler("go")
+    async def _go(d, args):
+        """Navigate. Wave 5.4: detect Cloudflare/DataDome walls and surface
+        an advisory in the response so callers can switch backends.
+
+        Wave 7.7.5 ergonomic: if no session is running for the current
+        session-name, auto-spawn one (headless by default for `go`-first
+        callers — the assumption is they're using vibatchium for content
+        extraction, not visual debugging). Set VIBATCHIUM_NO_AUTO_START=1
+        to disable and require explicit `start` first.
+        """
+        from . import backends as _backends
+        # 0.19.4: a file: URL is a disk read (and a directory URL a listing) —
+        # judge it like any caller path; refuse view-source:/chrome:/… outright.
+        # Before the auto-start, so a refused URL never costs a Chrome.
+        fspolicy.check_nav_url(args.get("url"), verb="go")
+        # Wave 7.7.5: auto-start if no session present
+        name = current_session_ctx.get()
+        await _autostart(d)
         s = _need_session(d)
         url = args["url"]
         # Per-goal domain allowlist enforcement: while a goal owns this session
@@ -2659,8 +2716,20 @@ def register_all(daemon) -> None:
         _invalidate_snapshot(d)
         s.frame_ref = None
         status = resp.status if resp else None
-        title = await s.page.title()
-        out = {"url": s.page.url, "title": title, "status": status}
+        title = None
+        for _ in range(2):      # a reload can lose the first call but not the second
+            try:
+                title = await bounded(s.page.title(), "page title", 5)
+                break
+            except TimeoutError:
+                pass
+        # The navigation itself worked, so a missing title doesn't fail it. But a
+        # wall is recognised by its title, so say the page was not readable.
+        out = {"url": s.page.url, "title": title or "", "status": status}
+        if title is None:
+            out["title_error"] = ("the page did not answer, so its title is unknown "
+                                  "and a bot wall would not have been detected")
+        title = title or ""
         if settled is False:
             out["still_rendering"] = True
         if status in BLOCK_STATUSES:
@@ -2775,7 +2844,7 @@ def register_all(daemon) -> None:
     @daemon.handler("title")
     async def _title(d, args):
         s = _need_session(d)
-        return {"title": await s.page.title()}
+        return {"title": await bounded(s.page.title(), "page title", 30)}
 
     # ─── content extraction ───────────────────────────────────────────────
 
@@ -2914,7 +2983,7 @@ def register_all(daemon) -> None:
             out["url"] = url
             s = _need_session(d)
             try:
-                out["title"] = await s.target.title()
+                out["title"] = await bounded(s.target.title(), "page title")
             except Exception:  # noqa: BLE001
                 pass
         return out
@@ -3006,7 +3075,7 @@ def register_all(daemon) -> None:
     @daemon.handler("keys")
     async def _keys(d, args):
         s = _need_session(d)
-        await s.page.keyboard.press(args["keys"])
+        await bounded(s.page.keyboard.press(args["keys"]), "key press", 30)
         return {"pressed": args["keys"]}
 
     # ─── screenshot ───────────────────────────────────────────────────────
@@ -3074,7 +3143,7 @@ def register_all(daemon) -> None:
         device_h = None
         if budget is not None:
             try:
-                dims = await s.page.evaluate(
+                dims = await bounded(s.page.evaluate(
                     "() => ({"
                     "w: Math.max(document.documentElement.scrollWidth,"
                     " (document.body && document.body.scrollWidth) || 0,"
@@ -3082,7 +3151,7 @@ def register_all(daemon) -> None:
                     "h: Math.max(document.documentElement.scrollHeight,"
                     " (document.body && document.body.scrollHeight) || 0,"
                     " document.documentElement.clientHeight),"
-                    "dpr: window.devicePixelRatio || 1})")
+                    "dpr: window.devicePixelRatio || 1})"), "page size", 30)
                 _dpr = float(dims.get("dpr") or 1) or 1.0
                 _w_css = max(1, int(dims["w"]))
                 _h_css = max(1, int(dims["h"]))
@@ -3096,12 +3165,13 @@ def register_all(daemon) -> None:
             # full_page=True + clip captures the TOP `captured_h` DEVICE px of the
             # full page (below the fold), bounding both decode peaks. clip is in
             # CSS coords, so divide by dpr; Playwright re-applies the scale.
-            png = await s.page.screenshot(
+            png = await bounded(s.page.screenshot(
                 full_page=True,
-                clip={"x": 0, "y": 0, "width": _w_css, "height": captured_h / _dpr})
+                clip={"x": 0, "y": 0, "width": _w_css, "height": captured_h / _dpr}),
+                "screenshot", 35)
         else:
             captured_h = device_h
-            png = await s.page.screenshot(full_page=full_page)
+            png = await bounded(s.page.screenshot(full_page=full_page), "screenshot", 35)
 
         def _with_height_signal(out):
             # Never-silent rule: if we cut the page short, say so + report totals.
@@ -3171,7 +3241,7 @@ def register_all(daemon) -> None:
         return {
             "url": snap.url,
             "count": len(snap.refs),
-            "text": await _redact_secret_values(surface, text),
+            "text": await _redact_secret_values(d.registry.get(current_session_ctx.get()), surface, text),
         }
 
     @daemon.handler("diff_map")
@@ -3182,7 +3252,8 @@ def register_all(daemon) -> None:
         new = await elements.take_snapshot(surface)
         d._prev_snapshot = prev
         d._snapshot = new
-        return {"text": await _redact_secret_values(surface, elements.diff(prev, new))}
+        return {"text": await _redact_secret_values(
+            d.registry.get(current_session_ctx.get()), surface, elements.diff(prev, new))}
 
     @daemon.handler("click")
     async def _click(d, args):
@@ -3384,7 +3455,7 @@ def register_all(daemon) -> None:
             return {"scrolled_to": args["target"]}
         dx = int(args.get("dx", 0))
         dy = int(args.get("dy", 0))
-        await s.page.mouse.wheel(dx, dy)
+        await bounded(s.page.mouse.wheel(dx, dy), "scroll", 30)
         return {"scrolled": [dx, dy]}
 
     @daemon.handler("is")
@@ -3486,23 +3557,23 @@ def register_all(daemon) -> None:
                     continue
                 await page.goto(url, wait_until="domcontentloaded")
                 if ls:
-                    await page.evaluate(
+                    await bounded(page.evaluate(
                         """(items) => {
                             for (const {name, value} of items) {
                                 try { localStorage.setItem(name, value); } catch(e) {}
                             }
                         }""",
                         ls,
-                    )
+                    ), "localStorage restore", 30)
                 if ss:
-                    await page.evaluate(
+                    await bounded(page.evaluate(
                         """(items) => {
                             for (const {name, value} of items) {
                                 try { sessionStorage.setItem(name, value); } catch(e) {}
                             }
                         }""",
                         ss,
-                    )
+                    ), "sessionStorage restore", 30)
             # Restore caller's original URL if it was meaningful
             if original_url and original_url not in ("about:blank", ""):
                 await page.goto(original_url, wait_until="domcontentloaded")
@@ -3516,14 +3587,14 @@ def register_all(daemon) -> None:
                 for store_key, payload in (("localStorage", origin.get("localStorage") or []),
                                            ("sessionStorage", origin.get("sessionStorage") or [])):
                     if payload:
-                        await page.evaluate(
+                        await bounded(page.evaluate(
                             f"""(items) => {{
                                 for (const {{name, value}} of items) {{
                                     try {{ {store_key}.setItem(name, value); }} catch(e) {{}}
                                 }}
                             }}""",
                             payload,
-                        )
+                        ), "storage restore", 30)
 
         # Count what we actually restored
         ls_total = sum(len(o.get("localStorage") or []) for o in origins)
@@ -3588,7 +3659,9 @@ def register_all(daemon) -> None:
         timeout = int(args.get("timeout_ms", 30_000))
         await _secret_guard.guard_caller_js(
             d.registry.get(current_session_ctx.get()), "wait_fn", s.page)
-        await s.page.wait_for_function(expr, timeout=timeout)
+        # Playwright's own timeout normally fires first; it overruns on a stuck page.
+        await bounded(s.page.wait_for_function(expr, timeout=timeout),
+                      "wait_fn", timeout / 1000 + 2 if timeout > 0 else None)
         return {"satisfied": True}
 
     @daemon.handler("sleep")
@@ -3605,7 +3678,11 @@ def register_all(daemon) -> None:
         s = _need_session(d)
         out = []
         for i, p in enumerate(s.context.pages):
-            out.append({"index": i, "url": p.url, "title": await p.title(),
+            try:
+                title = await bounded(p.title(), "tab title", 3)
+            except TimeoutError:
+                title = ""      # one hung tab must not hide the others
+            out.append({"index": i, "url": p.url, "title": title,
                         "active": p is s.page})
         return {"pages": out}
 

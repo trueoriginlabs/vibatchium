@@ -20,6 +20,7 @@ from pathlib import Path
 from . import elements, observe as _observe_mod
 from . import secret_guard as _secret_guard
 from .registry import current_session_ctx as _session_ctx
+from .settle import bounded
 from .. import fspolicy
 
 
@@ -168,7 +169,7 @@ def register_extra(daemon) -> None:
         else:
             raise ValueError(f"unknown locator kind: {kind}")
 
-        count = await loc.count()
+        count = await bounded(loc.count(), "element count", 30)
         first_text = ""
         if count > 0:
             try:
@@ -183,7 +184,7 @@ def register_extra(daemon) -> None:
         surf = _surface(d)
         loc = elements.resolve_target(surf, getattr(d, "_snapshot", None),
                                       args["target"])
-        return {"count": await loc.count()}
+        return {"count": await bounded(loc.count(), "element count", 30)}
 
     @daemon.handler("content")
     async def _content(d, args):
@@ -307,11 +308,11 @@ def register_extra(daemon) -> None:
                 )
                 set_cursor(entry, new_cursor, s.page)
             else:
-                await m.click(x, y, button=button)
+                await bounded(m.click(x, y, button=button), f"mouse {action}", 30)
                 if track:
                     set_cursor(entry, (x, y), s.page)
         elif action == "dblclick":
-            await m.dblclick(x, y, button=button)
+            await bounded(m.dblclick(x, y, button=button), f"mouse {action}", 30)
             if amb_on:
                 set_cursor(entry, (x, y), s.page)
         elif action == "move":
@@ -320,17 +321,19 @@ def register_extra(daemon) -> None:
                 cursor = get_cursor(entry, s.page) if entry else None
                 await humanized_move(s.page, x, y, start=cursor)
             else:
-                await m.move(x, y, steps=int(args.get("steps", 1)))
+                await bounded(m.move(x, y, steps=int(args.get("steps", 1))),
+                              "mouse move", 60)
             if track:
                 set_cursor(entry, (x, y), s.page)
         elif action == "down":
-            await m.down(button=button)
             # A held button turns any pointer move into a drag/selection —
-            # ambient refuses to move while this is set.
+            # ambient refuses to move while this is set. Set it first: a press
+            # that times out may still land.
             if entry is not None:
                 entry.flags["_buttons_down"] = True
+            await bounded(m.down(button=button), "mouse down", 30)
         elif action == "up":
-            await m.up(button=button)
+            await bounded(m.up(button=button), f"mouse {action}", 30)
             if entry is not None:
                 entry.flags.pop("_buttons_down", None)
         elif action == "wheel":
@@ -352,7 +355,7 @@ def register_extra(daemon) -> None:
                                    "again for the remaining distance")
                 return out
             else:
-                await m.wheel(dx, dy)
+                await bounded(m.wheel(dx, dy), f"mouse {action}", 30)
         else:
             raise ValueError(f"unknown mouse action: {action}")
         return {"action": action, "x": x, "y": y, "humanized": humanize}
@@ -624,7 +627,7 @@ def register_extra(daemon) -> None:
         path = args["path"]
         real = fspolicy.check_write(path, verb="pdf")
         s = _session(d)
-        await s.page.pdf(path=real, format=args.get("format", "Letter"))
+        await bounded(s.page.pdf(path=real, format=args.get("format", "Letter")), "pdf", 90)
         return {"path": path}
 
     # ─── tracing (record) ─────────────────────────────────────────────────
@@ -656,7 +659,7 @@ def register_extra(daemon) -> None:
         ms = int(args.get("ms", 3000))
         surf = _surface(d)
         loc = elements.resolve_target(surf, getattr(d, "_snapshot", None), target)
-        await loc.evaluate(
+        await bounded(loc.evaluate(
             "(el, ms) => {"
             "const prev = el.style.outline;"
             "el.style.outline = '3px solid #ff2222';"
@@ -664,7 +667,7 @@ def register_extra(daemon) -> None:
             "setTimeout(() => { el.style.outline = prev; }, ms);"
             "}",
             ms,
-        )
+        ), "highlight", 35)
         return {"highlighted": target, "ms": ms}
 
     # ─── geolocation + media overrides ────────────────────────────────────
@@ -1169,7 +1172,8 @@ def register_extra(daemon) -> None:
                 ua = ua_override
             else:
                 try:
-                    ident = await s.page.evaluate(_FETCH_IDENTITY_JS)
+                    ident = await bounded(s.page.evaluate(_FETCH_IDENTITY_JS),
+                                          "browser identity", 30)
                     ua = ident.get("ua") if isinstance(ident, dict) else None
                     if not ua:
                         raise ValueError("no navigator.userAgent")
@@ -1195,6 +1199,8 @@ def register_extra(daemon) -> None:
                     hint_headers = _f.client_hint_headers(uad)
                     if not hint_headers:
                         hint_source = "preset"
+                except TimeoutError:
+                    raise       # the preset's hints would contradict this browser
                 except Exception:  # noqa: BLE001
                     _bin = getattr(s, "browser_binary", None)
                     ua = (await coherent_headless_ua(s.pw, _bin) if _bin
@@ -1735,7 +1741,7 @@ def register_extra(daemon) -> None:
             ref, L, T, W, H = m.group(1), *(float(v) for v in m.groups()[1:])
             boxes.append((ref, L, T, W, H))
 
-        png_bytes = await s.page.screenshot(full_page=full_page)
+        png_bytes = await bounded(s.page.screenshot(full_page=full_page), "screenshot", 35)
         img = Image.open(BytesIO(png_bytes)).convert("RGBA")
         overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
@@ -2186,7 +2192,7 @@ def register_extra(daemon) -> None:
                 cursor_pos=get_cursor(entry, s.page),
             ), s.page)
         else:
-            await s.page.mouse.click(cx, cy, button=button)
+            await bounded(s.page.mouse.click(cx, cy, button=button), "click", 30)
             if d._ambient.is_on(_ctx.get()):
                 set_cursor(entry, (cx, cy), s.page)
         return {
@@ -2209,8 +2215,8 @@ def register_extra(daemon) -> None:
         dpr = result.get("devicePixelRatio", 1) or 1
         cx = result["x"] / dpr
         cy = result["y"] / dpr
-        await s.page.mouse.click(cx, cy)
-        await s.page.keyboard.type(args["text"])
+        await bounded(s.page.mouse.click(cx, cy), "click", 30)
+        await bounded(s.page.keyboard.type(args["text"]), "typing", 60)
         return {"typed": True, "x": cx, "y": cy,
                 "confidence": result["confidence"], "via": result["via"]}
 
@@ -2329,7 +2335,7 @@ def register_extra(daemon) -> None:
             target = args["target"]
             from .handlers import _resolve_target as _rt
             loc = _rt(d, target)
-            html = await loc.evaluate("el => el.outerHTML")
+            html = await bounded(loc.evaluate("el => el.outerHTML"), "element HTML", 35)
         if not isinstance(html, str):
             raise ValueError("safety_scan_html requires `html` or `target`")
         return _safety.classify_html(html)
@@ -2454,7 +2460,7 @@ def register_extra(daemon) -> None:
         if custom_extract:
             # 0.19.4: caller-supplied JS, same guard as `eval`.
             await _secret_guard.guard_caller_js(_entry(d), "fingerprint", s.page)
-        signals = await s.page.evaluate(extract_js)
+        signals = await bounded(s.page.evaluate(extract_js), "fingerprint", 60)
 
         # Backend tag from session entry (set by registry.create)
         from .registry import current_session_ctx as _ctx

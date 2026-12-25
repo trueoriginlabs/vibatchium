@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -4590,7 +4591,8 @@ def daemon_list(ctx):
     """
     import glob
     from .client import daemon_is_running
-    from .daemon.paths import PID_PATH, SOCK_PATH
+    from .daemon.paths import PID_PATH, SOCK_PATH, list_session_names
+    from .login import login_runtime_dir
 
     sock_live = daemon_is_running()
     live_pid = None
@@ -4616,15 +4618,40 @@ def daemon_list(ctx):
                 rss_mb = round(int(f.read().split()[1]) * page / 1024 / 1024, 1)
         except (OSError, ValueError, IndexError):
             pass
+        uptime_h = None
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                ticks = int(f.read().rsplit(")", 1)[1].split()[19])
+            with open("/proc/uptime") as f:
+                up = float(f.read().split()[0])
+            uptime_h = round((up - ticks / os.sysconf("SC_CLK_TCK")) / 3600, 1)
+        except (OSError, ValueError, IndexError):
+            pass
+        show = None     # the `vb show` / `vb login` window this daemon serves
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                for var in f.read().split(b"\0"):
+                    if var.startswith(b"XDG_RUNTIME_DIR="):
+                        base = os.path.basename(os.fsdecode(var).rstrip("/"))
+                        if base.startswith("vblogin-"):
+                            # The dir name is sanitised ("a.b" -> "a_b");
+                            # `--close` needs the session's real name.
+                            show = next((n for n in list_session_names()
+                                         if login_runtime_dir("", n).name == base),
+                                        base.removeprefix("vblogin-"))
+        except OSError:
+            pass
         live = pid == live_pid
         if live:
             status = "live (socket owner)"
+        elif show:
+            status = f"vb show {show}"
         elif sock_live and live_pid is None:
             status = "running? (pidfile unreadable — owner unknown)"
         else:
             status = "orphan?"
-        rows.append({"pid": pid, "rss_mb": rss_mb, "live": live,
-                     "status": status, "cmd": cmd})
+        rows.append({"pid": pid, "rss_mb": rss_mb, "uptime_h": uptime_h, "live": live,
+                     "show_window": show, "status": status, "cmd": cmd})
     rows.sort(key=lambda r: (not r["live"], r["pid"]))
     if ctx.obj["json"]:
         click.echo(json.dumps(
@@ -4634,7 +4661,13 @@ def daemon_list(ctx):
     click.echo(f"live_pid: {live_pid if live_pid else '(none reachable)'}")
     for r in rows:
         click.echo(f"  pid {r['pid']:<8} {r['status']:<20} "
-                   f"rss {r['rss_mb'] if r['rss_mb'] is not None else '?'}MB")
+                   f"rss {r['rss_mb'] if r['rss_mb'] is not None else '?'}MB  "
+                   f"up {r['uptime_h'] if r['uptime_h'] is not None else '?'}h")
+    old = [r for r in rows if r["show_window"] and not r["live"] and (r["uptime_h"] or 0) >= 24]
+    if old:
+        click.echo("\n`vb show` daemons up for over a day. If nobody is using them:")
+        for r in old:
+            click.echo(f"  vb show --close {shlex.quote(r['show_window'])}")
     # Only suggest kills when the live owner is actually known — otherwise the
     # socket-owning daemon could be mislabeled an orphan.
     if sock_live and live_pid is None:

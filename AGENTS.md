@@ -772,7 +772,9 @@ throwaway ephemeral session (`_ex-<pid>-<seq>`) counted against a **separate**
 `VIBATCHIUM_MAX_EPHEMERAL` budget — so one-shot lookups never compete with your
 pinned/production sessions for a `VIBATCHIUM_MAX_SESSIONS` slot, and never touch
 `default`. When the lane is full an explore waits for a free slot, up to
-`VIBATCHIUM_EXPLORE_QUEUE_S` (60s), and reports `queued_ms`. On this no-`--session` lane `--keep-open` is **ignored** (response carries
+`VIBATCHIUM_EXPLORE_QUEUE_S` (60s), and reports `queued_ms`. An explore that spends
+more than `VIBATCHIUM_EXPLORE_TIMEOUT_S` (150s) on its page gives up, which frees its
+slot. A pinned one (`--session`) also gives up, but its session stays open. On this no-`--session` lane `--keep-open` is **ignored** (response carries
 `keep_open_ignored: true`): the minted `_ex-` name is unaddressable and the slot is
 always reclaimed on return. To keep a page open for follow-up calls, pin an explicit
 `--session` — `explore` *with* a `--session` is unchanged, and since 0.18.13 says so:
@@ -900,6 +902,7 @@ VIBATCHIUM_MAX_SESSIONS=16      # persistent-session cap (default 8)
 VIBATCHIUM_MAX_EPHEMERAL=4      # off-budget one-shot lane cap (default 4; 0 disables explore's lane)
 VIBATCHIUM_AGENT_SESSION_IDLE_S=1800 # close a session an MCP agent started after this long idle (0 = never); profile stays, CLI/SDK sessions never touched
 VIBATCHIUM_EXPLORE_QUEUE_S=60   # how long an explore waits for a free one-shot slot before it is refused (0 = refuse at once)
+VIBATCHIUM_EXPLORE_TIMEOUT_S=150 # an explore still on its page after this long gives up (0 = no limit)
 VIBATCHIUM_SELF_HEAL=0          # disable Chrome crash auto-recovery (fail loudly)
 VIBATCHIUM_LEASE=<token>        # client-side lease token presented on every call
 VIBATCHIUM_LOG_VERBS=1          # per-verb DEBUG audit trail

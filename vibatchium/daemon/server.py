@@ -48,7 +48,8 @@ from . import ambient as _ambient
 from . import freeze as _freeze
 from . import captcha_gate as _captcha
 from .registry import (SessionEntry, SessionRegistry, current_session_ctx,
-                       get_agent_session_idle_s, session_explicit_ctx)
+                       get_agent_session_idle_s, get_explore_timeout_s,
+                       session_explicit_ctx)
 
 log = logging.getLogger("vibatchium.server")
 
@@ -875,6 +876,9 @@ class Daemon:
                 resp = await self.dispatch(req)
             writer.write((json.dumps(resp) + "\n").encode())
             await writer.drain()
+        except ConnectionError:
+            # The client gave up waiting. The verb still ran to completion.
+            log.debug("client went away before its reply")
         finally:
             with contextlib.suppress(Exception):
                 writer.close()
@@ -1105,18 +1109,39 @@ class Daemon:
     async def _agent_session_reaper(self) -> None:
         """Close sessions an agent surface started and then left. Only those:
         CLI and SDK sessions belong to bots and people, whose idle gaps mean
-        nothing. Same out-of-wait-set contract as the reaper above."""
+        nothing. Also closes an explore that outlived its own deadline. Same
+        out-of-wait-set contract as the reaper above."""
         after = get_agent_session_idle_s()
-        if after <= 0:
+        stuck = 2 * get_explore_timeout_s()
+        limits = [s for s in (after, stuck) if s > 0]
+        if not limits:
             return
-        poll = min(60.0, max(1.0, after / 4))
+        poll = min(60.0, max(1.0, min(limits) / 4))
         while not self._stopping.is_set():
             await asyncio.sleep(poll)
             for name in self.registry.list_running():
                 try:
-                    await self._close_if_abandoned(name, after)
+                    if after > 0:
+                        await self._close_if_abandoned(name, after)
+                    if stuck > 0:
+                        await self._close_if_stuck_explore(name, stuck)
                 except Exception:  # noqa: BLE001 — never kill the loop
                     log.exception("agent-session reap failed session=%s", name)
+
+    async def _close_if_stuck_explore(self, name: str, after: float) -> None:
+        """Backstop for an explore still holding its slot long after its own
+        deadline, i.e. one whose cancellation got lost (Python 3.11's wait_for
+        can swallow it). Closing the browser fails whatever call it is parked on,
+        so it ends. It can't see a hung launch (not registered yet) or a hung
+        close (already unregistered)."""
+        entry = self.registry.peek(name)
+        if entry is None or not entry.ephemeral or not name.startswith("_ex-"):
+            return
+        age = time.time() - entry.created_at
+        if age < after:
+            return
+        log.warning("closing stuck explore session=%s (%.0fs old)", name, age)
+        await self.registry.close(name)
 
     def _is_abandoned(self, name: str, after: float) -> bool:
         entry = self.registry.peek(name)

@@ -1,0 +1,439 @@
+"""Explores that never ended (2026-12-23, docs/explore-session-leak.md).
+
+Four one-shot explores hung in an untimed page call and held every ephemeral
+slot, so no other explore on the box could run. Offline: no real Chrome.
+"""
+from __future__ import annotations
+
+import ast
+import asyncio
+import gc
+import json
+import os
+import subprocess
+import sys
+import time
+import types
+from pathlib import Path
+
+import pytest
+
+import vibatchium
+from vibatchium.daemon import handlers as _h
+from vibatchium.daemon.registry import current_session_ctx
+from vibatchium.daemon.settle import bounded, wait_settled
+
+from tests.test_idle_freeze import _entry, _wire
+
+
+async def _hang(*_a, **_k):
+    await asyncio.Event().wait()
+
+
+def _explore_daemon(monkeypatch, *, text, start=None):
+    """A Daemon whose explore building blocks are fakes. Returns (daemon, closed)."""
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    _wire(monkeypatch, {100: 5000})
+    from vibatchium.daemon.server import Daemon
+    d = Daemon()
+    closed: list[str] = []
+
+    async def verify(daemon, args):
+        return {"ok": True}
+
+    async def fake_start(daemon, args):
+        name = current_session_ctx.get()
+        if start is not None:
+            await start()
+        e = _entry()
+        e.name = name
+        e.ephemeral = bool(args.get("ephemeral"))
+        daemon.registry._entries[name] = e
+        return {"started": True}
+
+    async def go(daemon, args):
+        return {"url": args["url"], "title": "t", "status": 200}
+
+    async def close(name):
+        if d.registry._entries.pop(name, None) is None:
+            return False
+        closed.append(name)
+        return True
+
+    d._handlers.update(verify_url=verify, start=fake_start, go=go, text=text)
+    monkeypatch.setattr(d.registry, "close", close)
+    return d, closed
+
+
+def _explore(d, **args):
+    return asyncio.run(asyncio.wait_for(d.dispatch(
+        {"cmd": "explore", "id": "1",
+         "args": {"url": "https://example.com", **args}}), 20))
+
+
+# ─── the freezer leaves a running explore alone ───────────────────────────
+
+@pytest.mark.parametrize("pin", [{}, {"_session": "cold"}])
+def test_freezer_skips_the_session_an_explore_is_reading(monkeypatch, pin):
+    # The dispatcher's in-flight mark goes on the session it ROUTED to: not the
+    # minted `_ex-` one, and nothing when a pinned session isn't running yet.
+    seen = {}
+
+    async def slow_text(daemon, args):
+        e = daemon.registry.peek(current_session_ctx.get())
+        e.last_used_at = time.time() - 999
+        seen["froze"] = await daemon._freeze_if_idle(e.name, after=5.0)
+        seen["entry"] = e
+        return {"text": "x" * 200}
+
+    d, _ = _explore_daemon(monkeypatch, text=slow_text)
+    out = _explore(d, keep_open=True, **pin)
+    assert out["ok"], out
+    assert seen["froze"] == 0, "the page was SIGSTOPped mid-explore"
+    assert seen["entry"].inflight == 0      # released afterwards
+
+
+# ─── the deadline ─────────────────────────────────────────────────────────
+
+def test_a_hung_explore_gives_up_and_frees_its_slot(monkeypatch):
+    monkeypatch.setenv("VIBATCHIUM_EXPLORE_TIMEOUT_S", "0.3")
+    d, closed = _explore_daemon(monkeypatch, text=_hang)
+    out = _explore(d)
+    assert out["ok"] is False
+    assert "gave up on https://example.com after 0.3s" in out["error"]
+    assert d.registry.count_ephemeral() == 0
+    assert len(closed) == 1 and closed[0].startswith("_ex-")
+
+
+def test_the_deadline_keeps_text_it_already_has(monkeypatch):
+    monkeypatch.setenv("VIBATCHIUM_EXPLORE_TIMEOUT_S", "0.3")
+
+    async def text(daemon, args):
+        return {"text": "the article"}
+
+    d, closed = _explore_daemon(monkeypatch, text=text)
+    d._handlers["screenshot"] = _hang
+    out = _explore(d, screenshot="always")
+    assert out["ok"] and out["result"]["text"] == "the article"
+    assert "gave up" in out["result"]["screenshot_error"]
+    assert out["result"]["closed"] is True and len(closed) == 1
+
+
+def test_the_deadline_shrinks_after_a_slow_launch(monkeypatch):
+    # The clients hang up at 240s; launches took 57-96s on the day of the leak.
+    limits = []
+    real = asyncio.timeout
+    monkeypatch.setattr(asyncio, "timeout", lambda s: limits.append(s) or real(s))
+
+    async def text(daemon, args):
+        return {"text": "x" * 200}
+
+    now = time.time
+
+    async def late():       # a launch that takes 120s
+        monkeypatch.setattr(time, "time", lambda: now() + 120)
+
+    d, _ = _explore_daemon(monkeypatch, text=text, start=late)
+    assert _explore(d)["ok"]
+    assert limits[-1] == pytest.approx(105, abs=2)      # 225 - 120
+
+
+def test_an_inner_timeout_keeps_its_own_message(monkeypatch):
+    async def text(daemon, args):
+        raise TimeoutError("inner detail")
+
+    d, _ = _explore_daemon(monkeypatch, text=text)
+    assert "inner detail" in _explore(d)["error"]
+
+
+def test_the_deadline_never_cancels_a_chrome_launch(monkeypatch):
+    # Cancelling a launch orphans the Chrome it was starting.
+    monkeypatch.setenv("VIBATCHIUM_EXPLORE_TIMEOUT_S", "0.2")
+
+    async def text(daemon, args):
+        return {"text": "x" * 200}
+
+    d, _ = _explore_daemon(monkeypatch, text=text, start=lambda: asyncio.sleep(0.6))
+    assert _explore(d, _session="cold")["ok"]
+    assert _explore(d)["ok"]
+
+
+# ─── the backstop, for an explore that can't be cancelled ─────────────────
+
+def test_backstop_closes_only_an_overdue_explore(monkeypatch):
+    d, closed = _explore_daemon(monkeypatch, text=_hang)
+    for name, age, ephemeral in (("_ex-1-1", 999, True), ("_ex-1-2", 5, True),
+                                 ("sdk-run", 999, True), ("bot", 999, False)):
+        e = _entry()
+        e.name, e.ephemeral, e.created_at = name, ephemeral, time.time() - age
+        d.registry._entries[name] = e
+
+    async def sweep():
+        for name in d.registry.list_running():
+            await d._close_if_stuck_explore(name, after=300)
+
+    asyncio.run(sweep())
+    assert closed == ["_ex-1-1"]
+
+
+def test_backstop_runs_with_the_agent_reaper_switched_off(monkeypatch):
+    monkeypatch.setenv("VIBATCHIUM_AGENT_SESSION_IDLE_S", "0")
+    monkeypatch.setenv("VIBATCHIUM_EXPLORE_TIMEOUT_S", "0.5")
+    d, closed = _explore_daemon(monkeypatch, text=_hang)
+    e = _entry()
+    e.name, e.ephemeral, e.created_at = "_ex-1-1", True, time.time() - 999
+    d.registry._entries["_ex-1-1"] = e
+
+    async def run():
+        task = asyncio.create_task(d._agent_session_reaper())
+        await asyncio.sleep(1.3)        # its poll floor is 1s
+        task.cancel()
+
+    asyncio.run(run())
+    assert closed == ["_ex-1-1"]
+
+
+# ─── untimed page calls ───────────────────────────────────────────────────
+
+def _surface(count):
+    async def inner_text(sel):
+        return "body"
+
+    frame = types.SimpleNamespace(
+        locator=lambda sel: types.SimpleNamespace(count=count), child_frames=[])
+    return types.SimpleNamespace(main_frame=frame, inner_text=inner_text)
+
+
+async def _context_destroyed():
+    raise RuntimeError("Execution context was destroyed")
+
+
+@pytest.mark.parametrize("count", [_hang, _context_destroyed])
+def test_read_text_survives_a_failed_frameset_check(count):
+    async def run():
+        return await asyncio.wait_for(_h._read_text(_surface(count)), 10)
+
+    assert asyncio.run(run()) == "body"
+
+
+def test_bounded_names_what_did_not_answer():
+    with pytest.raises(TimeoutError, match="page title: no answer from the page in 0.05s"):
+        asyncio.run(bounded(_hang(), "page title", 0.05))
+
+
+def test_a_timed_out_call_ends_quietly_when_the_browser_closes():
+    # Cancelling it made asyncio log an error per call once the browser closed.
+    noise = []
+
+    async def run():
+        asyncio.get_running_loop().set_exception_handler(lambda _l, c: noise.append(c))
+        closed = asyncio.get_running_loop().create_future()
+        with pytest.raises(TimeoutError):
+            await bounded(closed, "x", 0.01)
+        assert not closed.cancelled()
+        closed.set_exception(RuntimeError("browser closed"))
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    gc.collect()
+    assert not noise
+
+
+def test_settle_ends_when_playwright_overruns_its_own_timeout():
+    # Measured: wait_for_function(timeout=3000) was still pending at 9s on a page
+    # that jammed after the call began.
+    async def run():
+        page = types.SimpleNamespace(wait_for_function=_hang)
+        return await asyncio.wait_for(wait_settled(page, cap_ms=200), 5)
+
+    assert asyncio.run(run()) is False
+
+
+def _secret_entry(filled):
+    e = _entry()
+    if filled:
+        e.flags["secret_filled"] = True
+    return e
+
+
+def test_redaction_withholds_the_text_when_the_lookup_fails():
+    async def run(entry):
+        surface = types.SimpleNamespace(evaluate=lambda js: _context_destroyed())
+        return await _h._redact_secret_values(entry, surface, "hunter2")
+
+    with pytest.raises(RuntimeError, match="withheld") as err:
+        asyncio.run(run(_secret_entry(True)))
+    assert "hunter2" not in str(err.value)
+    # No secret was ever filled: a busy page must not cost `map` its answer.
+    assert asyncio.run(run(_secret_entry(False))) == "hunter2"
+
+
+def test_an_unanswered_mask_is_not_reported_as_masked(monkeypatch):
+    async def timed_out(call, what, timeout_s=0):
+        call.close()
+        raise TimeoutError(what)
+
+    monkeypatch.setattr(_h, "bounded", timed_out)
+    handle = types.SimpleNamespace(evaluate=lambda js: _hang())
+    # _fill_secret refuses to write unless this is "masked" or "password".
+    assert asyncio.run(_h._mask_secret_render(handle)) == "error"
+
+
+def _quick(monkeypatch, module):
+    """Make every `bounded` in `module` give up at once."""
+    monkeypatch.setattr(module, "bounded",
+                        lambda call, what, timeout_s=0: bounded(call, what, 0.05))
+
+
+def _page_daemon(monkeypatch, page, **context):
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    _wire(monkeypatch, {})
+    from vibatchium.daemon.server import Daemon
+    d = Daemon()
+    e = _entry()
+    e.session.page = page
+    e.session.context = types.SimpleNamespace(pages=[page], **context)
+    d.registry._entries["t"] = e
+    return d
+
+
+def _run(d, cmd, **args):
+    return asyncio.run(asyncio.wait_for(
+        d.dispatch({"cmd": cmd, "id": "1", "args": {"_session": "t", **args}}), 10))
+
+
+def test_go_says_so_when_the_title_is_unknown(monkeypatch):
+    # Walls are recognised by title, so an empty one must not read as "no wall".
+    async def goto(url, **kw):
+        return types.SimpleNamespace(status=403)
+
+    page = types.SimpleNamespace(url="https://x.test/", goto=goto, title=_hang)
+    d = _page_daemon(monkeypatch, page)
+    _quick(monkeypatch, _h)
+    out = _run(d, "go", url="https://x.test/", wait_for_render=False)
+    assert out["ok"], out
+    assert out["result"]["title"] == "" and "bot wall" in out["result"]["title_error"]
+
+
+def test_go_retries_a_title_lost_to_a_reload(monkeypatch):
+    calls = []
+
+    async def goto(url, **kw):
+        return types.SimpleNamespace(status=403)
+
+    async def title():
+        calls.append(1)
+        if len(calls) == 1:
+            await _hang()
+        return "Just a moment..."
+
+    page = types.SimpleNamespace(url="https://x.test/", goto=goto, title=title)
+    d = _page_daemon(monkeypatch, page)
+    _quick(monkeypatch, _h)
+    out = _run(d, "go", url="https://x.test/", wait_for_render=False)
+    assert out["result"]["walled"] == "cloudflare" and "title_error" not in out["result"]
+
+
+def test_one_hung_tab_does_not_hide_the_others(monkeypatch):
+    async def title():
+        return "fine"
+
+    stuck = types.SimpleNamespace(url="https://stuck.test/", title=_hang)
+    d = _page_daemon(monkeypatch, stuck)
+    d.registry._entries["t"].session.context.pages.append(
+        types.SimpleNamespace(url="https://ok.test/", title=title))
+    _quick(monkeypatch, _h)
+    out = _run(d, "pages")
+    assert [p["title"] for p in out["result"]["pages"]] == ["", "fine"]
+
+
+def test_fetch_refuses_rather_than_guess_the_browser_identity(monkeypatch):
+    # The fallback would send the preset's client hints, which contradict it.
+    from vibatchium.daemon import handlers_extra as _x
+
+    async def cookies(*a):
+        return []
+
+    page = types.SimpleNamespace(url="https://x.test/", evaluate=_hang)
+    d = _page_daemon(monkeypatch, page, cookies=cookies)
+    _quick(monkeypatch, _x)
+    out = _run(d, "fetch", url="https://127.0.0.1:9/", allow_internal=True)
+    assert out["ok"] is False and "browser identity" in out["error"]
+
+
+def test_a_press_that_times_out_is_released(monkeypatch):
+    from vibatchium import humanize as _hz
+    sent = []
+
+    async def ok(*a, **k):
+        sent.append("up")
+
+    async def nothing(*a, **k):
+        pass
+
+    _quick(monkeypatch, _hz)
+    page = types.SimpleNamespace(mouse=types.SimpleNamespace(move=nothing, down=_hang, up=ok))
+    with pytest.raises(TimeoutError):
+        asyncio.run(_hz.humanized_click(page, 5, 5, cursor_pos=(4, 4)))
+    assert sent == ["up"]
+
+
+def test_no_page_call_is_awaited_without_a_time_limit():
+    """These wait forever on a stuck page, some despite taking a `timeout`.
+    Wrap them in `settle.bounded`."""
+    untimed = {"evaluate", "evaluate_handle", "title", "count", "content",
+               "screenshot", "wait_for_function", "pdf"}
+    # Its callers put the time limit around the whole read.
+    allowed = {("handlers.py", "surface.content()")}
+    bad = []
+    for path in Path(vibatchium.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not (isinstance(node, ast.Await) and isinstance(node.value, ast.Call)
+                    and isinstance(node.value.func, ast.Attribute)):
+                continue
+            on = ast.unparse(node.value.func.value)
+            raw_input = on == "m" or on.endswith((".mouse", ".keyboard"))
+            call = ast.unparse(node.value)
+            if ((node.value.func.attr in untimed or raw_input)
+                    and (path.name, call) not in allowed):
+                bad.append(f"{path.name}:{node.lineno} {call[:60]}")
+    assert not bad, "untimed page calls:\n" + "\n".join(bad)
+
+
+# ─── plumbing ─────────────────────────────────────────────────────────────
+
+def test_a_client_that_left_is_not_an_unhandled_exception(monkeypatch):
+    d, _ = _explore_daemon(monkeypatch, text=_hang)
+
+    class Writer:
+        def write(self, data): pass
+        async def drain(self): raise ConnectionResetError("Connection lost")
+        def close(self): pass
+        async def wait_closed(self): pass
+
+    async def run():
+        reader = asyncio.StreamReader()
+        reader.feed_data(b'{"cmd": "ping", "id": "1"}\n')
+        await d.handle_conn(reader, Writer())
+
+    asyncio.run(run())
+
+
+def test_daemon_list_names_a_vb_show_window(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+    from vibatchium import cli as cli_mod
+    from vibatchium.daemon import paths
+    (tmp_path / "profiles" / "my.shop").mkdir(parents=True)
+    monkeypatch.setattr(paths, "PROFILES_DIR", tmp_path / "profiles")
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)", "vibatchium.daemon.server"],
+        env={**os.environ, "XDG_RUNTIME_DIR": str(tmp_path / "vblogin-my_shop")})
+    try:
+        time.sleep(0.5)
+        res = CliRunner().invoke(cli_mod.cli, ["--json", "daemon", "list"])
+        row = next(r for r in json.loads(res.output)["daemons"] if r["pid"] == proc.pid)
+    finally:
+        proc.kill()
+        proc.wait()
+    assert row["show_window"] == "my.shop" and row["status"] == "vb show my.shop"
+    assert 0 <= row["uptime_h"] < 1

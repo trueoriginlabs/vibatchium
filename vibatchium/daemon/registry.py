@@ -150,6 +150,16 @@ def get_explore_queue_s() -> float:
         return 60.0
 
 
+def get_explore_timeout_s() -> float:
+    """How long an explore may spend on its page, once it has a session, before
+    it gives up (VIBATCHIUM_EXPLORE_TIMEOUT_S, default 150; 0 = no limit).
+    Shorter after a long queue or launch, to answer within the clients' 240s."""
+    try:
+        return max(0.0, float(os.environ.get("VIBATCHIUM_EXPLORE_TIMEOUT_S", "150")))
+    except ValueError:
+        return 150.0
+
+
 def get_agent_session_idle_s() -> float:
     """Idle seconds before a session an agent surface started is closed
     (VIBATCHIUM_AGENT_SESSION_IDLE_S, default 1800; 0 disables). Agents often

@@ -22,6 +22,8 @@ POLL_MS = 200
 YOUNG_REQUEST_S = 1.5
 _DATA_REQUESTS = ("xhr", "fetch", "document")
 
+PAGE_CALL_TIMEOUT_S = 10.0
+
 # Polls inside the page, in one call. Every evaluate from the driver hands the
 # page a user activation (Playwright sends userGesture), so polling from Python
 # would keep pages "activated" for the whole wait, letting them open popups and
@@ -37,6 +39,28 @@ _STILL_JS = """(s) => {
   const quiet = s.last >= s.longPage ? s.quietLong : s.quietShort;
   return s.last > s.minChars && now - s.since >= quiet;
 }"""
+
+
+async def bounded(call, what: str, timeout_s: float | None = PAGE_CALL_TIMEOUT_S):
+    """Await a page call that can otherwise wait forever, and the verb with it.
+
+    `evaluate()`, `title()`, `count()`, `content()` and the raw `mouse` and
+    `keyboard` calls take no timeout. `screenshot()` and `wait_for_function()`
+    take one but overrun it when the page's main thread is stuck (measured with
+    patchright 1.61, 2026-12-23).
+
+    A call that runs out of time is left to finish on its own, which it does at
+    the latest when the browser closes. Cancelling it instead makes asyncio log
+    "Future exception was never retrieved" for each one.
+    """
+    task = asyncio.ensure_future(call)
+    task.add_done_callback(lambda t: t.cancelled() or t.exception())
+    done, _ = await asyncio.wait({task}, timeout=timeout_s)
+    if not done:
+        raise TimeoutError(
+            f"{what}: no answer from the page in {timeout_s:g}s. Its main "
+            f"thread is busy or it is navigating")
+    return task.result()
 
 
 class RequestWatch:
@@ -81,8 +105,9 @@ async def wait_settled(page, *, cap_ms: int = 5000, min_chars: int = 100,
         state = {"minChars": min_chars, "longPage": LONG_PAGE_CHARS,
                  "quietLong": QUIET_MS_LONG, "quietShort": QUIET_MS_SHORT}
         try:
-            await page.wait_for_function(
-                _STILL_JS, arg=state, polling=POLL_MS, timeout=remaining * 1000)
+            await bounded(page.wait_for_function(
+                _STILL_JS, arg=state, polling=POLL_MS, timeout=remaining * 1000),
+                "settle", remaining + 0.5)
         except Exception:  # noqa: BLE001 — timed out, navigating or closed
             await asyncio.sleep(min(POLL_MS / 1000, max(0.0, remaining)))
             continue

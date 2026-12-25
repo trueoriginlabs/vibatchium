@@ -48,6 +48,8 @@ import secrets
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
+from .daemon.settle import bounded
+
 log = logging.getLogger("vibatchium.liveview")
 
 if TYPE_CHECKING:
@@ -455,9 +457,9 @@ class LiveViewServer:
             # Fallback: query window.innerWidth/Height if viewport not set
             if not vp:
                 try:
-                    vp = await page.evaluate(
+                    vp = await bounded(page.evaluate(
                         "() => ({width: window.innerWidth, height: window.innerHeight})"
-                    )
+                    ), "viewport size")
                 except Exception:  # noqa: BLE001
                     vp = {"width": 1280, "height": 720}
             await ws.send_json({
@@ -511,9 +513,9 @@ class LiveViewServer:
                 if not self._clients.get(name):
                     return  # no viewers
                 try:
-                    png = await entry.session.page.screenshot(
+                    png = await bounded(entry.session.page.screenshot(
                         type='jpeg', quality=self.jpeg_quality,
-                    )
+                    ), "frame", 35)
                 except Exception as exc:  # noqa: BLE001
                     # Page might be navigating or closing — skip this frame
                     log.debug("screenshot failed for %s: %s", name, exc)
@@ -547,12 +549,12 @@ class LiveViewServer:
             try:
                 etype = ev.get('type')
                 if etype == 'click':
-                    await page.mouse.click(
+                    await bounded(page.mouse.click(
                         float(ev['x']), float(ev['y']),
                         button=ev.get('button', 'left'),
-                    )
+                    ), "click")
                 elif etype == 'type':
-                    await page.keyboard.type(ev.get('text', ''))
+                    await bounded(page.keyboard.type(ev.get('text', '')), "typing", 30)
                 elif etype == 'key':
                     code = ev.get('code', '')
                     # Compose modifiers (Playwright uses '+' separator)
@@ -562,10 +564,10 @@ class LiveViewServer:
                     if ev.get('alt'): parts.append('Alt')
                     if ev.get('meta'): parts.append('Meta')
                     parts.append(code if code else 'Unidentified')
-                    await page.keyboard.press('+'.join(parts))
+                    await bounded(page.keyboard.press('+'.join(parts)), "key press")
                 elif etype == 'scroll':
-                    await page.mouse.wheel(
+                    await bounded(page.mouse.wheel(
                         float(ev.get('dx', 0)), float(ev.get('dy', 0)),
-                    )
+                    ), "scroll")
             except Exception as exc:  # noqa: BLE001
                 log.warning("takeover %s failed: %s", etype, exc)

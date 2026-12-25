@@ -18,6 +18,7 @@ from patchright.async_api import (
 
 from . import file_chooser as _file_chooser
 from . import file_guard as _file_guard
+from .settle import bounded
 
 log = logging.getLogger("vibatchium.browser")
 
@@ -145,7 +146,9 @@ async def coherent_headless_ua(pw: Playwright,
             )
             try:
                 page = await browser.new_page()
-                raw = await page.evaluate("navigator.userAgent")
+                # Generous: a failed probe launches with "HeadlessChrome" showing.
+                raw = await bounded(page.evaluate("navigator.userAgent"),
+                                    "user-agent probe", 60)
             finally:
                 await browser.close()
         except Exception as e:  # noqa: BLE001 — never let a probe failure block a launch

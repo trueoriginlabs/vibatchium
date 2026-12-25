@@ -6,6 +6,38 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+**Behaviour changes:** an explore that spends more than 150s on its page now
+gives up (`VIBATCHIUM_EXPLORE_TIMEOUT_S`, 0 = no limit). Verbs that could wait
+forever on a stuck page (`go`, `title`, `count`, `screenshot`, `press`, `mouse`, …)
+now end with a "no answer from the page" error, or a partial result.
+
+### fix: verbs and explores that never ended
+
+On 2026-12-23 four one-shot explores hung for 2 to 8 hours. They held about
+4.9 GB and, from 17:03, nearly every ephemeral slot, so other explores were
+refused. See `docs/explore-session-leak.md`.
+
+- `text` started with an untimed `Locator.count()` (the frameset check), where all
+  four were stuck. It is now limited to 5s and falls back to a normal read.
+- `go` could hang the same way and hold its session's lock: Playwright's
+  `wait_for_function` and `screenshot` overrun their own timeout when the page's
+  main thread is stuck, and the raw mouse and keyboard calls have none. All of
+  these, and every `evaluate()`, `title()`, `count()` and `content()`, now have a
+  limit of their own. A test keeps it that way.
+- If the page never gives its title, `go` returns `title_error`: walls are
+  recognised by title, so one would have gone unnoticed.
+- The idle-freezer paused explores that were still reading. The 0.18.6 guard
+  marked the session the call was routed to, never the one explore mints.
+- `explore` has an overall deadline, shorter after a long queue or launch so the
+  client still gets the answer. If only the screenshot is missing, the text is
+  returned with `screenshot_error`.
+- `map` and `diff_map` used to return the text unredacted if the check for vault
+  secrets failed, for example during a reload. In a session that filled a secret
+  they now fail instead. Other sessions skip the check.
+- `vb daemon list` shows uptime and names `vb show` daemons instead of calling
+  them orphans. It prints the close command for any up over a day.
+- A client that disconnects before its reply no longer logs a traceback.
+
 ## [0.21.1] — 2026-12-08
 
 Input verbs now pause for a visible captcha challenge instead of clicking
