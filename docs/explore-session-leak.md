@@ -1,6 +1,6 @@
 # Explore sessions that never close (2026-12-23)
 
-Status: fixed after 0.21.1, not released yet.
+Status: fixed in 0.21.2.
 
 ## What happened
 

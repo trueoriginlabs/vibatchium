@@ -6,12 +6,35 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+## [0.21.2] — 2026-12-25
+
+Security: vault secrets could show up in page snapshots. Update if you use
+`fill --use-secret`. Also, verbs and explores no longer hang for good on a stuck page.
+
 **Behaviour changes:** an explore that spends more than 150s on its page now
 gives up (`VIBATCHIUM_EXPLORE_TIMEOUT_S`, 0 = no limit). Verbs that could wait
 forever on a stuck page (`go`, `title`, `count`, `screenshot`, `press`, `mouse`, …)
 now end with a "no answer from the page" error, or a partial result. When that verb
 was input, it may still land afterwards, so look at the page before a retry. The errors
 of `keys`, `mouse`, `scroll` and the vision verbs say so.
+
+### security: vault secrets in page snapshots
+
+A secret filled from the vault is meant to be stripped from anything an agent reads
+back. In 0.21.1 and earlier it could come back in plain text:
+
+- from `map` and `diff_map`, if the field was inside an iframe or a shadow root, if the
+  secret had a quote, a backslash or repeated spaces, or if the check for secrets failed,
+  for example during a reload;
+- from `diff_map`, after the page had moved on or the field was cleared;
+- from `observe --llm` (opt-in), which sent the snapshot to the model API unredacted.
+
+Snapshots are now redacted as they are taken. If a frame that this session filled can't
+be checked, the verb fails instead of returning the text. `observe --llm` plans without
+the model if any frame can't be, and says `llm_skipped`. One gap is left: attach again to
+a Chrome whose filled page never answers the check, and its text comes back as it is.
+
+If a secret may have been exposed this way, change it.
 
 ### fix: verbs and explores that never ended
 
@@ -32,16 +55,8 @@ refused. See `docs/explore-session-leak.md`.
 - The idle-freezer paused explores that were still reading. The 0.18.6 guard
   marked the session the call was routed to, never the one explore mints.
 - `explore` has an overall deadline, shorter after a long queue or launch so the CLI,
-  MCP and REST clients (240s) still get the answer. If only the screenshot is missing, the text is
-  returned with `screenshot_error`.
-- Vault secrets could leak in page snapshots. `map` and `diff_map` missed a secret
-  inside an iframe or a shadow root, and one with a quote, a backslash or repeated
-  spaces. `diff_map` printed a secret after its page had moved on. `observe --llm` sent
-  the snapshot to the model API with no redaction. Snapshots are now redacted as they
-  are taken. If a frame that this session filled can't be checked, the verb fails
-  instead of returning the text; `observe --llm` plans without the model if any frame
-  can't be, and says `llm_skipped`. One gap is left: attach again to a Chrome whose
-  filled page never answers the check, and its text comes back as it is.
+  MCP and REST clients (240s) still get the answer. If only the screenshot is missing,
+  the text is returned with `screenshot_error`.
 - `vb daemon list` shows uptime and names `vb show` daemons instead of calling
   them orphans. It prints the close command for any up over a day.
 - A client that disconnects before its reply no longer logs a traceback.
