@@ -39,7 +39,7 @@ daemon's patchright node driver (3.0 GB after 6 d 19 h, see below) and four
 | 3 | Explore deadline, `VIBATCHIUM_EXPLORE_TIMEOUT_S`, 150 s. It starts after Chrome is up, because cancelling a launch orphans the process, and shrinks after a slow launch to fit the clients' 240 s. Text already read is returned | `handlers.py` `_run_body` |
 | 4 | Reaper closes `_ex-` sessions older than twice the deadline. It only helps if a cancellation gets lost: it can't see a hung launch or a hung close | `server.py` `_close_if_stuck_explore` |
 | 5 | Nothing: `vb session close _ex-…` already worked. The plan was wrong to say it didn't | `tests/test_wave5_sessions.py` covers it |
-| 6 | Every page call that can overrun has a limit, enforced by a test | `settle.py` `bounded` |
+| 6 | Every page call found to overrun has a limit, and a test checks for new ones | `settle.py` `bounded` |
 | 7 | `vb daemon list` shows uptime and `vb show` daemons, with the close command after a day | `cli.py` `daemon_list` |
 | 8 | Driver growth: see below | |
 | 9 | A client that left early no longer logs a traceback | `server.py` `handle_conn` |

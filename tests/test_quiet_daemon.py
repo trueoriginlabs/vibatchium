@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import types
+import os
+import subprocess
+import sys
 
 import pytest
 
-from vibatchium import client
 from vibatchium.daemon import browser
 from vibatchium.daemon.server import Daemon
 
@@ -102,25 +103,46 @@ def test_a_bug_in_fetch_still_logs_a_traceback(caplog):
     assert any(x.levelno == logging.ERROR and x.exc_info for x in caplog.records)
 
 
-@pytest.mark.parametrize("flag, primary, kept", [
-    (False, True, True), (True, True, False), (True, False, True)])
-def test_display_flag(monkeypatch, tmp_path, flag, primary, kept):
-    f = tmp_path / "daemon-no-display"
+def test_closing_during_a_revive_is_quiet(caplog):
+    async def go():
+        s, ctx = _session()
+
+        async def refused():
+            await asyncio.sleep(0.05)
+            raise RuntimeError("Target closed")
+
+        ctx.new_page = refused
+        ctx.pages[0].die()              # a revive is now in flight
+        task = s._revive_task
+        await browser.close_session(s)
+        await task
+
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(go())
+    assert "revive failed" not in caplog.text
+
+
+@pytest.mark.parametrize("flag, runtime, kept", [
+    (False, None, True), (True, None, False), (True, "private", True)])
+def test_display_flag(tmp_path, flag, runtime, kept):
+    """In a real interpreter: paths.py decides which daemon is the primary one
+    from the environment, at import."""
+    env = {**os.environ, "HOME": str(tmp_path), "DISPLAY": ":7", "WAYLAND_DISPLAY": "w",
+           "XDG_SESSION_TYPE": "wayland"}
+    env.pop("XDG_RUNTIME_DIR")          # the ~/.cache fallback is a primary daemon
+    if runtime:
+        env["XDG_RUNTIME_DIR"] = str(tmp_path / runtime)
+        (tmp_path / runtime).mkdir()
     if flag:
-        f.touch()
-    monkeypatch.setattr(client, "NO_DISPLAY_FLAG", f)
-    monkeypatch.setattr(client, "IS_PRIMARY_DAEMON", primary)
-    names = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE")
-    for k in names:
-        monkeypatch.setenv(k, "x")
-    seen = {}
-
-    def popen(*_a, **kw):
-        seen.update(kw["env"])
-        return types.SimpleNamespace(poll=lambda: None)
-
-    monkeypatch.setattr(client.subprocess, "Popen", popen)
-    monkeypatch.setattr(client, "daemon_is_running", lambda *a, **k: True)
-    client.spawn_daemon()
-    assert [k in seen for k in names] == [kept] * 3
-    assert seen["HOME"]
+        cfg = tmp_path / ".config" / "vibatchium"
+        cfg.mkdir(parents=True)
+        (cfg / "daemon-no-display").touch()
+    out = subprocess.run(
+        [sys.executable, "-c", "import os, sys\n"
+         "from vibatchium.daemon import server\n"
+         "class D:\n"
+         "    async def run(self): print([k in os.environ for k in "
+         "('DISPLAY', 'WAYLAND_DISPLAY', 'XDG_SESSION_TYPE')])\n"
+         "server.Daemon = D\n"
+         "server.main()"], env=env, capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip() == str([kept] * 3), out.stderr

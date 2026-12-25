@@ -138,6 +138,45 @@ def test_the_deadline_shrinks_after_a_slow_launch(monkeypatch):
     assert limits[-1] == pytest.approx(105, abs=2)      # 225 - 120
 
 
+def test_the_shrunk_deadline_still_leaves_time_to_load(monkeypatch):
+    limits = []
+    real = asyncio.timeout
+    monkeypatch.setattr(asyncio, "timeout", lambda s: limits.append(s) or real(s))
+
+    async def text(daemon, args):
+        return {"text": "x" * 200}
+
+    now = time.time
+
+    async def very_late():
+        monkeypatch.setattr(time, "time", lambda: now() + 220)
+
+    d, _ = _explore_daemon(monkeypatch, text=text, start=very_late)
+    assert _explore(d)["ok"] and limits[-1] == 30
+
+
+def test_giving_up_logs_no_credentials(monkeypatch, caplog):
+    monkeypatch.setenv("VIBATCHIUM_EXPLORE_TIMEOUT_S", "0.2")
+    d, _ = _explore_daemon(monkeypatch, text=_hang)
+    out = _explore(d, url="https://bob:hunter2@example.com/a")
+    assert "gave up on https://***@example.com/a" in out["error"]
+    assert "gave up after" in caplog.text and "hunter2" not in caplog.text
+
+
+def test_explore_passes_on_an_unknown_title(monkeypatch):
+    async def text(daemon, args):
+        return {"text": "x" * 200}
+
+    d, _ = _explore_daemon(monkeypatch, text=text)
+    go = d._handlers["go"]
+
+    async def no_title(daemon, args):
+        return {**await go(daemon, args), "title_error": "unknown"}
+
+    d._handlers["go"] = no_title
+    assert _explore(d)["result"]["title_error"] == "unknown"
+
+
 def test_an_inner_timeout_keeps_its_own_message(monkeypatch):
     async def text(daemon, args):
         raise TimeoutError("inner detail")
@@ -268,8 +307,37 @@ def test_redaction_withholds_the_text_when_the_lookup_fails():
     assert asyncio.run(run(_secret_entry(False))) == "hunter2"
 
 
+def _frame(*values, children=()):
+    async def evaluate(js):
+        return list(values)
+    return types.SimpleNamespace(evaluate=evaluate, child_frames=list(children))
+
+
+def test_a_secret_is_redacted_without_the_sessions_own_flag():
+    # Close a session on an attached Chrome and attach again: the flag is gone,
+    # the filled page is not.
+    out = asyncio.run(_h._redact_secret_values(_secret_entry(False), _frame("hunter2"),
+                                               "pass: hunter2"))
+    assert out == "pass: «secret»"
+
+
+def test_secrets_in_nested_frames_are_redacted_longest_first():
+    inner = _frame("hunter2-long")
+    page = types.SimpleNamespace(frames=[_frame("hunter2"), inner])
+    for surface in (page, _frame("hunter2", children=[_frame(children=[inner])])):
+        out = asyncio.run(_h._redact_secret_values(None, surface, "hunter2-long hunter2"))
+        assert out == "«secret» «secret»"
+
+
+def test_one_frame_that_fails_withholds_a_filled_sessions_text():
+    bad = types.SimpleNamespace(evaluate=lambda js: _context_destroyed())
+    page = types.SimpleNamespace(frames=[_frame("hunter2"), bad])
+    with pytest.raises(RuntimeError, match="withheld"):
+        asyncio.run(_h._redact_secret_values(_secret_entry(True), page, "hunter2"))
+
+
 def test_an_unanswered_mask_is_not_reported_as_masked(monkeypatch):
-    async def timed_out(call, what, timeout_s=0):
+    async def timed_out(call, what, timeout_s=0, **kw):
         call.close()
         raise TimeoutError(what)
 
@@ -282,7 +350,7 @@ def test_an_unanswered_mask_is_not_reported_as_masked(monkeypatch):
 def _quick(monkeypatch, module):
     """Make every `bounded` in `module` give up at once."""
     monkeypatch.setattr(module, "bounded",
-                        lambda call, what, timeout_s=0: bounded(call, what, 0.05))
+                        lambda call, what, timeout_s=0, **kw: bounded(call, what, 0.05, **kw))
 
 
 def _page_daemon(monkeypatch, page, **context):
@@ -378,11 +446,29 @@ def test_a_press_that_times_out_is_released(monkeypatch):
     assert sent == ["up"]
 
 
+def test_input_that_times_out_says_it_may_still_land(monkeypatch):
+    kb = types.SimpleNamespace(press=lambda k: _hang())
+    d = _page_daemon(monkeypatch, types.SimpleNamespace(url="https://x.test/", keyboard=kb))
+    _quick(monkeypatch, _h)
+    assert "may still take effect" in _run(d, "keys", keys="Enter")["error"]
+
+
+def test_a_press_that_times_out_still_counts_as_held(monkeypatch):
+    from vibatchium.daemon import handlers_extra as _x
+    mouse = types.SimpleNamespace(down=lambda **k: _hang())
+    d = _page_daemon(monkeypatch, types.SimpleNamespace(url="https://x.test/", mouse=mouse))
+    _quick(monkeypatch, _x)
+    out = _run(d, "mouse", action="down", x=1, y=1)
+    assert "may still take effect" in out["error"]
+    assert d.registry._entries["t"].flags["_buttons_down"]      # ambient must not drag
+
+
 def test_no_page_call_is_awaited_without_a_time_limit():
     """These wait forever on a stuck page, some despite taking a `timeout`.
     Wrap them in `settle.bounded`."""
     untimed = {"evaluate", "evaluate_handle", "title", "count", "content",
-               "screenshot", "wait_for_function", "pdf"}
+               "screenshot", "wait_for_function", "pdf",
+               "set_viewport_size", "emulate_media"}
     # Its callers put the time limit around the whole read.
     allowed = {("handlers.py", "surface.content()")}
     bad = []

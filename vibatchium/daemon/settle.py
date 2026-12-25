@@ -41,7 +41,12 @@ _STILL_JS = """(s) => {
 }"""
 
 
-async def bounded(call, what: str, timeout_s: float | None = PAGE_CALL_TIMEOUT_S):
+# Under the clients' 120s, so the caller hears that the input may still land.
+INPUT_TIMEOUT_S = 90.0
+
+
+async def bounded(call, what: str, timeout_s: float | None = PAGE_CALL_TIMEOUT_S,
+                  *, acts: bool = False):
     """Await a page call that can otherwise wait forever, and the verb with it.
 
     `evaluate()`, `title()`, `count()`, `content()` and the raw `mouse` and
@@ -52,6 +57,8 @@ async def bounded(call, what: str, timeout_s: float | None = PAGE_CALL_TIMEOUT_S
     A call that runs out of time is left to finish on its own, which it does at
     the latest when the browser closes. Cancelling it instead makes asyncio log
     "Future exception was never retrieved" for each one.
+
+    ``acts`` is for input: the error then warns that it may still land.
     """
     task = asyncio.ensure_future(call)
     task.add_done_callback(lambda t: t.cancelled() or t.exception())
@@ -59,7 +66,9 @@ async def bounded(call, what: str, timeout_s: float | None = PAGE_CALL_TIMEOUT_S
     if not done:
         raise TimeoutError(
             f"{what}: no answer from the page in {timeout_s:g}s. Its main "
-            f"thread is busy or it is navigating")
+            f"thread is busy or it is navigating"
+            + (". The input may still take effect: check the page before "
+               "retrying" if acts else ""))
     return task.result()
 
 

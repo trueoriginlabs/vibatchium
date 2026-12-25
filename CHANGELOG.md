@@ -9,7 +9,9 @@ minor bumps may include breaking changes; we'll always call them out here.
 **Behaviour changes:** an explore that spends more than 150s on its page now
 gives up (`VIBATCHIUM_EXPLORE_TIMEOUT_S`, 0 = no limit). Verbs that could wait
 forever on a stuck page (`go`, `title`, `count`, `screenshot`, `press`, `mouse`, …)
-now end with a "no answer from the page" error, or a partial result.
+now end with a "no answer from the page" error, or a partial result. When that verb
+was input (`press`, `click`, `mouse`, `scroll`), it may still land afterwards: the error
+says so, and the page needs a look before a retry.
 
 ### fix: verbs and explores that never ended
 
@@ -22,29 +24,31 @@ refused. See `docs/explore-session-leak.md`.
 - `go` could hang the same way and hold its session's lock: Playwright's
   `wait_for_function` and `screenshot` overrun their own timeout when the page's
   main thread is stuck, and the raw mouse and keyboard calls have none. All of
-  these, and every `evaluate()`, `title()`, `count()` and `content()`, now have a
-  limit of their own. A test keeps it that way.
+  these, and every `evaluate()`, `title()`, `count()`, `content()`, viewport and media
+  change, now have a limit of their own. A test keeps it that way. Browser-level calls
+  (`storage_export`, cookies, opening a tab) still have none.
 - If the page never gives its title, `go` returns `title_error`: walls are
   recognised by title, so one would have gone unnoticed.
 - The idle-freezer paused explores that were still reading. The 0.18.6 guard
   marked the session the call was routed to, never the one explore mints.
-- `explore` has an overall deadline, shorter after a long queue or launch so the
-  client still gets the answer. If only the screenshot is missing, the text is
+- `explore` has an overall deadline, shorter after a long queue or launch so the CLI,
+  MCP and REST clients (240s) still get the answer. If only the screenshot is missing, the text is
   returned with `screenshot_error`.
-- `map` and `diff_map` used to return the text unredacted if the check for vault
-  secrets failed, for example during a reload. In a session that filled a secret
-  they now fail instead. Other sessions skip the check.
+- `map` and `diff_map` leaked vault secrets in two cases. A secret inside an iframe or
+  a shadow root was never redacted. And if the check for secrets failed, for example
+  during a reload, the text came back unredacted; in a session that filled a secret
+  they now fail instead.
 - `vb daemon list` shows uptime and names `vb show` daemons instead of calling
   them orphans. It prints the close command for any up over a day.
 - A client that disconnects before its reply no longer logs a traceback.
 
 ### fix: a shared daemon that stays off the desktop, and a quieter log
 
-- After a shutdown, whichever client called first started the shared daemon with its
-  own environment. If that was a desktop terminal, any caller could then open windows
-  there. `touch ~/.config/vibatchium/daemon-no-display` makes the primary daemon start
-  without a display whoever starts it. Nothing changes without the file, and `vb show`
-  and isolated daemons ignore it.
+- The shared daemon runs with the environment of whichever client starts it. If that
+  was a desktop terminal, any caller could then open windows there. With
+  `~/.config/vibatchium/daemon-no-display` present, the primary daemon drops its display
+  at startup. Nothing changes without the file, and `vb show` and isolated daemons
+  ignore it.
 - Closing a session no longer tries to reopen its last tab, which failed and logged
   "last-page revive failed" on nearly every explore.
 - `vb fetch` of a dead host, a bad certificate or a timeout logs one warning line, not

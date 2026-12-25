@@ -395,8 +395,10 @@ def build_app(*, require_auth: bool = True, token: str | None = None,
         # Daemon call is sync — run in thread so we don't block the event loop
         import asyncio
         try:
+            # Same as the CLI and MCP: an explore can outlast the 120s default.
+            extra = {"timeout": 240.0} if cmd == "explore" else {}
             result = await asyncio.to_thread(daemon_call, cmd, call_args,
-                                              session=session)
+                                              session=session, **extra)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=500,
                                 detail=f"{type(exc).__name__}: {exc}") from exc

@@ -20,7 +20,8 @@ from . import elements
 from . import freeze as _freeze
 from . import lease as _lease
 from . import secret_guard as _secret_guard
-from .settle import RequestWatch, bounded, wait_settled
+from ..proxy import mask_userinfo
+from .settle import INPUT_TIMEOUT_S, RequestWatch, bounded, wait_settled
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, PROFILES_DIR, get_active_session_name,
     list_session_names, secure_mkdir, secure_write, session_dir,
@@ -323,29 +324,51 @@ _UNMASK_JS = """el => {
 # it from any snapshot/diff text before it egresses (0.16.3 masked pixels only).
 _SECRET_VALUES_JS = """() => {
   const out = [];
-  for (const el of document.querySelectorAll('[data-vb-secret]')) {
-    if (el && el.value) out.push(el.value);
-  }
+  const walk = (root) => {
+    for (const el of root.querySelectorAll('[data-vb-secret]')) {
+      if (el.value) out.push(el.value);
+    }
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(document);
   return out;
 }"""
+
+
+def _frames_under(surface) -> list:
+    """Every frame a snapshot of `surface` (a page or a frame) can include."""
+    if hasattr(surface, "frames"):
+        return list(surface.frames)
+    out = [surface]
+    for child in getattr(surface, "child_frames", []):
+        out += _frames_under(child)
+    return out
 
 
 async def _redact_secret_values(entry, surface, text: str) -> str:
     """Strip any masked-secret VALUE out of snapshot/diff text before it leaves the
     daemon. Targeted (only `data-vb-secret` field values), so non-secret input values in
-    `map` are unaffected. Free when the session never filled a secret. When it did,
-    a failed lookup raises: the text may hold a value we could not look up."""
-    if not text or entry is None or not entry.flags.get("secret_filled"):
+    `map` are unaffected.
+
+    The page is always asked: the entry's `secret_filled` flag dies with the session,
+    but an attached Chrome keeps the filled field. The flag only decides what a failed
+    lookup means. Set, the text may hold a value we could not look up, so it raises."""
+    if not text:
         return text
-    try:
-        vals = await bounded(surface.evaluate(_SECRET_VALUES_JS), "secret redaction", 30)
-    except Exception as exc:
+    filled = entry is not None and entry.flags.get("secret_filled")
+    found = await asyncio.gather(
+        *(bounded(f.evaluate(_SECRET_VALUES_JS), "secret redaction", 10 if filled else 3)
+          for f in _frames_under(surface)), return_exceptions=True)
+    failed = next((r for r in found if isinstance(r, Exception)), None)
+    if filled and failed is not None:
         raise RuntimeError(
             f"a vault secret was filled in this session and the page could not be "
-            f"checked for it, so its text is withheld; try again ({exc})") from exc
-    for v in vals or []:
-        if v:
-            text = text.replace(v, "«secret»")
+            f"checked for it, so its text is withheld; try again ({failed})") from failed
+    vals = {v for r in found if isinstance(r, list) for v in r}
+    for v in sorted(vals, key=len, reverse=True):    # one may contain another
+        text = text.replace(v, "«secret»")
     return text
 
 
@@ -1880,8 +1903,9 @@ def register_all(daemon) -> None:
         vp = doc.get("viewport") or {}
         if vp.get("width") and vp.get("height"):
             try:
-                await s.page.set_viewport_size({"width": int(vp["width"]),
-                                                  "height": int(vp["height"])})
+                await bounded(s.page.set_viewport_size({"width": int(vp["width"]),
+                                                  "height": int(vp["height"])}),
+                              "viewport", 30)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -2414,12 +2438,12 @@ def register_all(daemon) -> None:
                 if not clock.expired():
                     raise       # an inner call's own timeout; its message is better
                 log.warning("explore gave up after %.0fs session=%s url=%s",
-                            limit, current_session_ctx.get(), url)
+                            limit, current_session_ctx.get(), mask_userinfo(url))
                 if page:        # only the optional screenshot was still missing
                     page["screenshot_error"] = f"gave up after {limit:g}s"
                     return page
                 raise TimeoutError(
-                    f"explore gave up on {url} after {limit:g}s: the page never "
+                    f"explore gave up on {mask_userinfo(url)} after {limit:g}s: the page never "
                     f"finished loading or reading") from None
             finally:
                 if entry is not None:
@@ -2700,7 +2724,10 @@ def register_all(daemon) -> None:
         render = args.get("wait_for_render", True)
         with RequestWatch(s.page) if render else contextlib.nullcontext() as watch:
             try:
-                resp = await s.page.goto(url, wait_until=wait_until, timeout=timeout)
+                # goto times out by itself. `bounded` only keeps its late error quiet when
+                # explore gives up on it.
+                resp = await bounded(s.page.goto(url, wait_until=wait_until, timeout=timeout),
+                                     "navigation", None)
             except Exception as exc:
                 if "ERR_HTTP_RESPONSE_CODE_FAILURE" in str(exc):
                     raise RuntimeError(
@@ -3075,7 +3102,8 @@ def register_all(daemon) -> None:
     @daemon.handler("keys")
     async def _keys(d, args):
         s = _need_session(d)
-        await bounded(s.page.keyboard.press(args["keys"]), "key press", 30)
+        await bounded(s.page.keyboard.press(args["keys"]), "key press",
+                      INPUT_TIMEOUT_S, acts=True)
         return {"pressed": args["keys"]}
 
     # ─── screenshot ───────────────────────────────────────────────────────
@@ -3455,7 +3483,7 @@ def register_all(daemon) -> None:
             return {"scrolled_to": args["target"]}
         dx = int(args.get("dx", 0))
         dy = int(args.get("dy", 0))
-        await bounded(s.page.mouse.wheel(dx, dy), "scroll", 30)
+        await bounded(s.page.mouse.wheel(dx, dy), "scroll", INPUT_TIMEOUT_S, acts=True)
         return {"scrolled": [dx, dy]}
 
     @daemon.handler("is")
@@ -3481,9 +3509,9 @@ def register_all(daemon) -> None:
     async def _viewport(d, args):
         s = _need_session(d)
         if "width" in args and "height" in args:
-            await s.page.set_viewport_size(
+            await bounded(s.page.set_viewport_size(
                 {"width": int(args["width"]), "height": int(args["height"])}
-            )
+            ), "viewport", 30)
         size = s.page.viewport_size or {}
         out = {"width": size.get("width"), "height": size.get("height")}
         # 0.19.3: on a scaled session the CSS viewport is no longer the size a

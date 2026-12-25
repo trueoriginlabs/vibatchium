@@ -139,6 +139,16 @@ def test_secret_is_redacted_from_the_accessibility_map(local_server, vault):
     assert "BBBBBBBBBBBB" not in dm, "secret leaked in the diff_map response"
 
 
+def test_a_secret_inside_an_iframe_is_redacted_from_the_map(local_server, vault):
+    """`map` includes iframe contents, so the lookup must reach them too."""
+    call("go", {"url": f"{local_server}/secret_iframe.html"})
+    call("frame", {"url": "secret_form"})
+    call("fill", {"target": "#f", "use_secret": f"{vault}:a"})
+    call("frame", {"clear": True})
+    text = call("map", {})["text"]
+    assert "«secret»" in text and "AAAAAAAAAAAA" not in text
+
+
 def test_secret_survives_a_show_password_toggle(local_server, vault):
     """A show-password 'eye' flips type=password -> text; native dots vanish. The disc
     mask must be applied to password fields too (unconditionally) so the value stays

@@ -11,7 +11,7 @@ import time
 import uuid
 from typing import Any
 
-from .daemon.paths import IS_PRIMARY_DAEMON, LOCK_PATH, NO_DISPLAY_FLAG, SOCK_PATH
+from .daemon.paths import LOCK_PATH, SOCK_PATH
 
 
 class DaemonNotRunning(RuntimeError):
@@ -76,16 +76,6 @@ def daemon_is_running(timeout: float = 1.5, attempts: int = 2) -> bool:
     return False
 
 
-def _spawn_env() -> dict[str, str]:
-    """The environment a spawned daemon gets: ours, minus the display when the
-    operator asked for that with NO_DISPLAY_FLAG."""
-    env = dict(os.environ)
-    if IS_PRIMARY_DAEMON and NO_DISPLAY_FLAG.exists():
-        for k in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"):
-            env.pop(k, None)
-    return env
-
-
 def spawn_daemon(wait: float = 5.0) -> None:
     """Spawn the daemon process detached from this process. Returns once the
     socket is accepting.
@@ -97,7 +87,6 @@ def spawn_daemon(wait: float = 5.0) -> None:
     """
     proc = subprocess.Popen(
         [sys.executable, "-m", "vibatchium.daemon.server"],
-        env=_spawn_env(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

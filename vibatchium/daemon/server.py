@@ -41,8 +41,9 @@ from . import lease as _lease
 from .. import fspolicy as _fspolicy
 from ..caps import resolve_caps as _resolve_caps, verb_in_caps
 from .paths import (
-    CACHE_DIR, DEFAULT_SESSION_NAME, LOCK_PATH, LOG_PATH, PID_PATH, SOCK_PATH,
-    get_active_session_name, validate_session_ref,
+    CACHE_DIR, DEFAULT_SESSION_NAME, LOCK_PATH, LOG_PATH, NO_DISPLAY_FLAG,
+    PID_PATH, SOCK_PATH, drop_display_if_flagged, get_active_session_name,
+    validate_session_ref,
 )
 from . import ambient as _ambient
 from . import freeze as _freeze
@@ -1326,6 +1327,8 @@ def main() -> None:
     handler.setFormatter(
         logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
     logging.basicConfig(level=level, handlers=[handler])
+    if drop_display_if_flagged(os.environ):
+        log.info("starting without a display (%s)", NO_DISPLAY_FLAG)
     asyncio.run(Daemon().run())
 
 

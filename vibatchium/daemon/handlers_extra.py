@@ -20,7 +20,7 @@ from pathlib import Path
 from . import elements, observe as _observe_mod
 from . import secret_guard as _secret_guard
 from .registry import current_session_ctx as _session_ctx
-from .settle import bounded
+from .settle import INPUT_TIMEOUT_S, bounded
 from .. import fspolicy
 
 
@@ -308,11 +308,13 @@ def register_extra(daemon) -> None:
                 )
                 set_cursor(entry, new_cursor, s.page)
             else:
-                await bounded(m.click(x, y, button=button), f"mouse {action}", 30)
+                await bounded(m.click(x, y, button=button), f"mouse {action}",
+                              INPUT_TIMEOUT_S, acts=True)
                 if track:
                     set_cursor(entry, (x, y), s.page)
         elif action == "dblclick":
-            await bounded(m.dblclick(x, y, button=button), f"mouse {action}", 30)
+            await bounded(m.dblclick(x, y, button=button), f"mouse {action}",
+                              INPUT_TIMEOUT_S, acts=True)
             if amb_on:
                 set_cursor(entry, (x, y), s.page)
         elif action == "move":
@@ -331,9 +333,11 @@ def register_extra(daemon) -> None:
             # that times out may still land.
             if entry is not None:
                 entry.flags["_buttons_down"] = True
-            await bounded(m.down(button=button), "mouse down", 30)
+            await bounded(m.down(button=button), "mouse down",
+                              INPUT_TIMEOUT_S, acts=True)
         elif action == "up":
-            await bounded(m.up(button=button), f"mouse {action}", 30)
+            await bounded(m.up(button=button), f"mouse {action}",
+                              INPUT_TIMEOUT_S, acts=True)
             if entry is not None:
                 entry.flags.pop("_buttons_down", None)
         elif action == "wheel":
@@ -355,7 +359,8 @@ def register_extra(daemon) -> None:
                                    "again for the remaining distance")
                 return out
             else:
-                await bounded(m.wheel(dx, dy), f"mouse {action}", 30)
+                await bounded(m.wheel(dx, dy), f"mouse {action}",
+                              INPUT_TIMEOUT_S, acts=True)
         else:
             raise ValueError(f"unknown mouse action: {action}")
         return {"action": action, "x": x, "y": y, "humanized": humanize}
@@ -693,7 +698,7 @@ def register_extra(daemon) -> None:
         if "color_scheme" in args: kwargs["color_scheme"] = args["color_scheme"]
         if "reduced_motion" in args: kwargs["reduced_motion"] = args["reduced_motion"]
         if "forced_colors" in args: kwargs["forced_colors"] = args["forced_colors"]
-        await s.page.emulate_media(**kwargs)
+        await bounded(s.page.emulate_media(**kwargs), "media", 30)
         return kwargs
 
     # ─── request interception (route) ─────────────────────────────────────
@@ -2192,7 +2197,8 @@ def register_extra(daemon) -> None:
                 cursor_pos=get_cursor(entry, s.page),
             ), s.page)
         else:
-            await bounded(s.page.mouse.click(cx, cy, button=button), "click", 30)
+            await bounded(s.page.mouse.click(cx, cy, button=button), "click",
+                          INPUT_TIMEOUT_S, acts=True)
             if d._ambient.is_on(_ctx.get()):
                 set_cursor(entry, (cx, cy), s.page)
         return {
@@ -2215,8 +2221,8 @@ def register_extra(daemon) -> None:
         dpr = result.get("devicePixelRatio", 1) or 1
         cx = result["x"] / dpr
         cy = result["y"] / dpr
-        await bounded(s.page.mouse.click(cx, cy), "click", 30)
-        await bounded(s.page.keyboard.type(args["text"]), "typing", 60)
+        await bounded(s.page.mouse.click(cx, cy), "click", INPUT_TIMEOUT_S, acts=True)
+        await bounded(s.page.keyboard.type(args["text"]), "typing", 60, acts=True)
         return {"typed": True, "x": cx, "y": cy,
                 "confidence": result["confidence"], "via": result["via"]}
 

@@ -203,9 +203,9 @@ async def humanized_click(page, x: float, y: float, *,
     released = False
     try:
         # inside the try: a press that times out may still land
-        await bounded(page.mouse.down(button=button), "mouse down", 30)
+        await bounded(page.mouse.down(button=button), "mouse down", 30, acts=True)
         await asyncio.sleep(sample_dwell_ms() / 1000)
-        await bounded(page.mouse.up(button=button), "mouse up", 30)
+        await bounded(page.mouse.up(button=button), "mouse up", 30, acts=True)
         released = True
     finally:
         if not released:
@@ -470,11 +470,11 @@ async def humanized_scroll(page, dx: float, dy: float, *,
         for t_ms, step_dy in sched:
             # absolute deadlines, so CDP round-trip time doesn't stretch the gesture
             await asyncio.sleep(max(0.0, t0 + t_ms / 1000 - loop.time()))
-            await bounded(page.mouse.wheel(dx / len(sched), step_dy), "scroll", 30)
+            await bounded(page.mouse.wheel(dx / len(sched), step_dy), "scroll", 30, acts=True)
         return math.copysign(sum(abs(d) for _, d in sched), dy)
     steps = sinusoidal_scroll(dy, duration_ms=duration_ms) if dy else [(duration_ms, 0)]
     for dt_ms, step_dy in steps:
-        await bounded(page.mouse.wheel(dx / max(1, len(steps)), step_dy), "scroll", 30)
+        await bounded(page.mouse.wheel(dx / max(1, len(steps)), step_dy), "scroll", 30, acts=True)
         await asyncio.sleep(dt_ms / 1000)
     return float(dy)
 
@@ -610,5 +610,5 @@ async def humanized_type(page, loc, text: str, *, timeout_ms: int = 30000) -> No
     """
     await loc.focus(timeout=timeout_ms)
     for ch, delay_ms in zip(text, budgeted_type_delays(len(text)), strict=True):
-        await bounded(page.keyboard.type(ch), "typing", 30)
+        await bounded(page.keyboard.type(ch), "typing", 30, acts=True)
         await asyncio.sleep(delay_ms / 1000)

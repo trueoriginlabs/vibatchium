@@ -525,7 +525,8 @@ def _schedule_revive(session: BrowserSession) -> None:
             await revive_page(session, force_new=True)
             log.info("active page died with no live siblings — opened a fresh page")
         except Exception as exc:  # noqa: BLE001
-            log.warning("last-page revive failed: %s", exc)
+            if not session._closing:
+                log.warning("last-page revive failed: %s", exc)
         finally:
             session._reviving = False
             session._revive_task = None

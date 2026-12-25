@@ -330,10 +330,17 @@ def _runtime_log_suffix(runtime_dir: str | None) -> str:
 _LOG_SUFFIX = _runtime_log_suffix(os.environ.get("XDG_RUNTIME_DIR"))
 
 # Operator opt-in for a shared box: while this file exists, the primary daemon
-# starts without a display no matter which client's environment spawns it, so
-# no caller can open a window on the desktop. Isolated daemons are unaffected.
+# drops its display at startup, so no caller can open a window on the desktop
+# whichever client's environment started it. Isolated daemons are unaffected.
 NO_DISPLAY_FLAG = CONFIG_DIR / "daemon-no-display"
-IS_PRIMARY_DAEMON = not _LOG_SUFFIX
+
+
+def drop_display_if_flagged(environ) -> bool:
+    if _LOG_SUFFIX or not NO_DISPLAY_FLAG.exists():
+        return False
+    for k in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"):
+        environ.pop(k, None)
+    return True
 _log_override = os.environ.get("VIBATCHIUM_LOG_FILE")
 if _log_override:
     LOG_PATH = Path(_log_override).expanduser()
