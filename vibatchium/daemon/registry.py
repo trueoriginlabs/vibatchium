@@ -38,6 +38,7 @@ from pathlib import Path
 
 from patchright.async_api import Playwright, async_playwright
 
+from . import driver_guard as _driver_guard
 from . import lease as _lease
 from .browser import BrowserSession, attach_session
 from .paths import (
@@ -449,6 +450,7 @@ class SessionRegistry:
                 self._pw = None
             if self._pw is None:
                 self._pw = await async_playwright().start()
+                self._pw.login_safe = _driver_guard.active()
                 log.info("started shared Playwright driver")
             return self._pw
 

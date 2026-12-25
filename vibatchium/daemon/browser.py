@@ -16,11 +16,14 @@ from patchright.async_api import (
     async_playwright,
 )
 
+from . import driver_guard as _driver_guard
 from . import file_chooser as _file_chooser
 from . import file_guard as _file_guard
 from .settle import bounded
 
 log = logging.getLogger("vibatchium.browser")
+
+_driver_guard.install()
 
 
 # ─── headless User-Agent de-Headless'ing ─────────────────────────────────
@@ -628,6 +631,7 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     owns_pw = pw is None
     if pw is None:
         pw = await async_playwright().start()
+        pw.login_safe = _driver_guard.active()
     # Chrome args for multi-session reliability:
     #   --disable-dev-shm-usage: write shared-memory files to /tmp instead of
     #     /dev/shm. /dev/shm defaults to 64MB in many containers/distros and
@@ -748,6 +752,11 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     if ignore_default_args:
         launch_kwargs["ignore_default_args"] = ignore_default_args
     if proxy:
+        has_login = proxy.get("username") or proxy.get("password")
+        if has_login and not getattr(pw, "login_safe", False):
+            if owns_pw:
+                await pw.stop()
+            raise RuntimeError(_driver_guard.REFUSED)
         launch_kwargs["proxy"] = proxy
     # 0.6.11: timezone coherence. Protocol-level CDP Emulation override
     # (survives Patchright's add_init_script filter AND reaches workers). Set to
