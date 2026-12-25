@@ -76,6 +76,11 @@ def daemon_is_running(timeout: float = 1.5, attempts: int = 2) -> bool:
     return False
 
 
+# -P: without it Python looks for modules in the current folder first, so a call from
+# inside another checkout, or a folder with a stray uuid.py, ran that code as the daemon.
+DAEMON_CMD = [sys.executable, "-P", "-m", "vibatchium.daemon.server"]
+
+
 def spawn_daemon(wait: float = 5.0) -> None:
     """Spawn the daemon process detached from this process. Returns once the
     socket is accepting.
@@ -86,7 +91,7 @@ def spawn_daemon(wait: float = 5.0) -> None:
     long-lived hosts (Claude Code, an MCP shell, a notebook).
     """
     proc = subprocess.Popen(
-        [sys.executable, "-m", "vibatchium.daemon.server"],
+        DAEMON_CMD,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

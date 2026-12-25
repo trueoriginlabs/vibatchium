@@ -31,7 +31,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 import uuid
@@ -261,7 +260,7 @@ class IsolatedDaemon:
         env = self._child_env()
         try:
             self._proc = subprocess.Popen(
-                [sys.executable, "-m", "vibatchium.daemon.server"],
+                _client.DAEMON_CMD,
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,

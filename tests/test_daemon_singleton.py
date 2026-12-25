@@ -128,3 +128,14 @@ def test_idle_reaper_disabled_by_default(tmp_path):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+
+
+def test_a_daemon_never_runs_code_from_the_current_folder(tmp_path, monkeypatch):
+    """`python -m` looks there first, so a stray uuid.py, or the vibatchium folder of
+    another checkout, used to run as the daemon."""
+    from vibatchium.sdk import isolated_daemon
+
+    (tmp_path / "uuid.py").write_text("raise SystemExit(9)\n")
+    monkeypatch.chdir(tmp_path)
+    with isolated_daemon(ram_floor_mb=0) as daemon:
+        assert daemon.call("status")

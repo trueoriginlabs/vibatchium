@@ -36,7 +36,6 @@ import shutil
 import signal
 import socket
 import subprocess
-import sys
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -216,7 +215,7 @@ def _spawn_login_daemon(env: dict[str, str], sock_path: Path,
     env and an explicit socket."""
     Path(sock_path).parent.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(
-        [sys.executable, "-m", "vibatchium.daemon.server"],
+        _client.DAEMON_CMD,
         env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True,
     )
