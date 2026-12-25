@@ -676,7 +676,7 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     # Wave 6.2a: WebRTC leak guard when a proxy is configured.
     if proxy:
         from ..proxy import webrtc_leak_guard_args
-        extra_args = list(extra_args) + webrtc_leak_guard_args()
+        extra_args = list(extra_args) + webrtc_leak_guard_args(proxy["server"])
     # 0.13.0: headless GPU WebGL — steer ANGLE to the real DRM render node so
     # UNMASKED_RENDERER reports the actual GPU instead of SwiftShader. Headless-only
     # (headed already reaches the GPU). This is a launch-flag change (JS-invisible,

@@ -201,7 +201,7 @@ async def launch_nodriver_session(
         # though HTTP is tunneled. The patchright path adds these in
         # launch_session; nodriver launches Chrome itself, so add them here.
         from ..proxy import webrtc_leak_guard_args
-        extra_args.extend(webrtc_leak_guard_args())
+        extra_args.extend(webrtc_leak_guard_args(proxy["server"]))
         # nodriver doesn't auto-inject Basic-Auth — caller must pass an
         # auth-handling extension or use a proxy URL that includes inline creds.
         # For now, warn if username/password present.

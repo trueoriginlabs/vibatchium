@@ -14,9 +14,9 @@ at launch time (Playwright accepts proxy config only at launch, not runtime).
 To switch a session's proxy: `vb proxy set/clear`, then restart the
 session (close + start).
 
-WebRTC leak guard: when a proxy is configured, the session's Chrome flags
-include `--disable-features=WebRtcHideLocalIpsWithMdns,WebRtcAllowInputVolumeAdjustment`
-to suppress real-IP leakage via STUN/RTC.
+WebRTC leak guard: when a proxy is configured, Chrome may not send WebRTC
+traffic around it (see `webrtc_leak_guard_args`), so a page can't learn the
+real IP over STUN.
 
 Credential hygiene: support `--proxy-file PATH` (file must be 0600) so the
 URL never appears in `ps`/shell history.
@@ -271,14 +271,27 @@ def load_session_proxy(profile_dir: Path) -> str | None:
 # ─── stealth flags (WebRTC leak guard) ────────────────────────────────
 
 
-def webrtc_leak_guard_args() -> list[str]:
-    """Chrome flags that suppress real-IP leakage through WebRTC STUN.
+def webrtc_leak_guard_args(server: str) -> list[str]:
+    """Chrome flags that keep WebRTC from going around the proxy at `server`.
 
     Apply alongside proxy config — without these, a malicious page can
     discover the real IP via STUN handshake even though all HTTP requests
     are tunneled through the proxy.
     """
+    # The names Chrome may still look up: the proxy's own, and pages on this machine, which
+    # Chrome opens without the proxy (Playwright sends those through it as well).
+    allowed = [urlparse(server).hostname, "localhost", "*.localhost", "127.0.0.1", "::1"]
     return [
-        "--disable-features=WebRtcHideLocalIpsWithMdns",
+        # Chrome, Brave and full Chromium know only the first name, the separate
+        # headless shell only the second.
+        "--webrtc-ip-handling-policy=disable_non_proxied_udp",
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        # Empty on purpose. A switch here has always replaced Playwright's own list, so
+        # a proxied session runs with Chrome's defaults. One of them, partitioned
+        # third-party storage, decides where embedded sites keep their logins: without
+        # this line those sessions would lose them.
+        "--disable-features=",
+        # WebRTC looks up names with this machine's own DNS and shows the page the answer.
+        # For everything else the proxy does the looking up.
+        "--host-resolver-rules=MAP * ~NOTFOUND" + "".join(f" , EXCLUDE {n}" for n in allowed),
     ]

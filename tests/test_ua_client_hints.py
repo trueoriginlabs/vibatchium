@@ -36,7 +36,7 @@ def _effective(args):
     sw = _switches(args)
     if not sw:
         return list(B.PLAYWRIGHT_DISABLED_FEATURES)
-    return sw[-1].split("=", 1)[1].split(",")
+    return [f for f in sw[-1].split("=", 1)[1].split(",") if f]
 
 
 def test_add_without_our_switch_keeps_playwrights_list_in_effect():
@@ -98,11 +98,6 @@ async def _launch_args(monkeypatch, tmp_path, ua, **kw):
     return sink["args"] or []
 
 
-def _webrtc_feats():
-    from vibatchium.proxy import webrtc_leak_guard_args
-    return _effective(webrtc_leak_guard_args())
-
-
 PROXY = {"server": "http://127.0.0.1:9"}
 UA = "Mozilla/5.0 Chrome/148.0"
 
@@ -117,13 +112,13 @@ async def test_proxied_override_launch_keeps_its_old_posture_plus_uach(monkeypat
     # Proxied launches have always run without Playwright's list (the WebRTC
     # guard's switch replaces it). The UA-CH fix must not change that.
     args = await _launch_args(monkeypatch, tmp_path, UA, proxy=PROXY)
-    assert _effective(args) == [*_webrtc_feats(), "UACHOverrideBlank"]
+    assert _effective(args) == ["UACHOverrideBlank"]
 
 
 async def test_no_override_launches_are_unchanged(monkeypatch, tmp_path):
     assert _switches(await _launch_args(monkeypatch, tmp_path, None)) == []
     args = await _launch_args(monkeypatch, tmp_path, None, proxy=PROXY)
-    assert _effective(args) == _webrtc_feats()
+    assert _effective(args) == []
 
 
 # ─── live: every launchable binary keeps its brands ─────────────────────

@@ -25,7 +25,7 @@ from vibatchium.client import call, DaemonError
 from vibatchium.daemon.paths import PROFILES_DIR
 from vibatchium.proxy import (
     ProxyParseError, parse, list_providers, load_proxy_file, save_session_proxy,
-    load_session_proxy, webrtc_leak_guard_args, mask_userinfo,
+    load_session_proxy, mask_userinfo,
 )
 
 
@@ -199,10 +199,88 @@ def test_save_session_proxy_validates_url(tmp_path):
 # ─── WebRTC leak guard ──────────────────────────────────────────────────
 
 
-def test_webrtc_leak_guard_args_has_correct_flags():
-    args = webrtc_leak_guard_args()
-    assert any("WebRtcHideLocalIpsWithMdns" in a for a in args)
-    assert any("disable_non_proxied_udp" in a for a in args)
+def test_live_no_address_leaks_past_the_proxy(tmp_path):
+    """A real page asks a STUN server for this machine's address. Without a proxy the
+    server is asked; with one, nothing is sent and the page learns no address at all.
+    (Until 0.21.3 the guard used a switch that Chrome doesn't know.)"""
+    import asyncio
+    import socket
+
+    from vibatchium.daemon import browser
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))     # sends nothing, only picks the outgoing address
+        except OSError:
+            pytest.skip("this machine has no network interface")
+        here = s.getsockname()[0]
+    stun = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    stun.bind(("0.0.0.0", 0))
+    stun.settimeout(0.1)
+
+    def asked() -> bool:
+        try:
+            return bool(stun.recv(2048))
+        except TimeoutError:
+            return False
+
+    async def visit(profile, proxy):
+        session = await browser.launch_session(profile, headless=True, proxy=proxy)
+        try:
+            found = await session.page.evaluate("""(stun) => new Promise((done) => {
+                const pc = new RTCPeerConnection({ iceServers: [{ urls: stun }] }), found = [];
+                pc.onicecandidate = (e) => e.candidate ? found.push(e.candidate.candidate) : done(found);
+                pc.createDataChannel("x");
+                pc.createOffer().then((offer) => pc.setLocalDescription(offer));
+                setTimeout(() => done(found), 4000);
+            })""", f"stun:{here}:{stun.getsockname()[1]}")
+            return found, asked()
+        finally:
+            await browser.close_session(session)
+
+    with stun:
+        if not asyncio.run(visit(tmp_path / "direct", None))[1]:
+            pytest.skip("Chrome sent no STUN request here, so there is nothing to compare")
+        while asked():      # repeats still in the queue
+            pass
+        assert asyncio.run(visit(tmp_path / "proxied", {"server": "http://127.0.0.1:9"})) == ([], False)
+
+
+def test_live_a_page_behind_a_proxy_cannot_use_our_dns(tmp_path, monkeypatch):
+    """WebRTC looks up another caller's name by itself, and the page can read the answer.
+    localhost.localdomain stands for any name: this machine answers it without a query.
+    The state leaves "new" only once Chrome has an address to connect to."""
+    import asyncio
+
+    from vibatchium import proxy
+    from vibatchium.daemon import browser
+
+    async def state(profile):
+        session = await browser.launch_session(profile, headless=True,
+                                               proxy={"server": "http://127.0.0.1:9"})
+        try:
+            return await session.page.evaluate("""async () => {
+                const pc = new RTCPeerConnection();
+                pc.createDataChannel("x");
+                const { sdp } = await pc.createOffer();
+                await pc.setLocalDescription({ type: "offer", sdp });
+                await pc.setRemoteDescription({ type: "answer", sdp: sdp.replace(/actpass/g, "active") });
+                await pc.addIceCandidate({ sdpMid: "0", candidate:
+                    "candidate:1 1 tcp 1518280446 localhost.localdomain 7003 typ host tcptype passive" });
+                for (let i = 0; i < 100 && pc.iceConnectionState === "new"; i++)
+                    await new Promise((r) => setTimeout(r, 30));
+                return pc.iceConnectionState;
+            }""")
+        finally:
+            await browser.close_session(session)
+
+    guard = proxy.webrtc_leak_guard_args
+    with monkeypatch.context() as m:
+        m.setattr(proxy, "webrtc_leak_guard_args",
+                  lambda server: [a for a in guard(server) if "host-resolver" not in a])
+        if asyncio.run(state(tmp_path / "without")) == "new":
+            pytest.skip("this machine doesn't answer localhost.localdomain, so there is nothing to see")
+    assert asyncio.run(state(tmp_path / "with")) == "new"
 
 
 # ─── daemon-level handler tests ─────────────────────────────────────────
