@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import json
 import logging
 import os
 import shlex
@@ -347,28 +348,37 @@ def _frames_under(surface) -> list:
     return out
 
 
+def _as_shown(value: str) -> set[str]:
+    """The forms `value` can take in a snapshot, which collapses whitespace and
+    escapes quotes and backslashes."""
+    forms = {value, " ".join(value.split())}
+    return forms | {json.dumps(f, ensure_ascii=False)[1:-1] for f in forms}
+
+
 async def _redact_secret_values(entry, surface, text: str) -> str:
     """Strip any masked-secret VALUE out of snapshot/diff text before it leaves the
     daemon. Targeted (only `data-vb-secret` field values), so non-secret input values in
     `map` are unaffected.
 
-    The page is always asked: the entry's `secret_filled` flag dies with the session,
-    but an attached Chrome keeps the filled field. The flag only decides what a failed
-    lookup means. Set, the text may hold a value we could not look up, so it raises."""
+    Every frame is always asked: what we remember of a fill dies with the session, but
+    an attached Chrome keeps the filled field. If a frame that may hold a secret does
+    not answer, this raises, because the text may hold a value we could not look up."""
     if not text:
         return text
-    filled = entry is not None and entry.flags.get("secret_filled")
+    page = getattr(surface, "page", surface)
+    frames = _frames_under(surface)
+    risky = [_secret_guard.may_hold_secret(entry, page, f) for f in frames]
     found = await asyncio.gather(
-        *(bounded(f.evaluate(_SECRET_VALUES_JS), "secret redaction", 10 if filled else 3)
-          for f in _frames_under(surface)), return_exceptions=True)
-    failed = next((r for r in found if isinstance(r, Exception)), None)
-    if filled and failed is not None:
+        *(bounded(f.evaluate(_SECRET_VALUES_JS), "secret redaction", 10 if r else 3)
+          for f, r in zip(frames, risky, strict=True)), return_exceptions=True)
+    failed = next((res for res, r in zip(found, risky, strict=True) if r and isinstance(res, Exception)), None)
+    if failed is not None:
         raise RuntimeError(
             f"a vault secret was filled in this session and the page could not be "
             f"checked for it, so its text is withheld; try again ({failed})") from failed
-    vals = {v for r in found if isinstance(r, list) for v in r}
-    for v in sorted(vals, key=len, reverse=True):    # one may contain another
-        text = text.replace(v, "«secret»")
+    forms = {f for res in found if isinstance(res, list) for v in res for f in _as_shown(v)}
+    for f in sorted(filter(None, forms), key=len, reverse=True):    # one may contain another
+        text = text.replace(f, "«secret»")
     return text
 
 

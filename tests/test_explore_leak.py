@@ -295,45 +295,91 @@ def _secret_entry(filled):
     return e
 
 
-def test_redaction_withholds_the_text_when_the_lookup_fails():
-    async def run(entry):
-        surface = types.SimpleNamespace(evaluate=lambda js: _context_destroyed())
-        return await _h._redact_secret_values(entry, surface, "hunter2")
+class _Surface:         # hashable and weakly referenceable, like a real page
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
 
+
+def _frame(*values, children=(), fail=None):
+    async def evaluate(js):
+        if fail:
+            raise RuntimeError(fail)
+        return list(values)
+    f = _Surface(evaluate=evaluate, child_frames=list(children))
+    f.page = f
+    return f
+
+
+def _page(*frames):
+    return _Surface(frames=list(frames))
+
+
+def _redact(entry, surface, text):
+    return asyncio.run(_h._redact_secret_values(entry, surface, text))
+
+
+def test_redaction_withholds_the_text_when_the_lookup_fails():
+    bad = _frame(fail="Execution context was destroyed")
     with pytest.raises(RuntimeError, match="withheld") as err:
-        asyncio.run(run(_secret_entry(True)))
+        _redact(_secret_entry(True), bad, "hunter2")
     assert "hunter2" not in str(err.value)
     # No secret was ever filled: a busy page must not cost `map` its answer.
-    assert asyncio.run(run(_secret_entry(False))) == "hunter2"
-
-
-def _frame(*values, children=()):
-    async def evaluate(js):
-        return list(values)
-    return types.SimpleNamespace(evaluate=evaluate, child_frames=list(children))
+    assert _redact(_secret_entry(False), bad, "hunter2") == "hunter2"
 
 
 def test_a_secret_is_redacted_without_the_sessions_own_flag():
     # Close a session on an attached Chrome and attach again: the flag is gone,
     # the filled page is not.
-    out = asyncio.run(_h._redact_secret_values(_secret_entry(False), _frame("hunter2"),
-                                               "pass: hunter2"))
-    assert out == "pass: «secret»"
+    assert _redact(_secret_entry(False), _frame("hunter2"), "pass: hunter2") == "pass: «secret»"
 
 
 def test_secrets_in_nested_frames_are_redacted_longest_first():
     inner = _frame("hunter2-long")
-    page = types.SimpleNamespace(frames=[_frame("hunter2"), inner])
-    for surface in (page, _frame("hunter2", children=[_frame(children=[inner])])):
-        out = asyncio.run(_h._redact_secret_values(None, surface, "hunter2-long hunter2"))
-        assert out == "«secret» «secret»"
+    for surface in (_page(_frame("hunter2"), inner),
+                    _frame("hunter2", children=[_frame(children=[inner])])):
+        assert _redact(None, surface, "hunter2-long hunter2") == "«secret» «secret»"
 
 
-def test_one_frame_that_fails_withholds_a_filled_sessions_text():
-    bad = types.SimpleNamespace(evaluate=lambda js: _context_destroyed())
-    page = types.SimpleNamespace(frames=[_frame("hunter2"), bad])
+@pytest.mark.parametrize("value, shown", [
+    ('pQ"zz\\Kx: #9!', r'pQ\"zz\\Kx: #9!'),
+    ("two  spaces77", "two spaces77"),
+    ("trail77 ", "trail77"),
+    ('a"  b', r'a\" b')])
+def test_secrets_are_found_the_way_a_snapshot_prints_them(value, shown):
+    assert _redact(None, _frame(value), f'textbox "P": "{shown}"') == 'textbox "P": "«secret»"'
+
+
+def test_only_a_frame_that_may_hold_the_secret_can_withhold_the_text():
+    # A hung ad iframe, long after the login, must not cost `map` its answer.
+    from vibatchium.daemon import secret_guard as g
+    login, ad = _frame(), _frame(fail="no answer")
+    page = _page(login, ad)
+    g._FILLED[page] = [(object(), login, "token")]
+    assert _redact(_secret_entry(True), page, "news") == "news"
+    g._FILLED[page] = [(object(), ad, "token")]
     with pytest.raises(RuntimeError, match="withheld"):
-        asyncio.run(_h._redact_secret_values(_secret_entry(True), page, "hunter2"))
+        _redact(_secret_entry(True), page, "news")
+
+
+@pytest.mark.parametrize("fail, sent", [(None, ["pass: «secret»"]), ("no answer", [])])
+def test_observe_never_sends_a_secret_to_the_model(monkeypatch, fail, sent):
+    from vibatchium.daemon import observe, secret_guard as g
+    page = _page(_frame("hunter2", fail=fail))
+    page.url = "https://x.test/"
+    g._FILLED[page] = [(object(), page.frames[0], "token")]
+    got = []
+
+    async def snapshot(_page, depth=None):
+        return types.SimpleNamespace(text=lambda indent=True: "pass: hunter2")
+
+    async def llm(intent, url, text, **kw):
+        got.append(text)
+
+    monkeypatch.setattr(observe.elements, "take_snapshot", snapshot)
+    monkeypatch.setattr(observe, "llm_plan", llm)
+    monkeypatch.setattr(observe, "cache_put", lambda *a: None)
+    asyncio.run(observe.observe(page, "log in", use_llm=True, force_refresh=True))
+    assert got == sent
 
 
 def test_an_unanswered_mask_is_not_reported_as_masked(monkeypatch):

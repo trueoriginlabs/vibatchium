@@ -338,6 +338,15 @@ async def track_secret_field(page, handle, frame=None) -> bool:
     return True
 
 
+def may_hold_secret(entry, page, frame) -> bool:
+    """Whether `frame` may hold a value we filled. With no record for the page (a fill
+    that failed halfway), the session's own flag decides."""
+    tracked = _FILLED.get(page)
+    if tracked is None:
+        return bool(entry is not None and entry.flags.get("secret_filled"))
+    return any(f is None or f is frame for _h, f, _token in tracked)
+
+
 async def _same_document(frame, token) -> bool | None:
     """True if `frame` still holds the document the token was stamped into,
     False if it navigated / detached, None if it can't tell in time."""

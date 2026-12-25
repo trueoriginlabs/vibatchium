@@ -139,6 +139,14 @@ def test_secret_is_redacted_from_the_accessibility_map(local_server, vault):
     assert "BBBBBBBBBBBB" not in dm, "secret leaked in the diff_map response"
 
 
+def test_a_secret_the_snapshot_escapes_is_redacted(local_server, vault):
+    call("secret_set", {"site": vault, "key": "a", "value": 'pQ"zz\\Kx  #9!'})
+    go_form(local_server)
+    call("fill", {"target": "#f", "use_secret": f"{vault}:a"})
+    text = call("map", {})["text"]
+    assert "«secret»" in text and "zz" not in text and "Kx" not in text
+
+
 def test_a_secret_inside_an_iframe_is_redacted_from_the_map(local_server, vault):
     """`map` includes iframe contents, so the lookup must reach them too."""
     call("go", {"url": f"{local_server}/secret_iframe.html"})

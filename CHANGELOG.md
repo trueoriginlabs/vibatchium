@@ -10,8 +10,8 @@ minor bumps may include breaking changes; we'll always call them out here.
 gives up (`VIBATCHIUM_EXPLORE_TIMEOUT_S`, 0 = no limit). Verbs that could wait
 forever on a stuck page (`go`, `title`, `count`, `screenshot`, `press`, `mouse`, …)
 now end with a "no answer from the page" error, or a partial result. When that verb
-was input (`press`, `click`, `mouse`, `scroll`), it may still land afterwards: the error
-says so, and the page needs a look before a retry.
+was input, it may still land afterwards, so look at the page before a retry. The errors
+of `keys`, `mouse`, `scroll` and the vision verbs say so.
 
 ### fix: verbs and explores that never ended
 
@@ -34,10 +34,11 @@ refused. See `docs/explore-session-leak.md`.
 - `explore` has an overall deadline, shorter after a long queue or launch so the CLI,
   MCP and REST clients (240s) still get the answer. If only the screenshot is missing, the text is
   returned with `screenshot_error`.
-- `map` and `diff_map` leaked vault secrets in two cases. A secret inside an iframe or
-  a shadow root was never redacted. And if the check for secrets failed, for example
-  during a reload, the text came back unredacted; in a session that filled a secret
-  they now fail instead.
+- Vault secrets could leak in page snapshots. `map` and `diff_map` missed a secret
+  inside an iframe or a shadow root, and one with a quote, a backslash or repeated
+  spaces. If the check for secrets failed, for example during a reload, the text came
+  back unredacted; now the verb fails instead. `observe --llm` sent the snapshot to the
+  model API without any redaction.
 - `vb daemon list` shows uptime and names `vb show` daemons instead of calling
   them orphans. It prints the close command for any up over a day.
 - A client that disconnects before its reply no longer logs a traceback.

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -31,6 +32,8 @@ from dataclasses import dataclass
 
 from . import elements
 from .paths import CACHE_DIR
+
+log = logging.getLogger("vibatchium.observe")
 
 
 CACHE_PATH = CACHE_DIR / "observe-cache.json"
@@ -445,7 +448,12 @@ async def observe(page, intent: str, *, use_llm: bool = False,
     plan: list[dict] = []
     source = "heuristic"
     if use_llm:
-        llm = await llm_plan(intent, url, yaml_text)
+        from .handlers import _redact_secret_values
+        try:
+            llm = await llm_plan(intent, url, await _redact_secret_values(None, page, yaml_text))
+        except RuntimeError as exc:     # it may hold a vault secret: nothing is sent
+            log.warning("observe: planning without the model: %s", exc)
+            llm = None
         if llm:
             plan = llm
             source = "llm"
