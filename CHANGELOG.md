@@ -6,6 +6,61 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+## [0.21.3] — 2026-12-26
+
+Security: three holes. Update if you use `fetch` or `search`, or a proxy.
+
+**After updating:**
+
+1. Run `vb install --skip-chrome`. If it says `lane:fetch: unavailable`, run the command it
+   prints: `vb update` can leave the old library in place.
+2. Restart every daemon, because a running one keeps the old code. First run
+   `vb show --close NAME` for each window that `vb daemon list` shows, then `vb shutdown`,
+   and `vb daemon reap --all` if you use private (`--isolated`) daemons. `vb status` shows
+   which version is running.
+3. If your proxy has a login, change its password. Not earlier: an old daemon could still
+   give the new one away.
+
+### security: `fetch` and `search` ran on a library with a hole that is being exploited
+
+curl_cffi before 0.17.0 unpacks Brotli with a decoder that has a memory-corruption hole
+(CVE-2026-111497, exploited since October 2026). A page fetched with `vb fetch`, or a search
+engine's answer to `vb search`, could crash or hang the daemon, or possibly run code as you.
+The `fetch` and `all` extras now need curl_cffi 0.17.1, and both verbs refuse to run on a
+build that still has the hole.
+
+Chrome unpacks the pages you open in the browser itself, and its decoder is fixed since
+version 148. If yours is older (`vb start` prints `browser_version`), update it. The browser
+driver's own web client (`context.request`) still has an old decoder. No built-in verb uses
+it, but a plugin can, and should only do so on sites it trusts.
+
+curl_cffi now looks up names by itself, so `vb fetch` no longer finds `.local` names. Use
+the address, or open the page in the browser.
+
+### security: any website could get your proxy's login
+
+With a proxy that has a username and password, a site that answered with a login prompt
+(401) was sent both. The cause is in Patchright's driver (playwright#43326). vibatchium now
+corrects it as the driver loads, so only the proxy gets its login, and refuses to start a
+session with a proxy login if it can't. This covers pages and the driver's own HTTP client
+(`context.request`), which plugins can use. Pages still get a normal 401.
+
+### security: a page could see your real address behind a proxy
+
+The guard that keeps WebRTC from going around a proxy used a switch that Chrome doesn't
+know, and a second one that uncovered the address in your local network. In a session with a
+proxy, any page that asked could read both your public and your local address. WebRTC could
+also look up names with your own DNS server and show the page the answer. Chrome now gets
+the switch it knows and looks up only the proxy's name; real pages in the test suite check
+both. Calls and other direct WebRTC connections in a session with a proxy now need a service
+that offers a TCP relay.
+
+### fix: the daemon could start with code from the current folder
+
+Python looks for modules in the current folder first. A call from inside another vibatchium
+checkout started that version as the shared daemon, and a stray `uuid.py` in the folder ran
+as part of it. The daemon now starts without the current folder on its path.
+
 ## [0.21.2] — 2026-12-25
 
 Security: vault secrets could show up in page snapshots. Update if you use
