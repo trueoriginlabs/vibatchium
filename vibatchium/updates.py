@@ -70,7 +70,7 @@ def is_editable() -> bool:
 def is_uvx() -> bool:
     """Run through `uvx`: the environment is uv's cache, `vb update` can't change it."""
     parts = Path(sys.prefix).resolve().parts
-    return "uv" in parts and any(p.startswith(("archive-v", "environments-v")) for p in parts)
+    return any(p.startswith(("archive-v", "environments-v")) for p in parts)
 
 
 # ─── daemon side ────────────────────────────────────────────────────────────
@@ -118,41 +118,65 @@ def available() -> dict | None:
     if switched_off():
         return None
     saved = _read_answer()
-    mine, latest, safe = (parse(v) for v in (__version__, saved.get("latest"),
+    mine, latest, safe = (parse(v) for v in (_on_disk(), saved.get("latest"),
                                              saved.get("safe")))
     if not mine or not latest or latest <= mine:
         return None
     security = bool(safe and mine < safe)
     new = saved["latest"]
-    how = "uvx vibatchium@latest" if is_uvx() else "vb update"
-    text = (f"vibatchium {__version__} has a known security hole. Version {new} fixes it."
-            if security else f"vibatchium {new} is out. This machine has {__version__}.")
-    return {"installed": __version__, "available": new, "security": security,
-            "command": how,
+    have = ".".join(map(str, mine))
+    # uvx fetches the new version; stopping the daemon is what puts it to use.
+    how = "uvx vibatchium@latest shutdown" if is_uvx() else "vb update"
+    text = (f"vibatchium {have} has a known security hole. Version {new} fixes it."
+            if security else f"vibatchium {new} is out. This machine has {have}.")
+    return {"installed": have, "available": new, "security": security, "command": how,
             "note": f"{text} `{how}` installs it and closes open browser sessions, "
-                    f"so the user decides when. To turn this off: "
-                    f"VIBATCHIUM_NO_UPDATE_CHECK=1."}
+                    f"so the user decides when. To turn this off: touch {OFF_FILE}"}
+
+
+def _on_disk() -> str:
+    """The installed version. An MCP server that was running during `vb update` is
+    older than that, and must not go on warning about itself."""
+    try:
+        from importlib.metadata import version
+        disk = version("vibatchium")
+    except Exception:  # noqa: BLE001
+        disk = ""
+    return max(__version__, disk, key=lambda v: parse(v) or (0,))
+
+
+TERMINAL = "terminal"
+
+
+def unattended() -> bool:
+    """An agent that nobody watches (`claude -p`, the SDK): a notice would be wasted.
+    MCP servers get the second variable only."""
+    return (os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0"
+            or os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk"))
 
 
 def agent_session() -> str | None:
-    """The id of the agent session we run in, or None. None too when the agent
-    says nobody is watching: the one notice would be used up unseen."""
-    if os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0":
+    """The agent session we run in, or None. Some agents only say that they are one."""
+    if unattended():
         return None
-    return os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or None
+    return next((v for k in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_AGENT",
+                             "GEMINI_CLI", "AI_AGENT") if (v := os.environ.get(k))), None)
 
 
 def claim(update: dict, reader: str) -> bool:
-    """True exactly once: per version on this machine, or, for a security release,
-    per reader (an agent session, or a day at the terminal)."""
-    name = update["available"]
-    if update["security"]:
-        name += "-" + hashlib.sha256(reader.encode()).hexdigest()[:16]
+    """Count one showing; False when there were enough. A security release: once a
+    day at the terminal and once a day for agents. Any other: once at the terminal,
+    and in three agent sessions, since a subagent or a cut-off output can swallow one."""
+    where = TERMINAL if reader == TERMINAL else "agent"
+    name = f"{update['available']}-{where}"
     try:
         SHOWN_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for old in SHOWN_DIR.glob("*-*"):
-            if time.time() - old.stat().st_mtime > 30 * _DAY:
-                old.unlink(missing_ok=True)
+        if update["security"]:
+            name += time.strftime("-%Y%m%d")
+        elif where == "agent":
+            if len(list(SHOWN_DIR.glob(f"{name}-*"))) >= 3:
+                return False
+            name += "-" + hashlib.sha256(reader.encode()).hexdigest()[:16]
         (SHOWN_DIR / name).touch(mode=0o600, exist_ok=False)
         return True
     except OSError:    # shown already, or nowhere to write it down: stay silent

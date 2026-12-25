@@ -69,13 +69,12 @@ class Snapshot:
 # they are also kept (`diff_map` prints the old one after the page has moved on)
 # and sent to a model (`observe --llm`).
 
+# The old attribute stays here: vb before 0.22.0 may have filled a field in an attached Chrome.
 _SECRET_VALUES_JS = """() => {
   const out = [];
   const walk = (root) => {
-    for (const el of root.querySelectorAll('[data-masked="filled"]')) {
-      if (el.value) out.push(el.value);
-    }
     for (const el of root.querySelectorAll('*')) {
+      if (el.value && (el.__vbSecret || el.getAttribute('data-masked') === 'filled' || el.hasAttribute('data-vb-secret'))) out.push(el.value);
       if (el.shadowRoot) walk(el.shadowRoot);
     }
   };

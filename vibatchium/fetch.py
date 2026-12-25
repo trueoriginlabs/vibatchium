@@ -50,6 +50,13 @@ def brotli_has_hole(curl_version: str) -> bool:
     return patch < _BROTLI_FIXED.get((major, minor), 0)
 
 
+def refuse_line_breaks(verb: str, method: str, headers: dict) -> None:
+    """curl_cffi sends these as they are, so a line break in one would add a second
+    request (GHSA-xj76-fvwc-qxqp)."""
+    if any(c in f"{k}{v}" for k, v in (*headers.items(), ("", method)) for c in "\r\n\0"):
+        raise ValueError(f"{verb} refused: a header or the method contains a line break")
+
+
 def load_curl_cffi(verb: str):
     """``curl_cffi.requests`` for ``verb``, or a RuntimeError that says what to install.
 

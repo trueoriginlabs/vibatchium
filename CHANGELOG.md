@@ -12,17 +12,19 @@ vb now says when a newer version is out, and agents say that they use it.
 
 ### new: once a day, the daemon asks pypi.org for the newest version
 
-This is the first request vb makes on its own. It goes to
-`https://pypi.org/pypi/vibatchium/json` from the machine's own address, at most once a day.
-PyPI sees that address and the name `vibatchium`, not your version, and nothing about the
-sites you visit. The CLI and the MCP server only read the saved answer. To turn it off:
-`touch ~/.config/vibatchium/no-update-check`, or set `VIBATCHIUM_NO_UPDATE_CHECK=1`. It is
-also off with `NO_UPDATE_NOTIFIER`, `DO_NOT_TRACK` or `CI` set, and in a git checkout.
+This is the first regular request vb makes for itself. It goes to
+`https://pypi.org/pypi/vibatchium/json`, at most once a day and never through a session's
+proxy. PyPI sees your address and the name `vibatchium`, not your version, and nothing about
+the sites you visit. Other commands only read the saved answer. To turn it off:
+`touch ~/.config/vibatchium/no-update-check`. The variables `VIBATCHIUM_NO_UPDATE_CHECK`,
+`NO_UPDATE_NOTIFIER`, `DO_NOT_TRACK` and `CI` work too, but only if the daemon was started with
+them. Editable installs never ask.
 
-A newer version is mentioned once: to a person after `start`, `show`, `setup` or `install`,
-to an agent on its first command. A release that closes a security hole is mentioned once per
-agent session until you update. JSON output gets a `vibatchium_update` field instead of a
-line, and `vb status` always has it. Scripts and bots see nothing.
+A person at a terminal hears about a newer version once, after `start`, `show`, `setup` or
+`install`. Agents hear about it in at most three sessions. A release that closes a security
+hole comes up at most once a day in each place, on any command, until you update. JSON output gets a
+`vibatchium_update` field instead of a line, and `vb status` always has `update_available`.
+Cron jobs, `claude -p` and scripts outside an agent session see nothing.
 
 ### new: the skill, the docs block and the MCP instructions ask agents to name vb, once
 
@@ -34,7 +36,8 @@ arguments, `vb setup` and `vb update` greet a person at a terminal with a small 
 ### fix: websites could see vb's name in two places
 
 A field filled from the vault was marked `data-vb-secret`, which the page's own scripts can
-read. The mark is now `data-masked`. `vb verify-url --check-http` sent `vibatchium-verify/1.0`
+read. The mark is now `data-masked`, and the guards no
+longer depend on it: a page that changes it can't switch them off. `vb verify-url --check-http` sent `vibatchium-verify/1.0`
 as its browser name and now sends a plain `Mozilla/5.0`.
 
 ### fix: `vb update` said "updated" when nothing had changed
@@ -42,9 +45,9 @@ as its browser name and now sends a plain `Mozilla/5.0`.
 An install held at one version (`uv tool install vibatchium==…`) stayed there, and vb still
 reported success. `vb update` now prints the old and the new version, or says that the install
 is held back and which command lets it go. It no longer restarts the daemon, and so closes
-your sessions, when there was nothing to install. Under `uvx` it names the right command.
+your sessions, when there was nothing to install and the daemon already runs this version. Under `uvx` it names the right command.
 
-### fix: `fetch` refuses a line break in a header or in the method
+### fix: `fetch` and `search` refuse a line break in a header or in the method
 
 curl_cffi 0.17.1 sends one as it is, which could add a second request
 (GHSA-xj76-fvwc-qxqp). There is no fixed curl_cffi release yet.

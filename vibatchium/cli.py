@@ -37,6 +37,11 @@ def _emit(result, json_mode: bool, fallback_key: str | None = None):
 
 # ─── update notice ──────────────────────────────────────────────────────────
 
+def _tty(stream) -> bool:
+    """False too when the caller closed the stream (`2>&-`): Python makes it None."""
+    return bool(stream and stream.isatty())
+
+
 # Where a person at a terminal sees it. An agent sees it on its first command.
 _NOTICE_AT_TERMINAL = {"start", "show", "login", "setup", "install"}
 # `status` always carries it as a field; the rest speak a protocol, or are the update.
@@ -49,16 +54,26 @@ def _due_update() -> dict | None:
     if verb is None or verb in _NO_NOTICE:
         return None
     reader = updates.agent_session()
-    if reader is None and verb in _NOTICE_AT_TERMINAL and sys.stderr.isatty():
-        import time
-        reader = time.strftime("terminal %Y-%m-%d")
+    if reader is None and not updates.unattended() and _tty(sys.stderr):
+        update = updates.available()
+        # A person hears about a security release on any command.
+        if update and (update["security"] or verb in _NOTICE_AT_TERMINAL):
+            reader = updates.TERMINAL
     return updates.once_for(reader)
+
+
+def _stderr_is_read() -> bool:
+    try:
+        return not os.path.samestat(os.fstat(2), os.stat(os.devnull))
+    except OSError:
+        return False
 
 
 def _with_update(result):
     """Output that may be parsed gets the notice as a field, never as a line."""
     if isinstance(result, dict) and (update := _due_update()):
-        return {**result, "vibatchium_update": update}
+        # First, because agents often see only the beginning of a long output.
+        return {"vibatchium_update": update, **result}
     return result
 
 
@@ -211,13 +226,13 @@ class VibatchiumGroup(click.Group):
     the ``x.search`` verb.
     """
     def parse_args(self, ctx, args):
-        if not args and sys.stderr.isatty():
+        if not args and _tty(sys.stderr):
             click.echo(updates.banner(), err=True)
         return super().parse_args(ctx, args)
 
     def invoke(self, ctx):
         rv = super().invoke(ctx)
-        if not (ctx.obj or {}).get("json") and (update := _due_update()):
+        if not (ctx.obj or {}).get("json") and _stderr_is_read() and (update := _due_update()):
             click.echo(update["note"], err=True)
         return rv
 
@@ -1277,7 +1292,7 @@ def setup(ctx, agents, check, no_docs, force, caps):
                    f"skill={r.get('skill', 'skipped')}")
         for note in r["notes"]:
             click.echo(f"      · {note}")
-    if sys.stdout.isatty():
+    if _tty(sys.stdout):
         click.echo("\n" + updates.banner())
     if not updates.switched_off():
         click.echo("Once a day vb asks pypi.org for a newer version. "
@@ -1342,14 +1357,18 @@ def update(ctx, version, no_restart, no_setup):
         return
     if new and new != __version__:
         click.echo(f"vibatchium {__version__} → {new}")
-        if sys.stdout.isatty():
+        if _tty(sys.stdout):
             click.echo("\n" + updates.banner(new))
         return
-    latest = None if version else _latest_version()
+    latest = None if version or updates.switched_off() else _latest_version()
     if latest and new and updates.parse(latest) > (updates.parse(new) or (0,)):
-        click.echo(f"still on {new}, although {latest} is out: this install is probably "
-                   f"held at one version.{_unpin_hint()}", err=True)
-        sys.exit(1)
+        unpin = _unpin_command()
+        if unpin:
+            click.echo(f"still on {new}, although {latest} is out: this install is held at "
+                       f"one version. To let it go: {unpin}", err=True)
+            sys.exit(1)
+        click.echo(f"still on {new}. PyPI has {latest}, but the installer didn't offer it.")
+        return
     click.echo(f"vibatchium {new or __version__} — nothing newer to install.")
 
 
@@ -1375,26 +1394,28 @@ def _latest_version() -> str | None:
     return latest if updates.parse(latest) else None
 
 
-def _unpin_hint() -> str:
-    """The command that installs without the version limit but keeps the extras."""
-    prefix = Path(sys.prefix)
+def _unpin_command() -> str | None:
+    """For a `uv tool` install with a version limit: the command that drops the limit and
+    keeps the extras and the packages added with `--with`. pipx ignores its limit."""
+    if not _is_uv_tool_install():
+        return None
     try:
-        if _is_uv_tool_install():
-            import tomllib
-            reqs = tomllib.loads((prefix / "uv-receipt.toml").read_text())["tool"]["requirements"]
-            extras = next(r for r in reqs if r["name"] == "vibatchium").get("extras") or []
-            tool = "uv tool install"
-        elif _is_pipx_install():
-            meta = json.loads((prefix / "pipx_metadata.json").read_text())
-            m = re.search(r"\[([^\]]+)\]", meta["main_package"]["package_or_url"])
-            extras = m.group(1).split(",") if m else []
-            tool = "pipx install"
-        else:
-            return ""
+        import tomllib
+        receipt = tomllib.loads((Path(sys.prefix) / "uv-receipt.toml").read_text())
+        reqs = receipt["tool"]["requirements"]
+        mine = next(r for r in reqs if r["name"] == "vibatchium")
+        if not mine.get("specifier"):
+            return None
+        extras = f"[{','.join(mine['extras'])}]" if mine.get("extras") else ""
+        cmd = ["uv", "tool", "install", "--force", f"vibatchium{extras}"]
+        for r in reqs:
+            if r is not mine:
+                source = r.get("path") or r.get("directory") or r.get("url")
+                more = f"[{','.join(r['extras'])}]" if r.get("extras") else ""
+                cmd += ["--with", source or f"{r['name']}{more}{r.get('specifier', '')}"]
+        return shlex.join(cmd)
     except Exception:  # noqa: BLE001
-        return ""
-    spec = "vibatchium" + (f"[{','.join(extras)}]" if extras else "")
-    return f" To let it go: {tool} --force {shlex.quote(spec)}"
+        return None
 
 
 def _bounce_daemon_for_update(*, editable: bool) -> None:
@@ -1525,7 +1546,7 @@ def status(ctx):
             click.echo(f"self-heal: recovered {result['recovered']}x "
                        f"(last {when})", err=True)
     if update := updates.available():
-        result["vibatchium_update"] = update
+        result["update_available"] = {k: update[k] for k in ("available", "security", "command")}
     _emit(result, ctx.obj["json"])
 
 
@@ -2275,6 +2296,7 @@ def storage_export(ctx, output):
     if output:
         click.echo(result.get("path"))
     else:
+        ctx.obj["json"] = True    # the output is JSON: no update line next to it
         click.echo(json.dumps(result.get("state"), indent=2))
 
 

@@ -581,12 +581,12 @@ vb --version               # confirm
 ### The update check
 
 Once a day the vb daemon asks pypi.org whether there is a newer vibatchium and whether yours
-is still safe. The request comes from your machine's own address, not through a session's
-proxy. PyPI sees that address and the name vibatchium, but not your version or the sites you
-visit, and we don't see the request at all. To turn it off:
+is still safe. The request never goes through a session's proxy, only through one set for the
+daemon itself (`HTTPS_PROXY`). PyPI sees your address and the name vibatchium, but not your
+version or the sites you visit, and we don't see the request at all. To turn it off:
 
 ```bash
-touch ~/.config/vibatchium/no-update-check    # or set VIBATCHIUM_NO_UPDATE_CHECK=1
+touch ~/.config/vibatchium/no-update-check
 ```
 
 ### Running from a git checkout

@@ -286,10 +286,13 @@ _MASK_JS = """el => {
     // Apply the disc mask UNCONDITIONALLY, including type=password. Native password
     // dots vanish the instant a show-password toggle flips type=text, and the mask was
     // never set — leaking the value on every screenshot path. -webkit-text-security on
-    // a password field is harmless (still dots) and survives the type flip. data-masked
-    // also makes the AX-snapshot redaction cover password fields.
+    // a password field is harmless (still dots) and survives the type flip.
+    // The mark makes the guards and the snapshot redaction find the field. The
+    // property lives in our isolated world, so the page can't see or clear it. The
+    // attribute is for a daemon that attaches to this browser later.
     el.style.setProperty('-webkit-text-security', 'disc', 'important');
-    el.setAttribute('data-masked', 'filled');
+    el.__vbSecret = true;
+    if (!el.hasAttribute('data-masked')) el.setAttribute('data-masked', 'filled');
     // 0.19.4: no clipboard/drag route out either. `keys ctrl+a ctrl+c` on a
     // text-type secret field, then a paste on another site, would read the
     // value back without any read verb. Listeners added here (isolated world)
@@ -298,7 +301,7 @@ _MASK_JS = """el => {
     if (!el.__vbSecretCopyGuard) {
       el.__vbSecretCopyGuard = true;
       const block = (e) => {
-        if (el.getAttribute('data-masked') !== 'filled') return;
+        if (!el.__vbSecret) return;
         try { if (e.clipboardData) e.clipboardData.setData('text/plain', ''); } catch (_) {}
         e.preventDefault();
       };
@@ -311,9 +314,10 @@ _MASK_JS = """el => {
 }"""
 
 _UNMASK_JS = """el => {
-  if (el.getAttribute && el.getAttribute('data-masked') === 'filled') {
+  if (el.__vbSecret) {
+    el.__vbSecret = false;
     el.style.removeProperty('-webkit-text-security');
-    el.removeAttribute('data-masked');
+    if (el.getAttribute('data-masked') === 'filled') el.removeAttribute('data-masked');
   }
 }"""
 

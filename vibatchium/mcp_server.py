@@ -1599,7 +1599,10 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.Content]
 
     _trim_result(cmd, result, max_chars)
     if isinstance(result, dict) and (update := _due_update(cmd)):
-        result["vibatchium_update"] = update
+        if cmd == "status":
+            result["update_available"] = {k: update[k] for k in ("available", "security", "command")}
+        else:    # first, because agents often see only the beginning of a long output
+            result = {"vibatchium_update": update, **result}
     return _result_to_content(result)
 
 
@@ -1616,10 +1619,10 @@ _PROCESS_SESSION = f"mcp-{os.getpid()}-{time.time()}"
 
 
 def _due_update(cmd: str) -> dict | None:
-    """The update notice: once per agent session at most, always on `status`."""
+    """The update notice, as often as updates.claim allows; `status` always has it."""
     if cmd == "status":
         return updates.available()
-    if os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0":
+    if updates.unattended():
         return None
     return updates.once_for(updates.agent_session() or _PROCESS_SESSION)
 
