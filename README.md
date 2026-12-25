@@ -133,7 +133,7 @@ vb install                          # report which optional lanes are available
 ```
 
 On a **uv** venv (no pip), add an extra with
-`uv pip install --python <venv>/bin/python curl_cffi`. Bleeding edge from
+`uv pip install --python <venv>/bin/python 'curl_cffi>=0.17.1'`. Bleeding edge from
 `master`: `pipx install 'git+https://github.com/trueoriginlabs/vibatchium#egg=vibatchium[all]'`.
 
 ## Install as a skill / plugin

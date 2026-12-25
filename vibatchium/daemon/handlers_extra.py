@@ -1132,17 +1132,7 @@ def register_extra(daemon) -> None:
                 "no browser)."
             )
 
-        try:
-            import curl_cffi.requests as _cc
-        except ImportError as e:
-            import sys as _sys
-            raise RuntimeError(
-                f"fetch needs curl_cffi (the `vibatchium[fetch]` extra) in the "
-                f"DAEMON's interpreter ({_sys.executable}). Install it there — "
-                f"e.g. `uv pip install --python {_sys.executable} curl_cffi` "
-                f"(or `pip install curl_cffi`) — then bounce the daemon with "
-                f"`vb shutdown` (it auto-respawns on the next call)."
-            ) from e
+        _cc = _f.load_curl_cffi("fetch")
         from ..proxy import load_session_proxy, parse as _proxy_parse
         from .browser import coherent_headless_ua
 
@@ -1344,17 +1334,7 @@ def register_extra(daemon) -> None:
         site = args.get("site")
         timeout_ms = int(args.get("timeout_ms", 20_000))
 
-        try:
-            import curl_cffi.requests as _cc
-        except ImportError as e:
-            import sys as _sys
-            raise RuntimeError(
-                f"search needs curl_cffi (the `vibatchium[fetch]` extra) in the "
-                f"DAEMON's interpreter ({_sys.executable}). Install it there — "
-                f"e.g. `uv pip install --python {_sys.executable} curl_cffi` "
-                f"(or `pip install curl_cffi`) — then bounce the daemon with "
-                f"`vb shutdown` (it auto-respawns on the next call)."
-            ) from e
+        _cc = _f.load_curl_cffi("search")
 
         ua = args.get("user_agent")
         impersonate = _f.pick_impersonate(ua, args.get("impersonate"))

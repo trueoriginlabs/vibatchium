@@ -13,7 +13,7 @@ vb install          # verify: prints core readiness + which optional lanes (fetc
 
 After `setup`, any agent session in any cwd sees vibatchium as a registered MCP server. Restart agent sessions to pick up the registration.
 
-> `vb fetch` and `vb search` (the curl_cffi TLS-fingerprint HTTP lane) need the `[fetch]` extra. A core-only install can browse but `vb fetch` will say which interpreter to add curl_cffi to. On a **uv** venv (no pip): `uv pip install --python <venv>/bin/python curl_cffi`. NB the extra is a property of the **daemon's** venv, not yours — whichever venv spawned the shared daemon decides whether the lane imports.
+> `vb fetch` and `vb search` (the curl_cffi TLS-fingerprint HTTP lane) need the `[fetch]` extra. A core-only install can browse but `vb fetch` will say which interpreter to add curl_cffi to. On a **uv** venv (no pip): `uv pip install --python <venv>/bin/python 'curl_cffi>=0.17.1'`. NB the extra is a property of the **daemon's** venv, not yours — whichever venv spawned the shared daemon decides whether the lane imports.
 
 ### Staying current (read this if `vb` came from a git clone)
 

@@ -395,14 +395,16 @@ def install(ctx, skip_chrome):
         check("mcp", False, "missing — `pip install mcp` for the MCP server")
 
     # ─── optional-extra lanes (informational — never fail the core verdict) ──
-    def _lane(modname, name, what, dep):
+    def _lane(load, name, what, dep):
         try:
-            __import__(modname)
+            load() if callable(load) else __import__(load)
             lane(name, True, f"available — {what}")
         except Exception:  # noqa: BLE001
             lane(name, False, f"unavailable — {what}. Add: {_pkg_install_cmd(dep)}")
 
-    _lane("curl_cffi", "fetch", "stealth HTTP lane (`vb fetch`, `vb search`)", "curl_cffi")
+    from .fetch import CURL_CFFI_SPEC, load_curl_cffi
+    _lane(lambda: load_curl_cffi("fetch"), "fetch",
+          "stealth HTTP lane (`vb fetch`, `vb search`)", f"'{CURL_CFFI_SPEC}'")
     _lane("PIL", "annotate", "annotated screenshots (`screenshot --annotate`)", "pillow")
     _lane("anthropic", "vision", "VLM read/locate (`visual-extract`, vision click)", "anthropic")
     _lane("aiohttp", "liveview", "live-view stream (`vb liveview`)", "aiohttp")
@@ -4863,12 +4865,13 @@ def _pkg_install_cmd(pkg: str) -> str:
     interpreter, matched to how vibatchium was installed. Bare deps (not the
     ``vibatchium[extra]`` form) are used so an editable/uv install gains the lane
     without the PyPI release shadowing the dev tree."""
-    exe = sys.executable
+    exe = shlex.quote(sys.executable)       # people paste this
     if _is_pipx_install():
-        return f"pipx inject vibatchium {pkg}"
+        # Without --force, pipx leaves an outdated copy alone and still exits 0.
+        return f"pipx inject --force vibatchium {pkg}"
     if _is_uv_venv() or _is_editable_install():
         return f"uv pip install --python {exe} {pkg}"
-    return f"pip install {pkg}"
+    return f"{exe} -m pip install {pkg}"
 
 
 def _run(cmd, *, capture: bool):

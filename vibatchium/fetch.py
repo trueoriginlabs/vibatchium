@@ -26,10 +26,55 @@ import functools
 import ipaddress
 import logging
 import re
+import shlex
 import socket
+import sys
 from urllib.parse import quote, urlsplit, urlunsplit
 
 log = logging.getLogger("vibatchium.fetch")
+
+#: What `fetch` and `search` need. Builds before 0.17.0 carry a Brotli decoder
+#: with a hole (CVE-2026-111497) that lets a web page corrupt the daemon's
+#: memory by sending a crafted compressed reply.
+CURL_CFFI_SPEC = "curl_cffi>=0.17.1"
+#: First release without the hole in each Brotli line, from the CVE record.
+_BROTLI_FIXED = {(1, 0): 10, (1, 1): 1, (1, 2): 1}
+
+
+def brotli_has_hole(curl_version: str) -> bool:
+    """Is the Brotli named in a libcurl version string one with the hole?"""
+    m = re.search(r"\bbrotli/(\d+)\.(\d+)\.(\d+)", curl_version)
+    if not m:
+        return False
+    major, minor, patch = (int(n) for n in m.groups())
+    return patch < _BROTLI_FIXED.get((major, minor), 0)
+
+
+def load_curl_cffi(verb: str):
+    """``curl_cffi.requests`` for ``verb``, or a RuntimeError that says what to install.
+
+    A build with the Brotli hole is refused outright. Not asking for Brotli would
+    not be enough: a site can send it anyway, and libcurl unpacks it.
+    """
+    try:
+        import curl_cffi
+        import curl_cffi.requests as cc
+    except ImportError as e:
+        problem, cause = f"{verb} needs curl_cffi (the `vibatchium[fetch]` extra)", e
+    else:
+        if not brotli_has_hole(curl_cffi.__curl_version__):
+            return cc
+        problem, cause = (f"{verb} won't run on curl_cffi {curl_cffi.__version__}: a web page can "
+                          "attack its Brotli decoder (CVE-2026-111497)"), None
+    from .cli import _is_pipx_install, _pkg_install_cmd    # late: the CLI imports this module
+    exe = shlex.quote(sys.executable)
+    how = (f"`{_pkg_install_cmd(repr(CURL_CFFI_SPEC))}`" if _is_pipx_install() else
+           f"`uv pip install --python {exe} '{CURL_CFFI_SPEC}'` (or "
+           f"`{exe} -m pip install '{CURL_CFFI_SPEC}'`)")
+    raise RuntimeError(
+        f"{problem}. In the DAEMON's interpreter ({sys.executable}), run {how}, then restart "
+        f"the daemon with `vb shutdown` (it starts again on the next call)."
+    ) from cause
 
 # curl_cffi-supported Chrome impersonation targets, ascending. Picked to match
 # the live Chrome major as closely as possible; if the live Chrome is newer than
@@ -38,10 +83,9 @@ log = logging.getLogger("vibatchium.fetch")
 # than pinning a stale fingerprint.
 #
 # Every desktop-Chrome member of curl_cffi's ``BrowserType`` enum we know of,
-# up to the newest release (0.17.1: chrome99 … chrome154). The pyproject floor
-# (0.16.3) stops at chrome150, so ``chrome_targets()`` keeps only the tokens the
-# installed build actually ships; handing curl_cffi a token it lacks would fail
-# the request. Platform variants (``chrome152_macos``) aren't separate majors.
+# up to the newest release (0.17.1: chrome99 … chrome154). ``chrome_targets()``
+# keeps only the tokens the installed build actually ships; handing curl_cffi a
+# token it lacks would fail the request. Platform variants (``chrome152_macos``) aren't separate majors.
 _KNOWN_CHROME_TARGETS: list[tuple[int, str]] = [
     (99, "chrome99"), (100, "chrome100"), (101, "chrome101"), (104, "chrome104"),
     (107, "chrome107"), (110, "chrome110"), (116, "chrome116"), (119, "chrome119"),

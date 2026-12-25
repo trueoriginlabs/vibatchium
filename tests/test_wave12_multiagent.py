@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 
 import pytest
 
@@ -264,10 +265,14 @@ def test_pkg_install_cmd_matches_install_model(monkeypatch):
     assert cli._pkg_install_cmd("curl_cffi").endswith("curl_cffi")
 
     monkeypatch.setattr(cli, "_is_uv_venv", lambda: False)
-    assert cli._pkg_install_cmd("curl_cffi") == "pip install curl_cffi"
+    # By interpreter: a bare `pip` is missing or another Python's unless the venv is active.
+    assert cli._pkg_install_cmd("curl_cffi") == f"{sys.executable} -m pip install curl_cffi"
+    monkeypatch.setattr(sys, "executable", "/opt/my venv/bin/python")
+    assert cli._pkg_install_cmd("curl_cffi") == "'/opt/my venv/bin/python' -m pip install curl_cffi"
 
     monkeypatch.setattr(cli, "_is_pipx_install", lambda: True)
-    assert cli._pkg_install_cmd("curl_cffi") == "pipx inject vibatchium curl_cffi"
+    # Without --force, pipx leaves an outdated copy alone and still reports success.
+    assert cli._pkg_install_cmd("curl_cffi") == "pipx inject --force vibatchium curl_cffi"
 
 
 def test_update_dist_editable_is_noop(monkeypatch):

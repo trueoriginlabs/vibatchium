@@ -47,7 +47,9 @@ llm = ["anthropic>=0.40,<1.0"]
 # MIT) impersonates a Chrome JA3/HTTP2 fingerprint, so the `fetch` verb reuses a
 # session's cookies+proxy to hit JSON/API endpoints behind a login without a
 # renderer. No JS — static-fingerprint gate only. MIT is permissive (no copyleft).
-fetch = ["curl_cffi>=0.16.3,<1.0"]
+# Builds before 0.17.0 carry a Brotli hole that is being exploited
+# (CVE-2026-111497); vibatchium/fetch.py refuses to run on them.
+fetch = ["curl_cffi>=0.17.1,<1.0"]
 # Wave 5.4: nodriver backend for the hardest Cloudflare gates. AGPL-3.0
 # (copyleft); commercial integrators should consult licensing.
 nodriver = ["nodriver>=0.50.0,<1.0"]
@@ -71,7 +73,7 @@ all = [
     "keyring>=24.0,<26.0",       # secrets vault key storage
     "fastapi>=0.110,<2.0",       # rest shim
     "uvicorn[standard]>=0.27,<1.0",  # rest shim
-    "curl_cffi>=0.16.3,<1.0",    # fetch lane (MIT — permissive)
+    "curl_cffi>=0.17.1,<1.0",    # fetch lane (MIT — permissive)
 ]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "pytest-timeout>=2.3", "ruff>=0.6.0"]
 

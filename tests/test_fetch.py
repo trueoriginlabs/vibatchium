@@ -6,6 +6,12 @@ truncation) that the `fetch` handler composes.
 """
 from __future__ import annotations
 
+import asyncio
+import tomllib
+from pathlib import Path
+
+import pytest
+
 from vibatchium import fetch
 
 
@@ -44,8 +50,8 @@ def test_pick_impersonate_uses_chrome150_between_146_and_150():
 
 
 def test_chrome_targets_only_lists_installed_presets(monkeypatch):
-    """A token the installed curl_cffi lacks is never offered: 0.16.3 stops at
-    chrome150, so a Chrome 152 UA must not be handed `chrome152` there."""
+    """A token the installed curl_cffi lacks is never offered: a build that stops
+    at chrome150 must not be handed `chrome152` for a Chrome 152 UA."""
     import enum
     import sys
     import types
@@ -294,6 +300,62 @@ def test_host_is_internal_blocks_loopback_linklocal_private():
 def test_host_is_internal_allows_public_ip():
     assert fetch.host_is_internal("93.184.216.34") is False    # example.com (literal)
     assert fetch.host_is_internal("") is False
+
+
+# ─── a library with a known hole is never used (CVE-2026-111497) ─────────
+def test_brotli_has_hole():
+    built_with = "libcurl/8.21.0-IMPERSONATE BoringSSL zlib/1.3.1 brotli/{} zstd/1.5.7"
+    assert fetch.brotli_has_hole(built_with.format("1.2.0"))
+    assert fetch.brotli_has_hole(built_with.format("1.1.0"))
+    assert fetch.brotli_has_hole(built_with.format("1.0.9"))
+    assert not fetch.brotli_has_hole(built_with.format("1.2.1"))
+    assert not fetch.brotli_has_hole(built_with.format("1.1.1"))
+    assert not fetch.brotli_has_hole(built_with.format("1.0.10"))
+    assert not fetch.brotli_has_hole(built_with.format("1.10.0"))
+    assert not fetch.brotli_has_hole("libcurl/8.21.0 BoringSSL zlib/1.3.1")   # can't unpack Brotli at all
+
+
+@pytest.mark.parametrize("cmd,args", [
+    ("fetch", {"url": "https://example.com", "cookies": False}),
+    ("search", {"query": "anything"}),
+])
+def test_fetch_and_search_refuse_a_library_with_the_hole(monkeypatch, cmd, args):
+    curl_cffi = pytest.importorskip("curl_cffi")
+    from vibatchium.daemon.server import Daemon
+    monkeypatch.setattr(curl_cffi, "__curl_version__", "libcurl/8.21.0 brotli/1.2.0")
+    monkeypatch.setattr(curl_cffi.requests, "AsyncSession", None)   # a request would blow up
+    resp = asyncio.run(Daemon().dispatch({"id": "1", "cmd": cmd, "args": args}))
+    assert resp["ok"] is False
+    assert "CVE-2026-111497" in resp["error"]
+    assert fetch.CURL_CFFI_SPEC in resp["error"]
+
+
+def test_a_pipx_user_is_told_the_command_that_works_there(monkeypatch):
+    curl_cffi = pytest.importorskip("curl_cffi")
+    from vibatchium import cli
+    monkeypatch.setattr(curl_cffi, "__curl_version__", "libcurl/8.21.0 brotli/1.2.0")
+    monkeypatch.setattr(cli, "_is_pipx_install", lambda: True)
+    with pytest.raises(RuntimeError, match="pipx inject --force vibatchium 'curl_cffi>="):
+        fetch.load_curl_cffi("fetch")
+
+
+def test_vb_install_reports_a_library_with_the_hole(monkeypatch):
+    curl_cffi = pytest.importorskip("curl_cffi")
+    from click.testing import CliRunner
+    from vibatchium import cli
+    monkeypatch.setattr(curl_cffi, "__curl_version__", "libcurl/8.21.0 brotli/1.2.0")
+    out = CliRunner().invoke(cli.cli, ["install", "--skip-chrome"]).output
+    lane = next(line for line in out.splitlines() if "lane:fetch" in line)
+    assert "unavailable" in lane and f"'{fetch.CURL_CFFI_SPEC}'" in lane
+
+
+def test_extras_and_this_environment_have_the_fixed_library():
+    pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    extras = pyproject["project"]["optional-dependencies"]
+    for name in ("fetch", "all"):
+        assert any(dep.startswith(fetch.CURL_CFFI_SPEC) for dep in extras[name]), name
+    pytest.importorskip("curl_cffi")
+    fetch.load_curl_cffi("fetch")
 
 
 # ─── LIVE: the SSRF guard (fires before the curl_cffi import) ──────────────
