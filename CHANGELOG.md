@@ -40,7 +40,8 @@ refused. See `docs/explore-session-leak.md`.
   the snapshot to the model API with no redaction. Snapshots are now redacted as they
   are taken. If a frame that this session filled can't be checked, the verb fails
   instead of returning the text; `observe --llm` plans without the model if any frame
-  can't be.
+  can't be, and says `llm_skipped`. One gap is left: attach again to a Chrome whose
+  filled page never answers the check, and its text comes back as it is.
 - `vb daemon list` shows uptime and names `vb show` daemons instead of calling
   them orphans. It prints the close command for any up over a day.
 - A client that disconnects before its reply no longer logs a traceback.

@@ -333,6 +333,45 @@ def test_secrets_are_found_the_way_a_snapshot_prints_them(value, shown):
     assert _snap(_Frame(value, shows=f'textbox "P": "{shown}"')) == 'textbox "P": "«secret»"'
 
 
+def test_a_page_too_busy_for_the_first_look_is_asked_again():
+    # Busy for a moment: the lookup gave up, the snapshot waited and got the text.
+    for marked in (False, True):
+        page = _Frame("hunter2", shows="pass: hunter2", fail="busy")
+        if marked:
+            _g.mark_frame(page, page)
+
+        async def recovers(page=page, **kw):
+            page.fail = None
+            return page.shows
+
+        page.aria_snapshot = recovers
+        assert _snap(page, strict=marked) == "pass: «secret»"
+
+
+def test_a_page_that_answers_is_asked_once():
+    page, asked = _Frame("hunter2", shows="pass: hunter2"), []
+    real = page.evaluate
+    page.evaluate = lambda js: asked.append(1) or real(js)
+    assert _snap(page) == "pass: «secret»" and asked == [1]
+
+
+def test_a_reload_after_the_snapshot_does_not_lose_the_secret():
+    page = _Frame("hunter2")
+
+    async def then_reloads(**kw):
+        page.values = ()
+        return "pass: hunter2"
+
+    page.aria_snapshot = then_reloads
+    assert _snap(page) == "pass: «secret»"
+
+
+def test_an_iframe_already_gone_does_not_stop_the_model():
+    ad = _Frame(fail="Frame was detached")
+    ad.is_detached = lambda: True
+    assert _snap(_Frame(shows="news", frames=[_Frame(), ad]), strict=True) == "news"
+
+
 def test_a_short_secret_does_not_break_the_refs():
     assert _snap(_Frame("1", shows='textbox "P" [ref=f1e1]: "1"')) \
         == 'textbox "P" [ref=f1e1]: "«secret»"'
@@ -355,16 +394,18 @@ def test_only_a_frame_that_held_a_secret_can_withhold_the_text():
 @pytest.mark.parametrize("fail, sent", [(None, ["pass: «secret»"]), ("no answer", [])])
 def test_observe_never_sends_a_secret_to_the_model(monkeypatch, fail, sent):
     from vibatchium.daemon import observe
-    got = []
+    got, cached = [], []
 
     async def llm(intent, url, text, **kw):
         got.append(text)
 
     monkeypatch.setattr(observe, "llm_plan", llm)
-    monkeypatch.setattr(observe, "cache_put", lambda *a: None)
+    monkeypatch.setattr(observe, "cache_put", lambda *a: cached.append(a))
     page = _Frame("hunter2", shows="pass: hunter2", fail=fail)      # never marked
-    asyncio.run(observe.observe(page, "log in", use_llm=True, force_refresh=True))
+    out = asyncio.run(observe.observe(page, "log in", use_llm=True, force_refresh=True))
     assert got == sent
+    # A plan made without the model must not be served to the next --llm call.
+    assert bool(cached) is not bool(out.get("llm_skipped")) and bool(cached) is bool(sent)
 
 
 def test_an_unanswered_mask_is_not_reported_as_masked(monkeypatch):

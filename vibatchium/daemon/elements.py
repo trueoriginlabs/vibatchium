@@ -111,38 +111,51 @@ def _as_shown(value: str) -> set[str]:
         m[0], f"\\x{ord(m[0]):02x}"), f) for f in forms}
 
 
-async def _secret_forms(surface, strict: bool) -> list[str]:
-    """What to strip from a snapshot of `surface`, longest first: one value may contain
-    another. Every frame is asked, because what we remember of a fill dies with the
-    session while an attached Chrome keeps the filled field."""
-    page = getattr(surface, "page", surface)
-    frames = _frames_under(surface)
-    must = [strict or _guard.may_hold_secret(page, f) for f in frames]
+async def _ask_frames(frames, timeout_s: float) -> tuple[set[str], dict]:
+    """The secrets in `frames`, and the frames that did not answer, with why."""
     found = await asyncio.gather(
-        *(bounded(f.evaluate(_SECRET_VALUES_JS), "secret lookup", 10 if m else 3)
-          for f, m in zip(frames, must, strict=True)), return_exceptions=True)
-    for res, m in zip(found, must, strict=True):
-        if m and isinstance(res, Exception):
-            raise SecretsUnchecked(
-                f"this page could not be checked for vault secrets, so its text is "
-                f"withheld; try again ({res})") from res
-    forms = {f for res in found if isinstance(res, list) for v in res for f in _as_shown(v)}
-    return sorted(filter(None, forms), key=len, reverse=True)
+        *(bounded(f.evaluate(_SECRET_VALUES_JS), "secret lookup", timeout_s) for f in frames),
+        return_exceptions=True)
+    values = {v for res in found if isinstance(res, list) for v in res}
+    return values, {f: r for f, r in zip(frames, found, strict=True) if isinstance(r, Exception)}
+
+
+def _gone(frame) -> bool:
+    return bool(getattr(frame, "is_detached", lambda: False)())
 
 
 async def take_snapshot(page, depth: int | None = None, *, strict: bool = False) -> Snapshot:
     """`strict`: raise SecretsUnchecked if any frame at all could not be checked, not
     only one we know we filled. For text that leaves this machine."""
-    # Asked first: a reload after the snapshot would take the answer with it.
-    secrets = await _secret_forms(page, strict)
+    # Every frame is asked, because what we remember of a fill dies with the session
+    # while an attached Chrome keeps the filled field. Asked first, since a reload after
+    # the snapshot would take the answer with it; and again if one was too busy to
+    # answer, since the snapshot waits far longer for the page than we do.
+    values, silent = await _ask_frames(_frames_under(page), 1)
+    silent = [f for f in silent if not _gone(f)]    # gone: not in the snapshot either
     # A Frame has no aria_snapshot of its own; its <body> locator does.
     surface = page if hasattr(page, "aria_snapshot") else page.locator("body")
     raw = await surface.aria_snapshot(mode="ai", depth=depth)
-    if secrets:
+    if silent:
+        owner = getattr(page, "page", page)
+        known = [f for f in silent if _guard.may_hold_secret(owner, f)]
+        rest = [f for f in silent if f not in known]
+        (more, failed), (others, unknown) = await asyncio.gather(
+            _ask_frames(known, 10), _ask_frames(rest, 1))
+        values |= more | others
+        if strict:
+            failed = {**failed, **unknown}
+        for exc in failed.values():
+            raise SecretsUnchecked(
+                f"this page could not be checked for vault secrets, so its text is "
+                f"withheld; try again ({exc})") from exc
+    if values:
+        # longest first: one may contain another
+        forms = sorted({f for v in values for f in _as_shown(v) if f}, key=len, reverse=True)
         parts = _REF_MARK_RE.split(raw)         # a short secret must not break a ref
         for n in range(0, len(parts), 2):
-            for s in secrets:
-                parts[n] = parts[n].replace(s, "«secret»")
+            for form in forms:
+                parts[n] = parts[n].replace(form, "«secret»")
         raw = "".join(parts)
     refs = REF_RE.findall(raw)
     return Snapshot(url=page.url, raw_yaml=raw, refs=refs)
