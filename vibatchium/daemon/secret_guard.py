@@ -68,7 +68,7 @@ _MAX_TRACKED = 16
 _LIVE_SWEEP_JS = """() => {
   const seen = new Set();
   const walk = (root) => {
-    for (const el of root.querySelectorAll('[data-vb-secret]')) {
+    for (const el of root.querySelectorAll('[data-masked="filled"]')) {
       if (el.value) return true;
     }
     for (const el of root.querySelectorAll('*')) {
@@ -83,7 +83,7 @@ _LIVE_SWEEP_JS = """() => {
 }"""
 
 _HANDLE_LIVE_JS = """el => !!(el && el.isConnected
-  && el.hasAttribute && el.hasAttribute('data-vb-secret') && el.value)"""
+  && el.getAttribute && el.getAttribute('data-masked') === 'filled' && el.value)"""
 
 
 class SecretReadbackError(PermissionError):

@@ -14,14 +14,14 @@ from pathlib import Path
 
 import click
 
-from . import __version__
+from . import __version__, updates
 from .client import call, daemon_is_running, DaemonError, DaemonNotRunning
 
 
 def _emit(result, json_mode: bool, fallback_key: str | None = None):
     """Print a result: --json prints the whole dict; otherwise pluck a friendly value."""
     if json_mode:
-        click.echo(json.dumps(result, indent=2))
+        click.echo(json.dumps(_with_update(result), indent=2))
         return
     if isinstance(result, dict):
         if fallback_key and fallback_key in result:
@@ -30,9 +30,36 @@ def _emit(result, json_mode: bool, fallback_key: str | None = None):
                 click.echo(val)
             return
         # default: dump as compact json so users see the shape
-        click.echo(json.dumps(result))
+        click.echo(json.dumps(_with_update(result)))
         return
     click.echo(result)
+
+
+# ─── update notice ──────────────────────────────────────────────────────────
+
+# Where a person at a terminal sees it. An agent sees it on its first command.
+_NOTICE_AT_TERMINAL = {"start", "show", "login", "setup", "install"}
+# `status` always carries it as a field; the rest speak a protocol, or are the update.
+_NO_NOTICE = {"status", "update", "mcp", "serve", "daemon"}
+
+
+def _due_update() -> dict | None:
+    ctx = click.get_current_context(silent=True)
+    verb = ctx.find_root().invoked_subcommand if ctx else None
+    if verb is None or verb in _NO_NOTICE:
+        return None
+    reader = updates.agent_session()
+    if reader is None and verb in _NOTICE_AT_TERMINAL and sys.stderr.isatty():
+        import time
+        reader = time.strftime("terminal %Y-%m-%d")
+    return updates.once_for(reader)
+
+
+def _with_update(result):
+    """Output that may be parsed gets the notice as a field, never as a line."""
+    if isinstance(result, dict) and (update := _due_update()):
+        return {**result, "vibatchium_update": update}
+    return result
 
 
 class _DashArgs(click.Command):
@@ -183,6 +210,17 @@ class VibatchiumGroup(click.Group):
     daemon. This is how ``vb x.search "$BTC"`` works after a plugin registers
     the ``x.search`` verb.
     """
+    def parse_args(self, ctx, args):
+        if not args and sys.stderr.isatty():
+            click.echo(updates.banner(), err=True)
+        return super().parse_args(ctx, args)
+
+    def invoke(self, ctx):
+        rv = super().invoke(ctx)
+        if not (ctx.obj or {}).get("json") and (update := _due_update()):
+            click.echo(update["note"], err=True)
+        return rv
+
     def get_command(self, ctx, name):
         cmd = super().get_command(ctx, name)
         if cmd is not None:
@@ -1239,6 +1277,11 @@ def setup(ctx, agents, check, no_docs, force, caps):
                    f"skill={r.get('skill', 'skipped')}")
         for note in r["notes"]:
             click.echo(f"      · {note}")
+    if sys.stdout.isatty():
+        click.echo("\n" + updates.banner())
+    if not updates.switched_off():
+        click.echo("Once a day vb asks pypi.org for a newer version. "
+                   f"To turn that off: touch {updates.OFF_FILE}")
     if not check and any(r["mcp"] in ("registered", "re-registered")
                          for r in result["results"]):
         click.echo()
@@ -1269,6 +1312,11 @@ def update(ctx, version, no_restart, no_setup):
     vb update --no-restart     # upgrade only; bounce the daemon yourself
     vb update --no-setup       # don't refresh the agent skill / docs blocks
     """
+    if updates.is_uvx():
+        raise click.ClickException(
+            "vb runs through uvx here, which keeps its own copy. "
+            "`uvx vibatchium@latest` gets the newest one.")
+    editable = _is_editable_install()
     target = f"vibatchium=={version}" if version else "vibatchium (latest)"
     click.echo(f"updating {target} …", err=True)
     rc, note = _update_dist(version)
@@ -1277,8 +1325,11 @@ def update(ctx, version, no_restart, no_setup):
     if rc != 0:
         click.echo(f"update failed (rc={rc})", err=True)
         sys.exit(rc)
-    if not no_restart:
-        _bounce_daemon_for_update(editable=_is_editable_install())
+    new = _installed_version()
+    # Nothing new on disk and a daemon that already runs it: a restart would only
+    # close people's sessions.
+    if not no_restart and (editable or new != __version__ or _daemon_runs_another_version()):
+        _bounce_daemon_for_update(editable=editable)
     # The skill / docs blocks are generated CONTENT, not config: they describe
     # the verbs this version ships, so an upgrade that leaves them untouched
     # ships new features an agent is never told about. That was the actual
@@ -1287,7 +1338,63 @@ def update(ctx, version, no_restart, no_setup):
     # reported, and applying it stays an explicit `vb setup --force`.
     if not no_setup:
         _refresh_agent_integration()
-    click.echo("updated — confirm with `vb --version`.")
+    if editable:
+        return
+    if new and new != __version__:
+        click.echo(f"vibatchium {__version__} → {new}")
+        if sys.stdout.isatty():
+            click.echo("\n" + updates.banner(new))
+        return
+    latest = None if version else _latest_version()
+    if latest and new and updates.parse(latest) > (updates.parse(new) or (0,)):
+        click.echo(f"still on {new}, although {latest} is out: this install is probably "
+                   f"held at one version.{_unpin_hint()}", err=True)
+        sys.exit(1)
+    click.echo(f"vibatchium {new or __version__} — nothing newer to install.")
+
+
+def _daemon_runs_another_version() -> bool:
+    try:
+        return call("status", auto_spawn=False).get("version") != __version__
+    except Exception:  # noqa: BLE001 — not running, or too old to say
+        return True
+
+
+def _installed_version() -> str | None:
+    """The version on disk now. This process still runs the old one."""
+    cp = _run([sys.executable, "-P", "-c", "import vibatchium; print(vibatchium.__version__)"],
+              capture=True)
+    return (cp.stdout or "").strip() or None if cp.returncode == 0 else None
+
+
+def _latest_version() -> str | None:
+    try:
+        latest = updates._ask_pypi()["latest"]
+    except Exception:  # noqa: BLE001
+        return None
+    return latest if updates.parse(latest) else None
+
+
+def _unpin_hint() -> str:
+    """The command that installs without the version limit but keeps the extras."""
+    prefix = Path(sys.prefix)
+    try:
+        if _is_uv_tool_install():
+            import tomllib
+            reqs = tomllib.loads((prefix / "uv-receipt.toml").read_text())["tool"]["requirements"]
+            extras = next(r for r in reqs if r["name"] == "vibatchium").get("extras") or []
+            tool = "uv tool install"
+        elif _is_pipx_install():
+            meta = json.loads((prefix / "pipx_metadata.json").read_text())
+            m = re.search(r"\[([^\]]+)\]", meta["main_package"]["package_or_url"])
+            extras = m.group(1).split(",") if m else []
+            tool = "pipx install"
+        else:
+            return ""
+    except Exception:  # noqa: BLE001
+        return ""
+    spec = "vibatchium" + (f"[{','.join(extras)}]" if extras else "")
+    return f" To let it go: {tool} --force {shlex.quote(spec)}"
 
 
 def _bounce_daemon_for_update(*, editable: bool) -> None:
@@ -1417,6 +1524,8 @@ def status(ctx):
             when = _t.strftime("%H:%M:%S", _t.localtime(la)) if la else "?"
             click.echo(f"self-heal: recovered {result['recovered']}x "
                        f"(last {when})", err=True)
+    if update := updates.available():
+        result["vibatchium_update"] = update
     _emit(result, ctx.obj["json"])
 
 
@@ -4797,15 +4906,7 @@ def _is_editable_install() -> bool:
     """True when vibatchium is installed editable (`pip/uv pip install -e .`) — a
     dev tree. `vb update` must NOT run a package install there (it would shadow
     the editable tree with the PyPI release); the user pulls the repo instead."""
-    try:
-        from importlib.metadata import Distribution
-        durl = Distribution.from_name("vibatchium").read_text("direct_url.json")
-        # Compare against a space-stripped copy with a space-free needle — else
-        # the needle's space never matches the stripped haystack and this is
-        # always False (the editable guard would be dead code).
-        return bool(durl and '"editable":true' in durl.replace(" ", ""))
-    except Exception:  # noqa: BLE001
-        return False
+    return updates.is_editable()
 
 
 def _newest_source_mtime(root: str | None = None) -> float | None:

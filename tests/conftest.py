@@ -50,6 +50,8 @@ if _real_rt and os.path.isdir(_real_rt):
                 pass
 os.environ["XDG_RUNTIME_DIR"] = _iso_rt
 os.environ["XDG_STATE_HOME"] = _run_dir("st")
+# No test may ask pypi.org; tests/test_updates.py takes this away where it needs to.
+os.environ["VIBATCHIUM_NO_UPDATE_CHECK"] = "1"
 
 # The default session's Chrome profile. Per-RUN, not a fixed /tmp path: Chrome
 # takes a ProcessSingleton lock on the profile dir, so two suites running at

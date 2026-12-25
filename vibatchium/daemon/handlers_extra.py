@@ -1228,6 +1228,10 @@ def register_extra(daemon) -> None:
                         if k.lower() not in caller_keys})
         headers.update(caller_headers)
         method = str(args.get("method", "GET")).upper()
+        # curl_cffi sends these as they are, so a line break in one would add a
+        # second request (GHSA-xj76-fvwc-qxqp).
+        if any(c in f"{k}{v}" for k, v in (*headers.items(), ("", method)) for c in "\r\n\0"):
+            raise ValueError("fetch refused: a header or the method contains a line break")
         timeout_ms = int(args.get("timeout_ms", 30_000))
         max_body = int(args.get("max_body", 5_000_000))
 

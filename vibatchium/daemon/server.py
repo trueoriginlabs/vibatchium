@@ -30,6 +30,7 @@ import logging
 import os
 import signal
 import sys
+import threading
 from logging.handlers import RotatingFileHandler
 import time
 from typing import Any
@@ -39,10 +40,11 @@ from .action_errors import explain_action_timeout
 from . import handlers, handlers_extra
 from . import lease as _lease
 from .. import fspolicy as _fspolicy
+from .. import updates as _updates
 from ..caps import resolve_caps as _resolve_caps, verb_in_caps
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, LOCK_PATH, LOG_PATH, NO_DISPLAY_FLAG,
-    PID_PATH, SOCK_PATH, drop_display_if_flagged, get_active_session_name,
+    PID_PATH, SOCK_PATH, _LOG_SUFFIX, drop_display_if_flagged, get_active_session_name,
     validate_session_ref,
 )
 from . import ambient as _ambient
@@ -148,6 +150,9 @@ def _pidfile_daemon_alive() -> bool:
 # still the ones it created (Daemon._check_paths). Below the client's 5s spawn
 # wait, so a client that finds the socket missing gets it back before it gives up.
 _PATH_WATCH_INTERVAL = 2.0
+# How often to look whether the daily request is due. The first look is an hour
+# in, so a daemon that only lives for one job never asks.
+_UPDATE_CHECK_POLL = 3600.0
 
 # How long shutdown waits for open client connections to finish before it
 # closes the sessions anyway.
@@ -1029,6 +1034,16 @@ class Daemon:
             except Exception:  # noqa: BLE001 — never kill the loop
                 log.exception("path watchdog: check failed")
 
+    async def _update_checker(self) -> None:
+        """Ask PyPI once a day whether a newer version is out (updates.py). Only the
+        primary daemon does: `vb show` windows and isolated daemons stay silent.
+        A plain thread, not to_thread: a slow DNS lookup must not hold up the exit."""
+        if _LOG_SUFFIX:
+            return
+        while not self._stopping.is_set():
+            await asyncio.sleep(_UPDATE_CHECK_POLL)
+            threading.Thread(target=_updates.ask_pypi_if_due, daemon=True).start()
+
     async def _idle_reaper(self) -> None:
         """0.9.1 (opt-in): self-shutdown after VIBATCHIUM_DAEMON_IDLE_TIMEOUT
         seconds with ZERO sessions/warm. Disabled by default (0/unset) so a
@@ -1230,10 +1245,11 @@ class Daemon:
         freezer = asyncio.create_task(self._idle_freezer())
         agent_reaper = asyncio.create_task(self._agent_session_reaper())
         watchdog = asyncio.create_task(self._path_watchdog())
+        updater = asyncio.create_task(self._update_checker())
         try:
             await stopper
         finally:
-            for t in (stopper, reaper, freezer, agent_reaper, watchdog):
+            for t in (stopper, reaper, freezer, agent_reaper, watchdog, updater):
                 t.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await t

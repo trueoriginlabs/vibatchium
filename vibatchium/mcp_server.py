@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from typing import Any
 
 import mcp.types as types
@@ -23,8 +24,9 @@ from mcp.server import NotificationOptions, Server
 from mcp.server.models import InitializationOptions
 from mcp.server.stdio import stdio_server
 
-from . import __version__
+from . import __version__, updates
 from .client import call as daemon_call, daemon_is_running, spawn_daemon
+from .setup_cmd import SAY_IT_ONCE
 
 
 # Server instructions are built by `_build_instructions()` (defined below, after
@@ -1273,7 +1275,7 @@ Concurrency: this daemon may be SHARED with other agents. A one-shot lookup (exp
 Entry points (this server's current tool surface):
 """
     return (head + "\n".join(entries) + _workflow_notes(exposed)
-            + "\n(Other verbs may exist behind opt-in caps.)")
+            + "\n(Other verbs may exist behind opt-in caps.)\n\n" + SAY_IT_ONCE)
 
 
 def _workflow_notes(exposed: set[str]) -> str:
@@ -1596,6 +1598,8 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.Content]
         return _err(f"error: {type(exc).__name__}: {exc}")
 
     _trim_result(cmd, result, max_chars)
+    if isinstance(result, dict) and (update := _due_update(cmd)):
+        result["vibatchium_update"] = update
     return _result_to_content(result)
 
 
@@ -1605,6 +1609,19 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.Content]
 _TRIMMED_FIELD = {"text": "text", "html": "html", "map": "text",
                   "map_compact": "text", "explore": "text"}
 _DEFAULT_MAX_CHARS = 40_000
+
+
+# Without an id from the agent, this process is the session: a client starts one each.
+_PROCESS_SESSION = f"mcp-{os.getpid()}-{time.time()}"
+
+
+def _due_update(cmd: str) -> dict | None:
+    """The update notice: once per agent session at most, always on `status`."""
+    if cmd == "status":
+        return updates.available()
+    if os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0":
+        return None
+    return updates.once_for(updates.agent_session() or _PROCESS_SESSION)
 
 
 def _trim_result(cmd: str, result: Any, max_chars: int | None) -> None:

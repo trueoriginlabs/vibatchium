@@ -25,6 +25,10 @@ After `setup`, any agent session in any cwd sees vibatchium as a registered MCP 
 | The **daemon** — long-lived, still executing the code it imported at boot | `vb status` → `stale_code: true` (the version compare can't see this: a pull doesn't move `__version__`) | `vb shutdown` — the next `vb` call respawns |
 | The **MCP cap set** — frozen into your agent's config at first registration, so buckets added later (0.19.0's `search`) never appear | `vb setup` reports the drift | `vb setup --force --caps lean,search`, then restart the agent session |
 
+A `vibatchium_update` field in a result, or the same note on stderr, means a newer release is
+out. Tell the user and offer the command; it closes open browser sessions, so don't run it
+without a yes.
+
 `vb update` does the first two automatically and refreshes the skill/docs; it reports cap drift but won't overwrite a `--caps` you set by hand.
 
 ## TL;DR — the commands you actually need
@@ -908,6 +912,7 @@ VIBATCHIUM_EXPLORE_QUEUE_S=60   # how long an explore waits for a free one-shot 
 VIBATCHIUM_EXPLORE_TIMEOUT_S=150 # an explore still on its page after this long gives up (0 = no limit)
 VIBATCHIUM_SELF_HEAL=0          # disable Chrome crash auto-recovery (fail loudly)
 VIBATCHIUM_LEASE=<token>        # client-side lease token presented on every call
+VIBATCHIUM_NO_UPDATE_CHECK=1    # never ask pypi.org for a newer version, never mention one (a running daemon needs the file ~/.config/vibatchium/no-update-check instead)
 VIBATCHIUM_LOG_VERBS=1          # per-verb DEBUG audit trail
 VIBATCHIUM_DEFAULT_SAFETY=wrap  # session-default injection safety mode (alias: VIBATCHIUM_SAFETY_MODE)
 VIBATCHIUM_SECRET_ALLOW_CROSS_ORIGIN=1  # daemon-wide: let `fill --use-secret` write off-site (dangerous; prefer `origins`)

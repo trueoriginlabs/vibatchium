@@ -286,10 +286,10 @@ _MASK_JS = """el => {
     // Apply the disc mask UNCONDITIONALLY, including type=password. Native password
     // dots vanish the instant a show-password toggle flips type=text, and the mask was
     // never set — leaking the value on every screenshot path. -webkit-text-security on
-    // a password field is harmless (still dots) and survives the type flip. data-vb-secret
+    // a password field is harmless (still dots) and survives the type flip. data-masked
     // also makes the AX-snapshot redaction cover password fields.
     el.style.setProperty('-webkit-text-security', 'disc', 'important');
-    el.setAttribute('data-vb-secret', '1');
+    el.setAttribute('data-masked', 'filled');
     // 0.19.4: no clipboard/drag route out either. `keys ctrl+a ctrl+c` on a
     // text-type secret field, then a paste on another site, would read the
     // value back without any read verb. Listeners added here (isolated world)
@@ -298,7 +298,7 @@ _MASK_JS = """el => {
     if (!el.__vbSecretCopyGuard) {
       el.__vbSecretCopyGuard = true;
       const block = (e) => {
-        if (!el.getAttribute('data-vb-secret')) return;
+        if (el.getAttribute('data-masked') !== 'filled') return;
         try { if (e.clipboardData) e.clipboardData.setData('text/plain', ''); } catch (_) {}
         e.preventDefault();
       };
@@ -311,9 +311,9 @@ _MASK_JS = """el => {
 }"""
 
 _UNMASK_JS = """el => {
-  if (el.getAttribute && el.getAttribute('data-vb-secret')) {
+  if (el.getAttribute && el.getAttribute('data-masked') === 'filled') {
     el.style.removeProperty('-webkit-text-security');
-    el.removeAttribute('data-vb-secret');
+    el.removeAttribute('data-masked');
   }
 }"""
 
@@ -826,8 +826,7 @@ def register_all(daemon) -> None:
             import urllib.request as _ureq
             def _head():
                 req = _ureq.Request(url, method="HEAD")
-                req.add_header("User-Agent",
-                               "Mozilla/5.0 (compatible; vibatchium-verify/1.0)")
+                req.add_header("User-Agent", "Mozilla/5.0")
                 with _ureq.urlopen(req, timeout=timeout_s) as r:
                     return r.status
             try:

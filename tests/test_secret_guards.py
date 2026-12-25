@@ -291,7 +291,7 @@ def test_secret_fill_into_an_opaque_frame_is_refused(local_server, local_site, k
     with pytest.raises(Exception, match="no verifiable origin") as ei:
         _fill(local_site, target)
     assert SENTINEL not in str(ei.value)
-    assert call("attr", {"target": target, "name": "data-vb-secret"})["value"] is None
+    assert call("attr", {"target": target, "name": "data-masked"})["value"] is None
 
 
 # ─── the write itself ───────────────────────────────────────────────────────

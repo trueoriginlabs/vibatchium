@@ -72,7 +72,7 @@ class Snapshot:
 _SECRET_VALUES_JS = """() => {
   const out = [];
   const walk = (root) => {
-    for (const el of root.querySelectorAll('[data-vb-secret]')) {
+    for (const el of root.querySelectorAll('[data-masked="filled"]')) {
       if (el.value) out.push(el.value);
     }
     for (const el of root.querySelectorAll('*')) {
