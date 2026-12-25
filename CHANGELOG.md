@@ -21,6 +21,9 @@ Security: three holes. Update if you use `fetch` or `search`, or a proxy.
 3. If your proxy has a login, change its password. Not earlier: an old daemon could still
    give the new one away.
 
+To see whether somebody used the first hole on your machine, let your agent follow
+[docs/security-check-2026-12.md](docs/security-check-2026-12.md), before you update if you can.
+
 ### security: `fetch` and `search` ran on a library with a hole that is being exploited
 
 curl_cffi before 0.17.0 unpacks Brotli with a decoder that has a memory-corruption hole
@@ -29,7 +32,7 @@ engine's answer to `vb search`, could crash or hang the daemon, or possibly run 
 The `fetch` and `all` extras now need curl_cffi 0.17.1, and both verbs refuse to run on a
 build that still has the hole.
 
-Chrome unpacks the pages you open in the browser itself, and its decoder is fixed since
+Pages you open in the browser are unpacked by Chrome's own decoder, which is fixed since
 version 148. If yours is older (`vb start` prints `browser_version`), update it. The browser
 driver's own web client (`context.request`) still has an old decoder. No built-in verb uses
 it, but a plugin can, and should only do so on sites it trusts.

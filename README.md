@@ -15,6 +15,9 @@ security model for letting an AI near the credentials.
 One daemon, N persistent Chrome sessions, a `vb` CLI and an MCP server.
 Self-hosted, free, Apache-2.0.
 
+**Used vb before 0.21.3?** That release closes three security holes:
+[check your machine](https://github.com/trueoriginlabs/vibatchium/blob/master/docs/security-check-2026-12.md).
+
 ```
 pipx install 'vibatchium[all]'
 patchright install chrome
