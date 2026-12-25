@@ -577,6 +577,7 @@ def test_a_client_that_left_is_not_an_unhandled_exception(monkeypatch):
     asyncio.run(run())
 
 
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="reads daemons' env from /proc")
 def test_daemon_list_names_a_vb_show_window(tmp_path, monkeypatch):
     from click.testing import CliRunner
     from vibatchium import cli as cli_mod

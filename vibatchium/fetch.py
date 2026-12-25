@@ -38,7 +38,7 @@ log = logging.getLogger("vibatchium.fetch")
 # than pinning a stale fingerprint.
 #
 # Every desktop-Chrome member of curl_cffi's ``BrowserType`` enum we know of,
-# up to the newest release (0.17.0: chrome99 … chrome152). The pyproject floor
+# up to the newest release (0.17.1: chrome99 … chrome154). The pyproject floor
 # (0.16.3) stops at chrome150, so ``chrome_targets()`` keeps only the tokens the
 # installed build actually ships; handing curl_cffi a token it lacks would fail
 # the request. Platform variants (``chrome152_macos``) aren't separate majors.
@@ -48,6 +48,7 @@ _KNOWN_CHROME_TARGETS: list[tuple[int, str]] = [
     (120, "chrome120"), (123, "chrome123"), (124, "chrome124"), (131, "chrome131"),
     (133, "chrome133a"), (136, "chrome136"), (142, "chrome142"), (145, "chrome145"),
     (146, "chrome146"), (150, "chrome150"), (151, "chrome151"), (152, "chrome152"),
+    (154, "chrome154"),
 ]
 _LATEST_ALIAS = "chrome"
 

@@ -72,6 +72,8 @@ refused. See `docs/explore-session-leak.md`.
   "last-page revive failed" on nearly every explore.
 - `vb fetch` of a dead host, a bad certificate or a timeout logs one warning line, not
   a daemon error with a traceback.
+- `vb fetch` knows the `chrome154` preset of curl_cffi 0.17.1. With that version it gave
+  Chrome 152 and 153 sessions a Chrome 154 TLS fingerprint, newer than their browser.
 - The test suite removes its temp dirs. Each run used to leave about 20 MB in `/tmp`.
 
 ## [0.21.1] — 2026-12-08
