@@ -396,16 +396,16 @@ def _fake_proc(monkeypatch, tmp_path, procs: dict[int, list[str]]):
 
 def test_find_renderers_ignores_prefix_colliding_profile(monkeypatch, tmp_path):
     # The 0.18.6 bug: a substring match on the joined cmdline meant profile
-    # `…/profiles/ali` matched `…/profiles/alidemo` — and since this scans all
+    # `…/profiles/work` matched `…/profiles/workshop` — and since this scans all
     # of /proc, it SIGSTOPped renderers owned by a *different* daemon.
     base = "/home/u/.config/vibatchium/profiles"
     _fake_proc(monkeypatch, tmp_path, {
-        100: ["/opt/chrome", "--type=renderer", f"--user-data-dir={base}/ali"],
-        200: ["/opt/chrome", "--type=renderer", f"--user-data-dir={base}/alidemo"],
-        201: ["/opt/chrome", "--type=renderer", f"--user-data-dir={base}/ali2"],
+        100: ["/opt/chrome", "--type=renderer", f"--user-data-dir={base}/work"],
+        200: ["/opt/chrome", "--type=renderer", f"--user-data-dir={base}/workshop"],
+        201: ["/opt/chrome", "--type=renderer", f"--user-data-dir={base}/work2"],
     })
-    assert freeze._find_renderers(f"{base}/ali") == [100]
-    assert freeze._find_renderers(f"{base}/alidemo") == [200]
+    assert freeze._find_renderers(f"{base}/work") == [100]
+    assert freeze._find_renderers(f"{base}/workshop") == [200]
 
 
 def test_find_renderers_skips_non_renderer_with_matching_profile(
@@ -414,17 +414,17 @@ def test_find_renderers_skips_non_renderer_with_matching_profile(
     # stay running — only renderers may be stopped.
     base = "/home/u/.config/vibatchium/profiles"
     _fake_proc(monkeypatch, tmp_path, {
-        100: ["/opt/chrome", "--type=renderer", f"--user-data-dir={base}/ali"],
-        101: ["/opt/chrome", f"--user-data-dir={base}/ali"],           # browser
-        102: ["/opt/chrome", "--type=gpu-process", f"--user-data-dir={base}/ali"],
+        100: ["/opt/chrome", "--type=renderer", f"--user-data-dir={base}/work"],
+        101: ["/opt/chrome", f"--user-data-dir={base}/work"],           # browser
+        102: ["/opt/chrome", "--type=gpu-process", f"--user-data-dir={base}/work"],
     })
-    assert freeze._find_renderers(f"{base}/ali") == [100]
+    assert freeze._find_renderers(f"{base}/work") == [100]
 
 
 def test_find_renderers_unknown_profile_is_failsafe(monkeypatch, tmp_path):
     base = "/home/u/.config/vibatchium/profiles"
     _fake_proc(monkeypatch, tmp_path, {
-        100: ["/opt/chrome", "--type=renderer", f"--user-data-dir={base}/ali"],
+        100: ["/opt/chrome", "--type=renderer", f"--user-data-dir={base}/work"],
     })
     assert freeze._find_renderers(f"{base}/nosuch") == []
 
@@ -433,23 +433,23 @@ def test_cmdline_args_handles_chrome_rewritten_child_titles():
     # Regression guard for the fix that broke idle-freeze in the tree between
     # 2026-07-29 and 2026-08-03: matching only NUL-separated argv found ZERO
     # renderers on a real box, because Chrome rewrites child process titles
-    # into one space-joined field. Both shapes below are verbatim from a live
+    # into one space-joined field. Both shapes below follow a live
     # `/proc/<pid>/cmdline`.
     browser = "\0".join(["/opt/google/chrome/chrome",
                          "--disable-field-trial-config",
-                         "--user-data-dir=/p/universalflavours"])
+                         "--user-data-dir=/p/workshop"])
     renderer = ("/opt/google/chrome/chrome --type=renderer"
-                " --user-data-dir=/p/universalflavours"
+                " --user-data-dir=/p/workshop"
                 " --disable-blink-features=AutomationControlled")
 
     assert freeze._cmdline_args(browser + "\0")[0] == "/opt/google/chrome/chrome"
-    assert "--user-data-dir=/p/universalflavours" in freeze._cmdline_args(browser)
+    assert "--user-data-dir=/p/workshop" in freeze._cmdline_args(browser)
 
     args = freeze._cmdline_args(renderer + "\0")
     assert "--type=renderer" in args
-    assert "--user-data-dir=/p/universalflavours" in args
+    assert "--user-data-dir=/p/workshop" in args
     # ...and the prefix must NOT match, which is what a substring test got wrong
-    assert "--user-data-dir=/p/universal" not in args
+    assert "--user-data-dir=/p/work" not in args
 
 
 def test_find_renderers_matches_real_chrome_child_cmdline(monkeypatch, tmp_path):
@@ -458,13 +458,13 @@ def test_find_renderers_matches_real_chrome_child_cmdline(monkeypatch, tmp_path)
     base = "/p"
     _fake_proc(monkeypatch, tmp_path, {
         100: ["/opt/chrome", "--type=renderer",
-              f"--user-data-dir={base}/universalflavours"],
+              f"--user-data-dir={base}/workshop"],
         101: ["/opt/chrome", "--type=renderer",
-              f"--user-data-dir={base}/universalflavours"],
-        102: ["/opt/chrome", f"--user-data-dir={base}/universalflavours"],
+              f"--user-data-dir={base}/workshop"],
+        102: ["/opt/chrome", f"--user-data-dir={base}/workshop"],
     })
-    assert freeze._find_renderers(f"{base}/universalflavours") == [100, 101]
-    assert freeze._find_renderers(f"{base}/universal") == []
+    assert freeze._find_renderers(f"{base}/workshop") == [100, 101]
+    assert freeze._find_renderers(f"{base}/work") == []
 
 
 # ─── 0.18.11: a busy session must be distinguishable from a wedged one ──────

@@ -306,15 +306,15 @@ def _page(who: str) -> str:
 def test_active_session_file_does_not_pin_explore():
     """A persisted `session use X` is not a pin. It used to be (the check was
     `name != default`), so every agent's no-session explore ran on X: four
-    researchers shared one page and one read another's lookup."""
+    callers at once shared one page and read each other's text."""
     name = "vbtest-explore-active"
     try:
         call("session_new", {"name": name})
         call("session_use", {"name": name})
-        r = call("explore", {"url": _page("michael"), "skip_verify": True})
+        r = call("explore", {"url": _page("apple"), "skip_verify": True})
         assert r["lane"] == "ephemeral"
         assert r["session"].startswith("_ex-")
-        assert "michael" in r["text"]
+        assert "apple" in r["text"]
         running = {s["name"] for s in call("session_list")["sessions"] if s["running"]}
         assert name not in running                       # active session untouched
     finally:
@@ -337,7 +337,7 @@ def _explore_all(people, session=None):
 
 def test_concurrent_unpinned_explores_are_isolated():
     _make_default_active()
-    people = ["michael", "roman", "olena", "dmytro"]
+    people = ["apple", "banana", "cherry", "damson"]
     for who, r in _explore_all(people):
         assert r["lane"] == "ephemeral"
         assert f"profile page of {who}" in r["text"], (who, r["text"][:200])
@@ -351,7 +351,7 @@ def test_concurrent_pinned_explores_do_not_cross_read():
     hand one caller another's page or close the browser mid-read. Pinned
     explores on a name now run one at a time."""
     name = "vbtest-explore-shared-pin"
-    people = ["michael", "roman", "olena", "dmytro"]
+    people = ["apple", "banana", "cherry", "damson"]
     try:
         for who, r in _explore_all(people, session=name):
             assert r["lane"] == "pinned"

@@ -273,7 +273,7 @@ def _assert_coherent(p):
 def test_screen_distribution_is_plausible_and_bounded():
     for w, h, weight in persona.SCREENS:
         assert weight > 0 and w > h, (w, h)
-        # every entry fits the smallest max viewport we've measured (UHD 620
+        # every entry fits the smallest max viewport we've measured (Intel GPU
         # 16384, SwiftShader 8192) by a wide margin and stays DPR-1 desktop
         assert w <= 2560 and h <= 1440
 

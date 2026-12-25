@@ -1,11 +1,10 @@
 """Per-session hardware "persona": de-twin the cheap, coherent surfaces.
 
 N sessions on one box share the box. `vb fleet-check` measured what that means on
-the reference laptop (Chrome 153, Intel UHD 620 + NVIDIA MX150, 8 threads): with
-default sessions, every headless Chrome reports the SAME 800x600 screen, the SAME
-780x580 window at (10,10), and — unless `vb gpu set --node` pins differ — the same
-WebGL renderer, canvas and readPixels hashes. Those are exactly the "same sandboxed
-image" signals DataDome cited when it fingerprinted Meta's Muse fleet (2026-09-28).
+a machine with two GPUs (Chrome 153, Intel + NVIDIA): with default sessions, every
+headless Chrome reports the SAME 800x600 screen, the SAME 780x580 window at
+(10,10), and — unless `vb gpu set --node` pins differ — the same WebGL renderer,
+canvas and readPixels hashes. Those are exactly the "same sandboxed image" signals DataDome cited when it fingerprinted Meta's Muse fleet (2026-09-28).
 The 800x600 headless screen is also a stand-alone headless tell: no consumer
 desktop has reported it in a decade.
 
@@ -28,7 +27,7 @@ A persona changes ONLY what can be changed coherently, at the engine level:
 
 The screen distribution is restricted to sizes a DPR-1 Linux desktop plausibly
 drives with an integrated/entry GPU (every entry is <= 2560x1440, well inside the
-UHD 620 / MX150 / SwiftShader max viewport of 16384), and DPR stays 1 — a
+16384 max viewport of common GPUs and of SwiftShader), and DPR stays 1 — a
 fractional DPR changes canvas rasterization and screenshot geometry, which is a
 capture decision (`vb start --scale`) and not a fingerprint one.
 

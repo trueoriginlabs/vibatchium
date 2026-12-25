@@ -478,7 +478,7 @@ class SessionRegistry:
     def is_idle(self) -> bool:
         """0.9.1: True when the daemon holds NO live sessions, NO warm-pooled
         sessions, and NO in-flight warm tasks — i.e. it's a candidate for the
-        idle reaper. A daemon with any session (incl. attach-mode / bot sessions)
+        idle reaper. A daemon with any session (incl. attach-mode sessions)
         is never idle, so the reaper can't touch a working daemon."""
         # An in-flight create()/close()/delete() holds mutate_lock and may not
         # have written _entries yet (Chrome still launching) — a cold start would
@@ -742,7 +742,7 @@ class SessionRegistry:
         # event the operator needs in the daemon log — but the exception only
         # ever reached the calling process, and callers routinely swallow it and
         # fall back to their own raw Chrome, which no vb metric can see. That
-        # failure mode ran for a week on a real deployment precisely because the
+        # failure mode went unnoticed in practice precisely because the
         # advice below (use the off-budget lane) was written to a stderr nobody
         # read. WARNING, because a refusal always means work was dropped.
         if ephemeral:

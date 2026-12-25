@@ -35,7 +35,7 @@ requires_nvidia = pytest.mark.skipif(
 @pytest.fixture
 def fake_egl_dir(tmp_path, monkeypatch):
     """A host-independent glvnd EGL vendor dir with a nvidia + a mesa vendor, so the
-    node-resolution unit tests pass on any CI box (not just this Intel+NVIDIA laptop)."""
+    node-resolution unit tests pass on any CI box (not just one that has both GPUs)."""
     d = tmp_path / "egl_vendor.d"
     d.mkdir()
     (d / "10_nvidia.json").write_text("{}")
@@ -59,8 +59,8 @@ def test_flag_constants_are_the_load_bearing_set():
 
 def test_renderer_classification():
     assert gpu.renderer_is_real(
-        "ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL ES 3.2)")
-    assert gpu.renderer_is_real("ANGLE (NVIDIA, GeForce MX150, OpenGL 4.6)")
+        "ANGLE (Intel, Mesa Intel(R) UHD Graphics 770 (ADL-S GT1), OpenGL ES 3.2)")
+    assert gpu.renderer_is_real("ANGLE (NVIDIA, GeForce RTX 3060, OpenGL 4.6)")
     assert not gpu.renderer_is_real(
         "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device …), SwiftShader driver)")
     assert not gpu.renderer_is_real("llvmpipe (LLVM 15.0)")

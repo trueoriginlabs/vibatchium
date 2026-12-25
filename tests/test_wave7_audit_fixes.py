@@ -198,8 +198,8 @@ def test_html_honors_timeout_ms_fast_fail(local_server):
     """0.9.1: the `html` verb now passes timeout_ms to inner_html(), so a
     readback of a missing/wedged element fails FAST and releases the session
     lock — instead of blocking on patchright's hard-coded 30s default. This is
-    the daemon-side cure for the drift-#12 ghost (reply posts live but the
-    id-readback hangs). Before the fix this call took ~30s; now ~0.8s."""
+    the daemon-side cure for a submit that goes through while the read
+    after it hangs. Before the fix this call took ~30s; now ~0.8s."""
     import time
     import pytest
     from vibatchium.client import call, DaemonError

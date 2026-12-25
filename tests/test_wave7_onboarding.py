@@ -1,6 +1,6 @@
 """Wave 7.7.2 — onboarding fixes from real-run feedback.
 
-Items pulled from the other Claude's geminixprize fan-out feedback:
+Items pulled from an agent's feedback on a fan-out run:
   - `vibatchium logs` for execution-tracing visibility
   - `vibatchium daemon start --max-sessions N` (discoverable cap override)
   - MCP-style underscored verb aliases (`session_new` works in shell

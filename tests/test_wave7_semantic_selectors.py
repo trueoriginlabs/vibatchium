@@ -2,7 +2,7 @@
 
 Three consecutive agent runs reached for `@text:Foo` / `@label:Foo` /
 `@role:button` syntax that didn't exist — Codex via `@e3` (worked because
-it ran `map` first), Codex/Claude on aave with same trial-and-error, and
+it ran `map` first), Codex/Claude on a sign-up form with same trial-and-error, and
 Nemotron on opencode that burned 6 retries on `click @text:Sign Up` etc.
 before falling back to `html | grep` to extract CSS IDs.
 
@@ -157,7 +157,7 @@ def test_data_attribute_with_space_in_value_stays_raw():
 
 def test_looks_like_plain_text_positive_cases():
     assert elements._looks_like_plain_text("Sign Up")
-    assert elements._looks_like_plain_text("Welcome to Aave")
+    assert elements._looks_like_plain_text("Welcome to Acme")
     assert elements._looks_like_plain_text("Create new account")
     # Text with punctuation that's NOT in a CSS pattern shape:
     assert elements._looks_like_plain_text("Mr. Smith")            # `. ` not `.\w`

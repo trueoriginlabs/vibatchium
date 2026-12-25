@@ -504,7 +504,7 @@ def test_skill_says_explore_cannot_use_nodriver():
 # ─── the measured anti-patterns the skill exists to prevent ─────────────
 
 def test_skill_teaches_wait_over_blind_sleep():
-    """Mined transcripts: blind `sleep` outnumbered `vb wait` 15:1, and removing
+    """Measured on agent runs: blind `sleep` outnumbered `vb wait` 15:1, and removing
     sleeps was almost the entire 34s->7s win on a measured flow."""
     md = setup_cmd._skill_md("/x/vb")
     assert "wait selector" in md
@@ -545,7 +545,7 @@ def test_skill_covers_typing_not_just_clicking():
 
 
 def test_skill_teaches_session_hygiene():
-    """233 of 283 session names ever used were never explicitly closed; each
+    """Most session names are never explicitly closed; each
     live session holds ~1.4GB of resident Chrome."""
     md = setup_cmd._skill_md("/x/vb")
     assert "session close" in md

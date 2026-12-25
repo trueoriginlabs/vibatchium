@@ -4,15 +4,14 @@ Status: fixed in 0.21.2.
 
 ## What happened
 
-The box hit 25 of 29 GiB used with swap full. Four one-shot `explore` sessions
-(`_ex-1782-477/481/482/494`) had been alive for 2 to 8 hours, holding about
-4.9 GB. From 17:03 all four ephemeral slots were taken (three leaked ones plus one that
-was stuck until 17:13, then the fourth leak), and the daemon log shows new explores
-refused until 18:01.
+A machine nearly ran out of memory. Four one-shot `explore` sessions had been
+alive for hours, holding about 4.9 GB. All four ephemeral slots were taken
+(three leaked ones plus one that was stuck for a while, then the fourth leak),
+and the daemon log shows new explores refused for about an hour.
 
 Two other things held memory at the time and are not caused by this bug: the
-daemon's patchright node driver (3.0 GB after 6 d 19 h, see below) and four
-`vb show` windows left open for 2 to 5 days (3.5 GB).
+daemon's patchright node driver (3.0 GB after several days, see below) and some
+`vb show` windows that had been left open.
 
 ## Root causes
 

@@ -4,15 +4,14 @@ Headless Chrome's WebGL ``UNMASKED_RENDERER`` defaults to SwiftShader (a softwar
 renderer) — a classic no-GPU/automation tell, and half of the "SwiftShader +
 screen==viewport" combo that exists on zero consumer devices. On a host with a DRM
 render node, plain-headless Chrome can be steered to the REAL GPU via a single ANGLE
-flag pair — no Xvfb, no headed window. Empirically verified on this box (2026-07-05):
-baseline ``ANGLE (... SwiftShader driver)`` -> ``ANGLE (Intel, Mesa Intel(R) UHD
-Graphics 620 (KBL GT2), OpenGL ES 3.2)``.
+flag pair — no Xvfb, no headed window. Empirically verified (2026-07-05): baseline
+``ANGLE (... SwiftShader driver)`` -> ``ANGLE (<vendor>, <GPU model>, OpenGL ES 3.2)``.
 
 Opt-in, per-session, persisted (mirrors proxy.py / geo.py). Default OFF. Enabled ONLY
 by an explicit per-session write — `vb gpu set --on` or `vb start --gpu` (both write
 gpu.json). There is deliberately NO daemon-wide env default: a global auto-on would
-flip every fresh session to the SAME real GPU, and on this box that turns two bot
-accounts from an identical-SwiftShader (huge anonymity set) into an identical-Intel
+flip every fresh session to the SAME real GPU, and on a shared box that turns two
+accounts from an identical-SwiftShader (huge anonymity set) into an identical real-GPU
 string (a rarer, tighter same-machine join key) — the opposite of de-correlation. So
 opt-in is always a deliberate per-session act (no implicit path ⇒ no grandfather clamp,
 no re-derivation to stabilize).
@@ -20,18 +19,17 @@ no re-derivation to stabilize).
 De-twinning (per-session render node): on a box with >1 real GPU, different accounts
 can be pinned to different render nodes so they report DIFFERENT real renderers — so
 two same-box accounts don't share one GPU string (a same-machine join key). Verified
-2026-07-05 on this box (Intel UHD 620 + NVIDIA MX150): setting
-``__EGL_VENDOR_LIBRARY_FILENAMES`` to the glvnd EGL vendor for a GPU routes the SAME
+on a machine with an Intel and an NVIDIA GPU: setting ``__EGL_VENDOR_LIBRARY_FILENAMES`` to the glvnd EGL vendor for a GPU routes the SAME
 gl-egl backend to that card — 10_nvidia.json => ``ANGLE (NVIDIA Corporation, NVIDIA
-GeForce MX150/PCIe/SSE2, OpenGL ES 3.2)``, 50_mesa.json => the Intel string, both on
+GeForce <model>/PCIe/SSE2, OpenGL ES 3.2)``, 50_mesa.json => the Intel string, both on
 OpenGL ES 3.2 (coherent — only the GPU differs). Pin via `vb gpu set --node
-nvidia|intel`. Scales only to the number of real GPUs (2 here = 2 de-twinnable
+nvidia|intel`. Scales only to the number of real GPUs (2 GPUs = 2 de-twinnable
 accounts); beyond that the real lever is per-account IP + behavior, not GPU strings.
 
 Honest scope: this is forward fingerprint hardening — it de-correlates the fleet from
 the *global* headless-Chrome SwiftShader cluster (a real, monotonic per-session win),
 and with per-node pinning it de-twins same-box accounts too. NOT a cure for an
-already-tripped account-level throttle — see SPEC/IMPL-headless-gpu-webgl.md.
+account that a site has already limited.
 
 Resolution: per-session gpu.json {on, node} → host-capability gated. A GPU request on
 a host with no accessible render node degrades to SwiftShader + WARN; a node pin with
@@ -54,7 +52,7 @@ log = logging.getLogger("vibatchium.gpu")
 # --use-gl=angle selects ANGLE as the GL implementation — the canonical pairing with
 #   --use-angle (kept for robustness/self-documentation; gl-egl won even without it,
 #   via desktop GL, but the pair is the verified-stable combo).
-# --ignore-gpu-blocklist is cross-host insurance: this box's UHD 620 isn't
+# --ignore-gpu-blocklist is cross-host insurance: the GPU tested here isn't
 #   blocklisted, but a blocklisted GPU on another host would silently fall back to
 #   SwiftShader without it. Cheap, JS-invisible, clear rationale — not cargo-cult.
 GPU_ANGLE_ARGS: list[str] = [
@@ -121,7 +119,7 @@ def renderer_is_real(renderer: str | None) -> bool:
 # a pinned NVIDIA session and a default Intel session report the same OpenGL-ES-3.2
 # ANGLE format with only the GPU differing (a coherent de-twin). A node name maps to a
 # substring matched against the egl_vendor json filenames (nvidia -> 10_nvidia.json,
-# intel/mesa -> 50_mesa.json). "default"/None = whatever ANGLE picks (Intel here).
+# intel/mesa -> 50_mesa.json). "default"/None = whatever ANGLE picks.
 EGL_VENDOR_DIR = Path("/usr/share/glvnd/egl_vendor.d")
 _NODE_VENDOR_SUBSTR = {"nvidia": "nvidia", "intel": "mesa", "mesa": "mesa"}
 VALID_GPU_NODES = frozenset({"nvidia", "intel", "mesa", "default"})

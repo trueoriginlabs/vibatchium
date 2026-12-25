@@ -504,8 +504,8 @@ async def test_clean_reclaims_a_twin_the_profile_has_outgrown(tmp_path, monkeypa
     """The measured majority of the leak: the biggest twins belong to sessions
     that RUN, so their profiles still exist. Once the profile has relaunched
     under the pin (ChromeCache/ present) Chrome cannot reach the twin at all,
-    and a rule keyed on 'profile is gone' would strand it forever — 72 dirs and
-    8.4 GB of it on the box this was measured against."""
+    and a rule keyed on 'profile is gone' would strand it forever, which is
+    most of the leaked space."""
     d, profiles, mirror = _sandboxed_daemon(tmp_path, monkeypatch)
     (profiles / "bot" / "ChromeCache").mkdir(parents=True)
     _twin(mirror, "bot")

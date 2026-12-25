@@ -896,17 +896,17 @@ def test_bin_without_pyvenv_cfg_is_not_a_venv(home, work):
 
 
 @pytest.mark.parametrize("rel,write", [
-    # what this box's bots actually do: screenshots / media / state in their
-    # own project dirs, uploads of images from there
-    ("projects/twitter_persona/assets/hoodie/groupie-2082.gif", False),
-    ("projects/twitter_persona/assets/meme-templates/drake.png", False),
-    ("projects/twitter_persona/data/craft-evidence.json", False),
-    ("projects/twitter_persona/assets/stockrip/shot-0001.png", True),
-    ("projects/twitter_persona/tmp/ac.png", True),
-    ("projects/twitter_persona/logs/tick-shot.png", True),
-    ("projects/flow_twitter_bot/state/session.json", True),
-    ("projects/flow_twitter_bot/state/cookies-export.json", True),
-    ("projects/au-deepdive/assets/chart.png", True),
+    # what bots do: screenshots / media / state in their own project dirs,
+    # uploads of images from there
+    ("projects/my_bot/assets/hats/pic-2082.gif", False),
+    ("projects/my_bot/assets/templates/cat.png", False),
+    ("projects/my_bot/data/history.json", False),
+    ("projects/my_bot/assets/shop/shot-0001.png", True),
+    ("projects/my_bot/tmp/ac.png", True),
+    ("projects/my_bot/logs/run-shot.png", True),
+    ("projects/other_bot/state/session.json", True),
+    ("projects/other_bot/state/export.json", True),
+    ("projects/report/assets/chart.png", True),
     ("Downloads/report.pdf", True),
 ])
 def test_realistic_bot_paths_stay_allowed(home, rel, write):

@@ -1031,8 +1031,8 @@ class Daemon:
 
     async def _idle_reaper(self) -> None:
         """0.9.1 (opt-in): self-shutdown after VIBATCHIUM_DAEMON_IDLE_TIMEOUT
-        seconds with ZERO sessions/warm. Disabled by default (0/unset) so the
-        long-lived bot daemon is never surprise-killed; recommended for dogfood /
+        seconds with ZERO sessions/warm. Disabled by default (0/unset) so a
+        long-lived daemon is never surprise-killed; recommended for dogfood /
         isolated daemons. Gated on registry.is_idle(), so a daemon with any open
         session (incl. attach-mode) is never reaped."""
         try:

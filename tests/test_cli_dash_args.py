@@ -2,7 +2,7 @@
 
 Plain click reads `-300` as an unknown option, so `vb mouse wheel 0 -300`
 exited 2 before reaching the daemon, and a caller that ignored exit codes
-(clipper) never scrolled up. Same for southern-hemisphere `geolocation` and
+never scrolled up. Same for southern-hemisphere `geolocation` and
 for text starting with a dash. A mistyped `--flag` must still error, not be
 typed into the page.
 """
@@ -44,9 +44,9 @@ def test_negative_mouse_numbers(sent, argv, want):
 
 
 def test_southern_hemisphere_geolocation(sent):
-    r = _run(["geolocation", "-33.87", "151.21"])
+    r = _run(["geolocation", "-22.91", "-43.17"])
     assert r.exit_code == 0, r.output
-    assert sent[0][1]["lat"] == -33.87 and sent[0][1]["lng"] == 151.21
+    assert sent[0][1]["lat"] == -22.91 and sent[0][1]["lng"] == -43.17
 
 
 @pytest.mark.parametrize("argv, key, want", [

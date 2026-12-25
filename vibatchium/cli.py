@@ -37,7 +37,7 @@ def _emit(result, json_mode: bool, fallback_key: str | None = None):
 
 class _DashArgs(click.Command):
     """Lets negative numbers and dash-leading text through as arguments:
-    `mouse wheel 0 -300`, `geolocation -33.87 151.21`, `fill '#t' '-10 deaths'`.
+    `mouse wheel 0 -300`, `geolocation -22.91 -43.17`, `fill '#t' '-10 deaths'`.
     Plain click reads them as options (and splits `-10 deaths` into one-letter
     flags, `-h` among them), so the command never runs. Here only this
     command's own options parse as options; a `--name` token that isn't one
@@ -306,7 +306,7 @@ def start(ctx, profile, headless, backend, ephemeral, gpu, scale, browser_binary
         args["profile"] = profile
     # 0.6.4: headless by default everywhere; an interactive human terminal is
     # the only thing that gets a visible window. The daemon defaults headless
-    # too, so programmatic callers (plugins, research, the xscraper reader)
+    # too, so programmatic callers (plugins, research)
     # never pop a window unless they explicitly ask.
     args["headless"] = _cli_resolve_headless(headless, isatty=sys.stdin.isatty())
     if backend != "patchright":
@@ -611,7 +611,7 @@ def session_destroy(ctx, name, assume_yes):
     # Lease-gated close FIRST. session_close is refused by the daemon if NAME is
     # running and leased by another client — so on the shared box we abort HERE,
     # before mutating the GLOBAL active-session pointer. (session_use is NOT
-    # lease-gated, so switching first could strand live bots that omit --session
+    # lease-gated, so switching first could strand other clients that omit --session
     # onto 'default' even when the destroy itself gets refused.)
     call("session_close", {"name": name})
     # Now switch the active pointer away iff NAME is active (delete refuses the
@@ -961,7 +961,7 @@ def attach(ctx, cdp_url):
 def _headed_window_cmd(ctx, name, url, close_, *, verb):
     """Shared impl for `vb login` / `vb show`: open (or `--close`) a REAL,
     visible browser window on session NAME's profile via a separate windowed
-    daemon (live bots' default daemon never touched). `verb` is the command the
+    daemon (the default daemon is never touched). `verb` is the command the
     user invoked, echoed back so the teardown hint matches what they typed."""
     from . import login as _login
     if close_:
@@ -978,7 +978,7 @@ def _headed_window_cmd(ctx, name, url, close_, *, verb):
     if url:
         click.echo(f"  → {url}")
     click.echo(f"  profile : {info['profile']}")
-    click.echo(f"  isolated daemon: {info['sock']}  (live bots untouched)")
+    click.echo(f"  isolated daemon: {info['sock']}  (default daemon untouched)")
     click.echo(f"  Interact in the window (solve captcha / log in), then:  "
                f"vb {verb} --close {name}")
 
@@ -987,21 +987,21 @@ def _headed_window_cmd(ctx, name, url, close_, *, verb):
 @click.argument("name")
 @click.option("--url", default=None,
               help="Navigate the window to this URL after launch (e.g. an "
-                   "account's login page, https://x.com/login).")
+                   "account's login page, https://example.com/login).")
 @click.option("--close", "close_", is_flag=True,
               help="Tear down NAME's login window/daemon instead of opening one.")
 @click.pass_context
 def login(ctx, name, url, close_):
     """Open a HEADED window to log into session NAME's profile by hand.
 
-    For a shared box whose default daemon is HEADLESS (e.g. it runs live bots):
-    spins up a SEPARATE daemon on its OWN socket (the live bots' daemon is never
+    For a shared box whose default daemon is HEADLESS (e.g. other agents use it):
+    spins up a SEPARATE daemon on its OWN socket (the default daemon is never
     touched) but on the REAL profile dir, with a working display, so you log in
-    by hand and the cookies land where the headless bot reads them. The window
+    by hand and the cookies land where the headless session reads them. The window
     persists until you close it.
 
-      vb login sigintzero --url https://x.com/login   # window opens; log in
-      vb login --close sigintzero                      # tear it down
+      vb login work --url https://example.com/login   # window opens; log in
+      vb login --close work                           # tear it down
 
     Same as `vb show` (use whichever reads better). On a headless host (no
     DISPLAY) use cookie import instead — see `vb attach`.
@@ -1024,13 +1024,13 @@ def show(ctx, name, url, close_):
     `vb start --headed`, which on a shared/headless-daemon box renders
     OFF-SCREEN (headed there only sheds fingerprint tells; no window appears).
 
-    `vb show` spins a SEPARATE daemon on its OWN socket (live bots untouched) on
-    the REAL profile dir, harvests DISPLAY/XAUTHORITY, and forces X11/XWayland so
+    `vb show` spins a SEPARATE daemon on its OWN socket (the default daemon is
+    untouched) on the REAL profile dir, harvests DISPLAY/XAUTHORITY, and forces X11/XWayland so
     the window is actually visible. Identical to `vb login` (aliased for the
     "just show me the page" intent). The window persists until you close it.
 
-      vb show shopscout --url https://www.aliexpress.com/item/123.html
-      vb show --close shopscout
+      vb show shop --url https://example.com/item/123
+      vb show --close shop
 
     Headless host (no DISPLAY) → there's no screen to show on; import cookies
     instead (`vb attach`).
@@ -3599,9 +3599,9 @@ def gpu():
     De-twinning (multiple GPUs): pin different accounts to different render nodes so
     they report DIFFERENT real GPUs instead of one shared string:
 
-        vb --session flow gpu set --on --node intel
-        vb --session sigint gpu set --on --node nvidia
-        vb --session sigint gpu info     # available_nodes + the live renderer
+        vb --session work gpu set --on --node intel
+        vb --session shop gpu set --on --node nvidia
+        vb --session shop gpu info       # available_nodes + the live renderer
 
     Opt-in per session, persisted (takes effect on next `start`), headless-only —
     there is no daemon-wide switch (that would flip every session to the same GPU).
@@ -3618,7 +3618,7 @@ def gpu():
 @click.option("--node", default=None,
               type=click.Choice(["nvidia", "intel", "mesa", "default"]),
               help="De-twin: pin this session to a specific GPU so same-box accounts "
-                   "report DIFFERENT real renderers (e.g. flow=intel, sigint=nvidia). "
+                   "report DIFFERENT real renderers (e.g. work=intel, shop=nvidia). "
                    "default = host default. Preserved across on/off toggles.")
 @click.pass_context
 def gpu_set(ctx, on, node):
@@ -4100,7 +4100,7 @@ def pages(ctx):
               help="Target URL the research threads start from (each thread navigates here first).")
 @click.option("--intent", "intents", required=True, multiple=True,
               help="A sub-question for one research thread. Repeat for N threads. "
-                   "Example: --intent 'prize structure' --intent 'judging rubric'")
+                   "Example: --intent 'pricing' --intent 'supported platforms'")
 @click.option("--threads", default=None, type=int,
               help="Number of parallel sessions. Defaults to the number of --intent args.")
 @click.option("--output-dir", "output_dir", default=None,
@@ -4130,10 +4130,10 @@ def research(ctx, target, intents, threads, output_dir, headless, safety,
     EXAMPLE:
 
     \b
-        vb research --target https://geminixprize.com \\
-            --intent "prize structure and judging rubric" \\
-            --intent "google tool stack pricing" \\
-            --intent "prior xprize hackathon winners" \\
+        vb research --target https://example.com/product \\
+            --intent "pricing and plan limits" \\
+            --intent "supported platforms" \\
+            --intent "customer reviews" \\
             --output-dir /tmp/intel
     """
     import datetime as _dt
@@ -4588,7 +4588,7 @@ def daemon_list(ctx):
 
     Read-only — scans /proc, spawns nothing, kills nothing. 'orphan?' is
     relative to THIS XDG_RUNTIME_DIR's socket: a daemon on a different runtime
-    dir (e.g. another project's live bots) is NOT an orphan of this socket, so
+    dir (e.g. another project's daemon) is NOT an orphan of this socket, so
     verify before killing anything.
     """
     import glob
@@ -4695,7 +4695,7 @@ def plugin():
     """Manage daemon plugins (modules that add namespaced verbs).
 
     A plugin registers verbs like `x.search` that become addressable as
-    `vb x.search "$BTC"`. Plugins are pip packages (entry point
+    `vb x.search "usb cable"`. Plugins are pip packages (entry point
     `vibatchium.plugins`) or local dirs under ~/.config/vibatchium/plugins/.
     Trust posture is pip-package trust: plugin code runs as your user.
     """

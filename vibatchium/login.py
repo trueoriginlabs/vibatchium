@@ -1,17 +1,17 @@
 """`vb login` — open a HEADED window for a manual login on a shared box.
 
 The problem this bakes into one command: on a box where the default daemon is a
-live bot's HEADLESS daemon, getting a visible window to log into a session's
-profile is fiddly enough that two agents each burned ~10 minutes rediscovering
-(and misdiagnosing) it. The four things that have to be true at once:
+shared HEADLESS one, getting a visible window to log into a session's profile is
+fiddly enough that two agents each burned ~10 minutes rediscovering (and
+misdiagnosing) it. The four things that have to be true at once:
 
-  1. A SEPARATE daemon — but on its OWN socket, so it can never disturb the live
-     bots' default daemon. Achieved by moving only XDG_RUNTIME_DIR (the socket
+  1. A SEPARATE daemon — but on its OWN socket, so it can never disturb the
+     default daemon. Achieved by moving only XDG_RUNTIME_DIR (the socket
      derives from it; see daemon/paths.py).
   2. The REAL profile. Unlike the SDK's `IsolatedDaemon` (which also isolates
      HOME to contain profile leaks), a login KEEPS the real HOME so the profile
-     is PROFILES_DIR/<name> — the exact dir the headless bot reads. The cookies
-     you type must land where the bot looks.
+     is PROFILES_DIR/<name> — the exact dir the headless session reads. The
+     cookies you type must land where that session looks.
   3. A working display. We set DISPLAY + XAUTHORITY and DROP the Wayland hints so
      Chrome renders via X11/XWayland regardless of the isolated runtime dir (the
      X socket and XAUTHORITY are absolute paths, independent of XDG_RUNTIME_DIR).
@@ -53,7 +53,7 @@ class NoDisplayError(RuntimeError):
 
 def login_runtime_dir(base_runtime: str | os.PathLike, name: str) -> Path:
     """Isolated runtime dir for NAME's login daemon — a SIBLING of the default
-    `<base>/vibatchium`, never that dir itself, so the live bots' socket is
+    `<base>/vibatchium`, never that dir itself, so the default daemon's socket is
     untouchable. `name` is validated by the caller; sanitized again here defensively."""
     # Drop '.' too so a name like "../x" can't leave a ".." in the dir name; the
     # whole thing is one path component under base regardless, but this keeps it
@@ -106,7 +106,7 @@ def build_login_env(base_env: Mapping[str, str], runtime_dir: str | os.PathLike,
     env.pop("VIBATCHIUM_DEFAULT_HEADLESS", None)
     env["VIBATCHIUM_DEFAULT_HEADED"] = "1"
     # Keep the daemon log inside the isolated runtime dir, not the shared state
-    # log the live bots write to.
+    # log the default daemon writes to.
     env["VIBATCHIUM_LOG_FILE"] = str(log_file)
     # HOME is real, so the patchright browser cache (~/.cache/ms-playwright) is
     # found normally — no PLAYWRIGHT_BROWSERS_PATH juggling needed.
@@ -281,7 +281,7 @@ def run_login(name: str, *, url: str | None = None,
         # active/default session, which auto-starts a SECOND Chrome on the WRONG
         # profile (profiles/default) — giving two windows AND, fatally, writing
         # the login cookies into profiles/default instead of this login's
-        # profile, so the bot never sees the login. (This was the reported bug.)
+        # profile, so the session never sees the login.
         _client.call_on(sock, "go", {"url": url}, session=name)
 
     return {

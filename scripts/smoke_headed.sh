@@ -3,7 +3,7 @@
 #
 # Drives the ACTUAL daemon + real Chrome, not unit mocks. Runs a fully ISOLATED
 # daemon (short XDG_RUNTIME_DIR under /run/user/<uid>, isolated HOME, NO DISPLAY)
-# so the live bots' default-socket daemon is never touched. Verifies:
+# so a daemon already on the default socket is never touched. Verifies:
 #   1. GUARD    — cold `start --headed` on a display-less daemon -> clean refusal
 #                 pointing at `vb show` (NOT a raw Playwright/X-server crash).
 #   2. CONTROL  — `start --headless` still launches (guard doesn't over-block).

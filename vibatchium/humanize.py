@@ -547,10 +547,10 @@ def humanized_type_delays(n: int, *, median_ms: float = 105, sigma: float = 0.5,
     word-boundary / thinking / hard-reach pauses, so the within-phrase stdev is
     on the order of the mean. A symmetric gaussian (the old model, stdev≈45ms)
     reads as metronomic to a behavioural scorer — the self-hosted oracle measured
-    humanize at stdev~45ms against a real operator's 90-240ms and flagged it. This
-    draws a log-normal around `median_ms` (spread `sigma`) and gives `pause_prob`
-    of the keys a 2.5-5x hesitation, so the distribution matches (stdev ≈ mean,
-    long right tail). Pure + deterministic with `seed`.
+    humanize at stdev~45ms against a real typist's much wider spread and flagged
+    it. This draws a log-normal around `median_ms` (spread `sigma`) and gives
+    `pause_prob` of the keys a 2.5-5x hesitation, so the distribution matches
+    (stdev ≈ mean, long right tail). Pure + deterministic with `seed`.
     """
     r = random.Random(seed) if seed is not None else random
     mu = math.log(max(1.0, median_ms))

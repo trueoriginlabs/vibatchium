@@ -4,8 +4,8 @@ A headless page is never "hidden" and the launch defaults keep Chrome's
 anti-throttle flags on (stealth posture), so a session parked on a page with
 WebGL / CSS animations / rAF loops renders at full speed forever. Under
 software GL (SwiftShader) that pegs multiple CPU cores per parked session —
-the 2026-07-13 and 2026-07-15 shared-box incidents were both a THREE.js
-background costing 4+ cores while nobody was driving the session.
+seen twice on a shared machine, both times with a THREE.js background costing
+4+ cores while nobody was driving the session.
 
 The fix lives daemon-side so no caller has to remember a flag: a session that
 hasn't served a verb for VIBATCHIUM_IDLE_FREEZE_AFTER seconds gets its
@@ -122,8 +122,8 @@ def _find_renderers(profile_dir: str) -> list[int]:
     when both are matched as WHOLE arguments (see `_cmdline_args`).
 
     A substring match against the joined cmdline is not session-exact: a
-    profile whose path is a prefix of another's (`…/profiles/ali` vs
-    `…/profiles/alidemo`) matches it, and since this scans all of /proc that
+    profile whose path is a prefix of another's (`…/profiles/work` vs
+    `…/profiles/work-2`) matches it, and since this scans all of /proc that
     freezes renderers belonging to a different session — even one owned by a
     different daemon. Empty result = fail-safe (nothing gets frozen).
 

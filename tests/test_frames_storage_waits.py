@@ -99,7 +99,7 @@ def test_network_capture_with_response_headers(local_server):
 
 def test_network_capture_response_bodies(local_server):
     """0.9.1: capture_response_bodies grabs the response body into the ring
-    buffer. This is the race-free CreateTweet-capture primitive — arm capture,
+    buffer. This is the race-free submit-capture primitive — arm capture,
     fire a SEPARATE click that triggers an XHR, then dump and read the body (no
     session-lock deadlock like wait_response). simple.html's #trigger-fetch
     button does fetch('/api-test') → JSON, the same shape as a GraphQL submit
@@ -123,7 +123,7 @@ def test_network_capture_response_bodies(local_server):
     # NOTE: this proves end-to-end capture, not the network_dump DRAIN in
     # isolation — on loopback resp.body() resolves within the settle sleep, so
     # the drain's pending list is usually empty here. The drain is the safety
-    # net for a slow real-world body (e.g. a large CreateTweet response) and is
+    # net for a slow real-world body (e.g. a large GraphQL response) and is
     # statically bounded by wait_for(timeout=10); a loopback harness can't
     # deterministically hold a body in-flight past the response event to isolate
     # it.

@@ -167,7 +167,7 @@ def test_client_hint_headers_escapes_and_mobile():
 
 
 def test_derive_uad_reproduces_chrome_grease():
-    # Values captured from real Chrome: 153 on Linux (this box) and 120 on Windows.
+    # Values captured from real Chrome: 153 on Linux and 120 on Windows.
     linux = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36")
     h = fetch.client_hint_headers(fetch.derive_uad(linux))

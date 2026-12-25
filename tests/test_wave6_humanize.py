@@ -184,7 +184,7 @@ def test_humanized_type_delays_shape_and_clamp():
 def test_humanized_type_delays_is_heavy_tailed():
     # Real keystroke timing is right-skewed with occasional long pauses, NOT a
     # tight gaussian — the behavioural oracle flagged the old stdev~45ms as
-    # metronomic against a real operator's 90-240ms within-phrase spread.
+    # metronomic against the much wider spread of real typing.
     from vibatchium.humanize import humanized_type_delays
     d = humanized_type_delays(400, seed=1)
     med = statistics.median(d)

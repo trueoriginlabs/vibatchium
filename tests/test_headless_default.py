@@ -1,7 +1,7 @@
 """0.6.4: headless-by-default for the daemon + CLI.
 
 A background daemon owns no display, so programmatic callers (plugins, research
-fan-out, the xscraper reader) default headless; only an interactive human TTY
+fan-out) default headless; only an interactive human TTY
 running `vb start` gets a visible window. Env knobs and explicit flags override.
 """
 from __future__ import annotations

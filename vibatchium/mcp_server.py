@@ -673,7 +673,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "observe", None),
     ("act", "Do one action from a short instruction, without naming a selector. It matches "
             "the words against element names, with no reasoning, so use the page's own "
-            "wording: `click Add to cart`, `fill Email with a@b.co`, `select Victoria in "
+            "wording: `click Add to cart`, `fill Email with a@b.co`, `select Texas in "
             "State`, `tick Accept terms`. One action per call. Check `executed` and `error`.",
      {"type": "object",
       "properties": {"intent": _str("One action in the page's own words."),

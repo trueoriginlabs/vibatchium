@@ -19,10 +19,10 @@ Why the isolated daemon overrides HOME and not just XDG_RUNTIME_DIR:
 `daemon/paths.py` derives the socket/pid/lock from XDG_RUNTIME_DIR but derives
 PROFILES_DIR / CONFIG_DIR / STATE_DIR from HOME. Isolating only the runtime dir
 would still land leaked profiles in the *shared* ~/.config/vibatchium/profiles —
-exactly the blast radius behind the 1540-profile leak incident. So
-`IsolatedDaemon` overrides HOME too, giving the private daemon a wholly separate
-on-disk footprint that we rmtree on teardown. This helper is the single
-keystone the bench harness and the session wrapper both build on.
+exactly the leak this class exists to contain. So `IsolatedDaemon` overrides HOME
+too, giving the private daemon a wholly separate on-disk footprint that we rmtree
+on teardown. This helper is the single keystone the bench harness and the session
+wrapper both build on.
 """
 from __future__ import annotations
 
@@ -42,10 +42,9 @@ from collections.abc import Callable, Iterator
 from . import client as _client
 
 # Floor of available memory (MB) below which `IsolatedDaemon` refuses to spawn.
-# The box this runs on is frequently memory-tight (live bots + heavy swap), and
-# a private daemon that goes on to launch Chrome can tip it into OOM — which
-# would endanger unrelated live processes. Override with VIBATCHIUM_SDK_RAM_FLOOR_MB
-# (0 disables the check).
+# The host may already be short of memory, and a private daemon that goes on to
+# launch Chrome can tip it into OOM — which would endanger unrelated live
+# processes. Override with VIBATCHIUM_SDK_RAM_FLOOR_MB (0 disables the check).
 _DEFAULT_RAM_FLOOR_MB = int(os.environ.get("VIBATCHIUM_SDK_RAM_FLOOR_MB", "600"))
 
 
@@ -154,7 +153,7 @@ def session(ephemeral: bool = True, *, name: str | None = None,
     profile dir removed — on normal exit AND on exception. The ephemeral path
     calls `start{ephemeral:true}` DIRECTLY rather than `session_new` first,
     because `session_new` defaults `prewarm=True` and would spawn a second,
-    redundant warm Chrome on this memory-tight box.
+    redundant warm Chrome.
 
     Pass `call=` to target a specific daemon (e.g. `IsolatedDaemon.call`);
     defaults to the ambient daemon via `client.call`. Note: an AMBIENT ephemeral
@@ -209,7 +208,7 @@ class IsolatedDaemon:
     Spawns `python -m vibatchium.daemon.server` as a detached subprocess with
     both env vars overridden, so its socket/lock/pid AND its profiles/config/
     state live under temp dirs we own — zero contact with the shared daemon the
-    live bots run on. On `stop()` the daemon is shut down and any temp dirs we
+    other clients use. On `stop()` the daemon is shut down and any temp dirs we
     created are removed. Reach it with `.call(...)` or open sessions on it with
     `.session(...)`.
     """

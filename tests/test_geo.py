@@ -1,7 +1,7 @@
 """0.6.11 — timezone coherence (geo).
 
 The host timezone vs the egress IP's geolocation is a louder bot tell than the
-UA leak: a Chrome clock on `Australia/Sydney` behind a US proxy is trivially
+UA leak: a Chrome clock on `Europe/Berlin` behind a US proxy is trivially
 flagged. These tests prove the timezone override (a) resolves + persists
 correctly and (b) ACTUALLY reaches the browser — including worker threads —
 without introducing a main-vs-worker mismatch (the reason locale/language is

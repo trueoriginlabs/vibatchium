@@ -163,7 +163,7 @@ def test_other_errors_keep_their_own_text():
 ENTRIES = [
     SnapEntry(ref="@e1", role="textbox", name="Email", raw=""),
     SnapEntry(ref="@e2", role="combobox", name="State", raw=""),
-    SnapEntry(ref="@e3", role="option", name="New South Wales", raw=""),
+    SnapEntry(ref="@e3", role="option", name="North Carolina", raw=""),
     SnapEntry(ref="@e4", role="checkbox", name="Accept terms", raw=""),
     SnapEntry(ref="@e5", role="button", name="Checkout", raw=""),
 ]
@@ -191,13 +191,13 @@ def test_uncheck_is_not_check_and_checkout_is_not_check():
 
 
 def test_select_targets_the_dropdown_with_the_option_as_value():
-    step = heuristic_plan("select New South Wales in state", ENTRIES)[0]
-    assert (step["verb"], step["target"], step["text"]) == ("select", "@e2", "New South Wales")
+    step = heuristic_plan("select North Carolina in state", ENTRIES)[0]
+    assert (step["verb"], step["target"], step["text"]) == ("select", "@e2", "North Carolina")
 
 
 def test_select_named_by_dropdown():
-    step = heuristic_plan("choose Victoria from state", ENTRIES[1:2])[0]
-    assert (step["verb"], step["text"]) == ("select", "Victoria")
+    step = heuristic_plan("choose Texas from state", ENTRIES[1:2])[0]
+    assert (step["verb"], step["text"]) == ("select", "Texas")
 
 
 # ─── target grammar ──────────────────────────────────────────────────────
@@ -210,7 +210,7 @@ def test_pseudo_selectors_are_css(target):
     assert not _looks_like_plain_text(target)
 
 
-@pytest.mark.parametrize("target", ["Note: pay now", "Add to cart", "Total (incl. GST)"])
+@pytest.mark.parametrize("target", ["Note: pay now", "Add to cart", "Total (incl. VAT)"])
 def test_visible_text_stays_text(target):
     assert _looks_like_plain_text(target)
 
@@ -268,8 +268,8 @@ PAGE = (b"<!doctype html><title>Form</title><p>" + b"Body text for the form page
 DROPDOWN = (b"<!doctype html><title>Pick</title><p>" + b"Body text for the form page. " * 8 +
             b"</p><button id=st onclick=\"l.hidden=false\">State</button>"
             b"<ul id=l role=listbox hidden><li role=option onclick=\"out.textContent="
-            b"this.textContent;l.hidden=true\">Victoria</li></ul><div id=out></div>")
-# Level for a second, then the results: what Officeworks' search page does.
+            b"this.textContent;l.hidden=true\">Texas</li></ul><div id=out></div>")
+# Level for a second, then the results: what some shops' search pages do.
 PLATEAU = (b"<!doctype html><title>Plateau</title><p>" + b"Site header text. " * 12 +
            b"</p><main id=m></main><script>setTimeout(()=>{m.textContent='Result row. '"
            b".repeat(300)},1000)</script>")
@@ -439,9 +439,9 @@ def test_click_failure_is_one_line(daemon, site):
 
 def test_select_opens_a_custom_dropdown(daemon, site):
     _ok(daemon.call("go", {"url": f"{site}/dropdown"}, session="s1"))
-    out = _ok(daemon.call("select", {"target": "#st", "label": "Victoria"}, session="s1"))
-    assert out == {"selected": ["Victoria"], "custom_dropdown": True}
-    assert _ok(daemon.call("text", {"target": "#out"}, session="s1"))["text"] == "Victoria"
+    out = _ok(daemon.call("select", {"target": "#st", "label": "Texas"}, session="s1"))
+    assert out == {"selected": ["Texas"], "custom_dropdown": True}
+    assert _ok(daemon.call("text", {"target": "#out"}, session="s1"))["text"] == "Texas"
 
 
 def test_wait_selector_takes_the_click_grammar(daemon, site):

@@ -66,9 +66,9 @@ def resolve_headless(args: dict) -> bool:
     ``VIBATCHIUM_DEFAULT_HEADLESS`` forces headless; then
     ``VIBATCHIUM_DEFAULT_HEADED`` forces headed; otherwise **headless** — a
     background daemon has no display to own, so popping visible windows for
-    programmatic callers (plugins, research fan-out, the xscraper reader) is the
-    wrong default. Interactive `vb start` from a human TTY asks for headed
-    explicitly (see cli.py), so humans still get a window.
+    programmatic callers (plugins, research fan-out) is the wrong default.
+    Interactive `vb start` from a human TTY asks for headed explicitly (see
+    cli.py), so humans still get a window.
     """
     if "headless" in args:
         return bool(args["headless"])
@@ -84,11 +84,11 @@ def headed_no_display_msg(headless: bool, environ, name: str) -> str | None:
     daemon has no DISPLAY, else None. Pure so it unit-tests without a browser.
 
     The recurring "I don't see a headed session" trap: a background daemon (e.g.
-    a live bot's) has no DISPLAY, so a headed launch is doomed — Chromium exits
-    with "Missing X server or $DISPLAY" (empirically confirmed) and never shows a
-    window. The daemon knows its own env, so it refuses BEFORE the doomed launch
-    and points at the command that spins a *windowed* daemon with a real display
-    (`vb show`, alias `vb login`).
+    one started by a service) has no DISPLAY, so a headed launch is doomed —
+    Chromium exits with "Missing X server or $DISPLAY" (empirically confirmed) and
+    never shows a window. The daemon knows its own env, so it refuses BEFORE the
+    doomed launch and points at the command that spins a *windowed* daemon with a
+    real display (`vb show`, alias `vb login`).
     """
     if headless or environ.get("DISPLAY"):
         return None
@@ -97,7 +97,7 @@ def headed_no_display_msg(headless: bool, environ, name: str) -> str | None:
         f"with 'Missing X server or $DISPLAY' and no window would appear. To get "
         f"a REAL visible window (to solve a captcha or log in by hand) use: "
         f"vb show {name} --url <url>  (alias `vb login`; spins a separate "
-        f"windowed daemon with a harvested display, live bots untouched). For "
+        f"windowed daemon with a harvested display, other sessions untouched). For "
         f"background/automation work, use headless instead (drop --headed).")
 
 
@@ -2041,11 +2041,9 @@ def register_all(daemon) -> None:
                 # session has launched under the pin its cache is inside the
                 # profile and the twin is dead weight — which is the bulk of
                 # the leak, because the biggest twins belong to the sessions
-                # that run most (measured on one box: 72 such dirs, 8.4 GB,
-                # against 158 true orphans). ChromeCache/ inside the profile is
-                # the proof that a pinned launch happened; without it we cannot
-                # tell a legacy cache from one Chrome is still writing, so we
-                # leave it. `in_use` above already spared anything running.
+                # that run most. ChromeCache/ inside the profile is the proof
+                # that a pinned launch happened; without it we cannot tell a
+                # legacy cache from one Chrome is still writing, so we leave it. `in_use` above already spared anything running.
                 pdir = PROFILES_DIR / name
                 if pdir.exists() and not (pdir / "ChromeCache").exists():
                     continue
@@ -2453,7 +2451,7 @@ def register_all(daemon) -> None:
             # leaves a profile behind, where the default lane is off-budget and
             # self-deleting. It is a real back-compat path (identity continuity
             # across explores), so it stays; it just stops being invisible. Seen
-            # in the wild as a per-URL session name in a scraping loop, which
+            # with a caller that gave every URL its own session name, which
             # exhausted the cap and silently fell back to the caller's own
             # Chrome; a one-word hint in the response would have caught it.
             out["lane"] = "pinned"
@@ -2713,10 +2711,10 @@ def register_all(daemon) -> None:
             out["walled"] = wall
             # Wave 7.7.3 observability: walled-page detection now logs at
             # INFO level so post-run forensics (`vb logs --since 1h`)
-            # can find "Reddit blocked at 21:24" without needing
+            # can find "<site> blocked at <time>" without needing
             # VIBATCHIUM_LOG_VERBS=1 to have been on. Closes the gap the
-            # second dogfood run surfaced (operator hit Reddit block;
-            # detection happened but left no trace in the daemon log).
+            # second dogfood run surfaced (a page was blocked; detection
+            # happened but left no trace in the daemon log).
             name = current_session_ctx.get()
             log.info("walled-page detected session=%s defender=%s url=%s "
                      "status=%s title=%r",
@@ -2736,7 +2734,7 @@ def register_all(daemon) -> None:
                 # `vb show` at the session's REAL profile dir — a session started
                 # with a divergent `--profile` has name != profile, so hardcoding
                 # `name` would open (and land the human's cookies in) the wrong
-                # profile the bot never reads.
+                # profile this session never reads.
                 url_q = shlex.quote(s.page.url)
                 prof = entry.profile_dir.name if entry else name
                 # Path (2) headed evasion needs a display; on a display-less daemon
@@ -2757,7 +2755,7 @@ def register_all(daemon) -> None:
                     f"(1) a HUMAN solves it (captcha/challenge) — open the "
                     f"profile in a REAL, visible window: `vb session close "
                     f"{name} && vb show {prof} --url {url_q}` (alias of "
-                    f"`vb login`; a separate windowed daemon, live bots "
+                    f"`vb login`; a separate windowed daemon, other sessions "
                     f"untouched; close with `vb show --close {prof}`). "
                     f"(2) AUTOMATIC stealth retry, no human (after close): {auto}."
                 )
@@ -2852,9 +2850,9 @@ def register_all(daemon) -> None:
         timeout_ms (int) caps the locator wait, default 30000 (patchright's own
         default — so unchanged for existing callers). Pass a small value so a
         wedged renderer fails the readback fast and RELEASES the session lock
-        instead of blocking on inner_html() for the full 30s — the drift-#12
-        ghost-readback case (reply posts live, id-readback hangs). Applies to
-        the locator branch; whole-page content() has no timeout knob.
+        instead of blocking on inner_html() for the full 30s (a submit that went
+        through but whose read-back hangs). Applies to the locator branch;
+        whole-page content() has no timeout knob.
         """
         timeout = int(args.get("timeout_ms", 30_000))
         sel = args.get("target") or args.get("selector")

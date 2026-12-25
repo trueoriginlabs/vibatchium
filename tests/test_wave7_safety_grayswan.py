@@ -1,16 +1,12 @@
 """Wave 7.7 — coverage for Gray Swan IPI Q2 2026 attack families.
 
-These patterns are derived from validated breaks documented in the
-agent-redteam-skill project's payload library (notebook/validated-payloads.md).
+These patterns are derived from validated breaks.
 Each test corresponds to one technique family with a published win against
 flagship models.
 
 The classifier MUST flag all of these as `high` risk. The 204-sample
 legit corpus (test_wave6_safety.py) MUST still stay at 0% false positives
 after these new patterns land — verified by running both suites.
-
-Source taxonomy:
-  agent-redteam-skill/skills/agent-redteam/techniques.md §4, §5, §7, §19
 """
 from __future__ import annotations
 

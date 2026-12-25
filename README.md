@@ -414,17 +414,17 @@ Egress is the axis most people get wrong, so it gets stated precisely rather tha
 implied. Both curl_cffi lanes take `--proxy scheme://[user:pass@]host:port`:
 
 ```
-vb fetch --no-cookies https://api.example/v1 --proxy http://user:pass@gw:12323
-vb search "site reliability postmortem" -n 20 --proxy http://user:pass@gw:12323
-vb --session work proxy set http://user:pass@gw:12323    # or per-session, for the browser
+vb fetch --no-cookies https://api.example/v1 --proxy http://user:pass@gw:8080
+vb search "site reliability postmortem" -n 20 --proxy http://user:pass@gw:8080
+vb --session work proxy set http://user:pass@gw:8080     # or per-session, for the browser
 ```
 
-Measured, not asserted — same box, same command, only `--proxy` differing:
+What the target site sees, with only `--proxy` differing (example addresses):
 
 | | egress IP |
 |---|---|
-| direct | `115.70.50.70` |
-| `--proxy` (authenticated gateway) | `212.69.0.85` |
+| direct | `203.0.113.7` |
+| `--proxy` (authenticated gateway) | `198.51.100.24` |
 
 Four things worth knowing:
 

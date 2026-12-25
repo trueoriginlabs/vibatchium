@@ -102,11 +102,11 @@ _HEADLESS_UA_LOCK = asyncio.Lock()
 #:
 #: Chrome applies this ceiling to the HTTP cache and to the code cache
 #: SEPARATELY (both read the same pref), so a profile carries about twice
-#: this. At 256 every long-lived profile sat at ~512 MB, 5.8 GB on one box.
-#: 128 halves that. Going lower costs proxied sessions real traffic: replaying
-#: Chrome's eviction over live X-bot caches, 64 MB re-fetched ~4 MB per 3-hour
-#: tick that 256 would have served from disk, 128 about 2.5 MB. A session that
-#: re-watches video wants 256 (VIBATCHIUM_DISK_CACHE_MB=256).
+#: this. At 256 every long-lived profile sat at ~512 MB. 128 halves that. Going
+#: lower costs proxied sessions real traffic: replaying Chrome's eviction over the
+#: caches of long-running sessions, 64 MB re-fetched ~4 MB per visit that 256 would
+#: have served from disk, 128 about 2.5 MB. A session that re-watches video wants
+#: 256 (VIBATCHIUM_DISK_CACHE_MB=256).
 #:
 #: A relaunch at a lower cap trims the HTTP cache within seconds and the code
 #: cache on its next write. A running Chrome keeps the cap it launched with.
@@ -591,7 +591,7 @@ async def launch_session(profile_dir: Path, headless: bool = False,
 
     `gpu_node` (0.13.0 de-twinning): pin the GPU session to a specific render node
     (e.g. "nvidia") by setting the glvnd EGL vendor env, so different same-box accounts
-    report DIFFERENT real GPUs. None = host default (Intel here). Requires `gpu` +
+    report DIFFERENT real GPUs. None = the host's default GPU. Requires `gpu` +
     headless; a node with no matching EGL vendor is a no-op (default GPU).
 
     `device_scale_factor` (0.19.3): pin `window.devicePixelRatio` so captures come
@@ -646,7 +646,7 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     # every session grew a twin at ~/.cache/vibatchium/profiles/<name> that NO
     # code path ever deleted — not `close`, not `clean`, not the ephemeral
     # reaper, which all operate on the config side. Measured on a daemon of
-    # ordinary age: 1.6 GB of cache behind a 264 MB profile, and 158 orphaned
+    # ordinary age: 1.6 GB of cache behind a 264 MB profile, plus orphaned
     # twins whose profiles were long gone.
     #
     # --disk-cache-dir suppresses the remap entirely (verified: the mirror is

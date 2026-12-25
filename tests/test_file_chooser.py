@@ -2,7 +2,7 @@
 <input type=file> in the DOM could (daemon/file_chooser.py).
 
 The page's buttons create a DETACHED input and click it, the shape of upload
-buttons (Meta Business Suite's reel composer) that `vb upload TARGET` can't
+buttons on many sites that `vb upload TARGET` can't
 reach. Clicks go through `mouse click x y`, the positional path callers use.
 
 Interception is on only while armed. Unarmed, headless Chrome cancels the

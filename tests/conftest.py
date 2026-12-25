@@ -19,8 +19,8 @@ from pathlib import Path
 # ── Socket isolation: the whole pytest session runs against its own runtime
 # dir. Without this, _daemon_lifecycle's "ensure no prior daemon" shutdown
 # below goes to the USER'S default socket and kills a live shared daemon —
-# on the shared box that tore down the running bot sessions (2026-07-15
-# incident). paths.SOCK_PATH is frozen at import, so this MUST run before any
+# on a shared machine that would close every running session.
+# paths.SOCK_PATH is frozen at import, so this MUST run before any
 # vibatchium import. XDG_STATE_HOME is isolated too so test-daemon churn
 # doesn't pollute the real persistent daemon.log. Kept short: AF_UNIX paths
 # cap at ~107 bytes.

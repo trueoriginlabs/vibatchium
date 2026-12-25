@@ -174,7 +174,7 @@ def test_render_markdown_marks_a_real_gpu_run_without_a_warning():
     rows = [
         {"target": "sannysoft", "backend": "patchright", "humanize": False,
          "score": 100, "error": None, "elapsed_s": 5.2,
-         "renderer": "ANGLE (NVIDIA, NVIDIA GeForce MX150)",
+         "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060)",
          "software_renderer": False},
     ]
     md = render_markdown(rows)

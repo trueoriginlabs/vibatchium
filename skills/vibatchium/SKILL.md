@@ -133,8 +133,8 @@ no need to observe first:
 Filling things in:
 
     vb --session work fill @label:Email "me@example.com"   # set a value at once
-    vb --session work type @text:Search "fpv drone"        # keystroke-by-keystroke
-    vb --session work select @label:Country "Australia"
+    vb --session work type @text:Search "desk lamp"        # keystroke-by-keystroke
+    vb --session work select @label:Country "Canada"
     vb --session work press @label:Search Enter
     vb --session work upload @text:Attach ./file.pdf
 

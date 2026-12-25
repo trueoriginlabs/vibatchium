@@ -4,8 +4,8 @@ Detects which agent tools are installed and registers vibatchium as an MCP serve
 + writes a small global instructions block pointing at the vibatchium binary.
 Idempotent: re-running won't duplicate config.
 
-Prior art: agentic-qa skill distributes via cloning a repo into agent skills
-dirs. Vibatchium takes a CLI-driven approach so users run one command instead of
+Other skills are distributed by cloning a repo into each agent's skills dir.
+Vibatchium takes a CLI-driven approach so users run one command instead of
 cloning per agent.
 """
 from __future__ import annotations
@@ -215,8 +215,8 @@ no need to observe first:
 Filling things in:
 
     vb --session work fill @label:Email "me@example.com"   # set a value at once
-    vb --session work type @text:Search "fpv drone"        # keystroke-by-keystroke
-    vb --session work select @label:Country "Australia"
+    vb --session work type @text:Search "desk lamp"        # keystroke-by-keystroke
+    vb --session work select @label:Country "Canada"
     vb --session work press @label:Search Enter
     vb --session work upload @text:Attach ./file.pdf
 

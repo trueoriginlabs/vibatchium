@@ -1022,7 +1022,7 @@ _RECORD_PAGE_TEMPLATE = r"""<!doctype html>
   // phase 3 — scroll (wheel cadence)
   let scrolls = 0;
   // Randomise the scroll distance each rep. A FIXED distance gets learned and the
-  // operator speeds up rep-to-rep (a practice-effect confound Dima caught on the
+  // operator speeds up rep-to-rep (a practice effect, seen on the
   // first recording) — the samples then measure the page, not natural scrolling.
   const filler = document.querySelector('.filler');
   const randDist = () => { filler.style.height = (140 + Math.floor(Math.random() * 260)) + 'vh'; };

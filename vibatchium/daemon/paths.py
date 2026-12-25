@@ -263,7 +263,7 @@ LOCK_PATH = CACHE_DIR / "daemon.lock"
 
 # 0.9.2: the daemon LOG lives in a PERSISTENT state dir (survives reboots and
 # daemon bounces), NOT the volatile runtime CACHE_DIR — so the per-verb forensic
-# trail (tracebacks, self-heal, ghost readbacks) is no longer wiped on every
+# trail (tracebacks, self-heal, hung reads) is no longer wiped on every
 # restart. Socket/pid/lock deliberately STAY in CACHE_DIR (a stale socket SHOULD
 # die on reboot; the flock is inode-bound). The server writes via a rotating
 # handler so the on-disk log stays bounded. Override the full path with
@@ -273,7 +273,7 @@ LOCK_PATH = CACHE_DIR / "daemon.lock"
 # dir (see _runtime_log_suffix). The state dir is HOME-derived (shared by every
 # daemon for this user) while socket/pid/lock are XDG_RUNTIME_DIR-derived
 # (unique per daemon); without the suffix the primary live daemon and an
-# isolated daemon (e.g. project-scouter on its own XDG_RUNTIME_DIR) would both
+# isolated daemon (another project on its own XDG_RUNTIME_DIR) would both
 # open the SAME daemon.log with their OWN RotatingFileHandler and race on
 # rotation, shredding each other's history. The primary daemon keeps the
 # documented bare daemon.log; only an isolated runtime dir gets a suffix.
@@ -302,8 +302,8 @@ def _runtime_log_suffix(runtime_dir: str | None) -> str:
     The daemon LOG lives under the HOME-derived STATE_DIR (shared across every
     daemon for this user), while the socket/pid/lock live under the
     XDG_RUNTIME_DIR-derived CACHE_DIR (unique per daemon). Without a suffix the
-    primary live daemon and an isolated daemon (e.g. project-scouter's
-    XDG_RUNTIME_DIR=/run/user/<uid>/scouter-vb) would both open
+    primary live daemon and an isolated daemon (e.g. one with
+    XDG_RUNTIME_DIR=/run/user/<uid>/other-vb) would both open
     STATE_DIR/daemon.log with their OWN RotatingFileHandler and RACE on the
     daemon.log -> daemon.log.1 rename at rotation — silently shredding each
     other's history.

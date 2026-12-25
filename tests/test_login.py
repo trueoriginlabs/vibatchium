@@ -5,14 +5,14 @@ from pathlib import Path
 from vibatchium import login
 
 
-# ─── runtime dir / socket: must be a SIBLING of the live bots' default ───────
+# ─── runtime dir / socket: must be a SIBLING of the shared daemon's default ───────
 
 def test_login_runtime_dir_is_sibling_not_default():
-    rt = login.login_runtime_dir("/run/user/1000", "sigintzero")
-    assert rt == Path("/run/user/1000/vblogin-sigintzero")
-    assert rt.name != "vibatchium"  # never the live bots' default runtime dir
+    rt = login.login_runtime_dir("/run/user/1000", "work")
+    assert rt == Path("/run/user/1000/vblogin-work")
+    assert rt.name != "vibatchium"  # never the shared daemon's runtime dir
     assert login.sock_for_runtime(rt) == Path(
-        "/run/user/1000/vblogin-sigintzero/vibatchium/daemon.sock")
+        "/run/user/1000/vblogin-work/vibatchium/daemon.sock")
 
 
 def test_login_runtime_dir_sanitizes_traversal():
@@ -51,14 +51,14 @@ def test_resolve_xauthority_none_when_nothing_exists(tmp_path):
 # ─── child env: isolated socket, REAL home, X11 forced ───────────────────────
 
 def test_build_login_env_isolates_socket_keeps_home_forces_x11():
-    base = {"HOME": "/home/clav", "XDG_RUNTIME_DIR": "/run/user/1000",
+    base = {"HOME": "/home/me", "XDG_RUNTIME_DIR": "/run/user/1000",
             "WAYLAND_DISPLAY": "wayland-0", "XDG_SESSION_TYPE": "wayland",
             "VIBATCHIUM_DEFAULT_HEADLESS": "1", "PATH": "/usr/bin"}
     env = login.build_login_env(base, "/run/user/1000/vblogin-x", display=":0",
                                 xauthority="/run/user/1000/.xa",
                                 log_file="/run/user/1000/vblogin-x/daemon.log")
     assert env["XDG_RUNTIME_DIR"] == "/run/user/1000/vblogin-x"   # socket moved
-    assert env["HOME"] == "/home/clav"                            # REAL profile kept
+    assert env["HOME"] == "/home/me"                              # REAL profile kept
     assert env["DISPLAY"] == ":0"
     assert env["XAUTHORITY"] == "/run/user/1000/.xa"
     assert "WAYLAND_DISPLAY" not in env and "XDG_SESSION_TYPE" not in env  # X11 forced
@@ -77,7 +77,7 @@ def test_build_login_env_omits_xauthority_when_none():
 # ─── stale SingletonLock handling ────────────────────────────────────────────
 
 def test_parse_singleton_pid():
-    assert login.parse_singleton_pid("clav-ThinkPad-T480-61606") == 61606
+    assert login.parse_singleton_pid("some-host-name-4242") == 4242
     assert login.parse_singleton_pid("host-1") == 1
     assert login.parse_singleton_pid("") is None
     assert login.parse_singleton_pid("nohyphennum") is None
@@ -156,9 +156,9 @@ def test_run_login_no_display_raises(monkeypatch):
 
 def test_headed_no_display_msg_names_vb_show():
     from vibatchium.daemon import handlers
-    w = handlers.headed_no_display_msg(False, {}, "shopscout")
+    w = handlers.headed_no_display_msg(False, {}, "work")
     assert w is not None
-    assert "vb show shopscout" in w        # points at the command that shows a window
+    assert "vb show work" in w        # points at the command that shows a window
     assert "DISPLAY" in w                  # names why (no display)
     assert "headless" in w                 # offers the background alternative
 
@@ -289,9 +289,9 @@ def test_show_command_is_registered():
 
 
 def test_show_opens_via_the_login_impl(monkeypatch):
-    res, seen = _invoke(["show", "shopscout", "--url", "https://ali/x"], monkeypatch)
+    res, seen = _invoke(["show", "work", "--url", "https://shop.example/x"], monkeypatch)
     assert res.exit_code == 0, res.output
-    assert seen["run"] == ("shopscout", "https://ali/x")
+    assert seen["run"] == ("work", "https://shop.example/x")
     assert "Visible window opened" in res.output
 
 
@@ -304,9 +304,9 @@ def test_show_and_login_echo_the_verb_the_user_typed(monkeypatch):
 
 
 def test_show_close_routes_to_teardown(monkeypatch):
-    res, seen = _invoke(["show", "--close", "shopscout"], monkeypatch)
+    res, seen = _invoke(["show", "--close", "work"], monkeypatch)
     assert res.exit_code == 0, res.output
-    assert seen.get("close") == "shopscout"
+    assert seen.get("close") == "work"
     assert seen.get("run") is None  # --close must NOT open a window
 
 

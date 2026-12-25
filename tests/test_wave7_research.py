@@ -1,7 +1,7 @@
 """Wave 7.6 — verify_url, set_log_verbs, research command.
 
 These verify the three primitives that came out of dogfooding the
-geminixprize fan-out: a URL pre-check (so bad guesses don't burn 30s
+parallel fan-out: a URL pre-check (so bad guesses don't burn 30s
 navigation timeouts), a runtime toggle for the per-verb audit log
 (so you don't need to restart the daemon for full telemetry), and
 the `research` CLI that orchestrates a parallel fan-out.
@@ -31,7 +31,7 @@ def test_verify_url_dns_only_resolves_existing(local_server):
 
 def test_verify_url_dns_only_rejects_bad_domain():
     """A nonexistent domain should return ok=False without raising — the
-    exact failure mode the other Claude hit on `docs.antigravity.google`."""
+    exact failure mode a wrongly guessed docs address runs into."""
     r = call("verify_url",
              {"url": "https://this-host-definitely-does-not-exist-xyz123.invalid/",
               "timeout_ms": 3000})

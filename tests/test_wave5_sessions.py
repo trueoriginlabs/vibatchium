@@ -86,7 +86,7 @@ def test_session_list_shows_default_running():
 
 
 def test_close_delete_registered_underscore_session():
-    """Regression (the _iv-1783253040 leak): internal underscore-prefixed sessions
+    """Regression (a leaked _iv- session): internal underscore-prefixed sessions
     (_ex- explore, _iv- interactive-view) are creatable via `start`/the `_session`
     field — which does NOT validate the name — but validate_name rejects a leading
     underscore. So session_close/session_delete must operate on an ALREADY-REGISTERED

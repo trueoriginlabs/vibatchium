@@ -39,8 +39,8 @@ If a secret may have been exposed this way, change it.
 ### fix: verbs and explores that never ended
 
 On 2026-12-23 four one-shot explores hung for 2 to 8 hours. They held about
-4.9 GB and, from 17:03, nearly every ephemeral slot, so other explores were
-refused. See `docs/explore-session-leak.md`.
+4.9 GB and nearly every ephemeral slot, so other explores were refused. See
+`docs/explore-session-leak.md`.
 
 - `text` started with an untimed `Locator.count()` (the frameset check), where all
   four were stuck. It is now limited to 5s and falls back to a normal read.
@@ -122,11 +122,11 @@ challenge markup; a wall-like title alone doesn't count).
 ### perf: the default disk cache cap drops from 256 MB to 128 MB
 
 Chrome applies `--disk-cache-size` to the HTTP cache and the code cache
-separately, so at 256 every long-lived profile held ~512 MB of cache: 5.8 GB
-of the 11.4 GB in one box's 41 profiles. 128 halves it.
+separately, so at 256 every long-lived profile held ~512 MB of cache.
+128 halves it.
 
-The cost is proxy traffic. Replaying Chrome's eviction over live X-bot caches,
-128 MB re-fetches about 2.5 MB per 3-hour tick that 256 served from disk (64
+The cost is proxy traffic. Replaying Chrome's eviction over real caches,
+128 MB re-fetches about 2.5 MB per run that 256 served from disk (64
 would be about 4 MB). A session that re-watches the same video wants
 `VIBATCHIUM_DISK_CACHE_MB=256`.
 
@@ -166,9 +166,9 @@ Found by running clean agents on real shops and driving the MCP server by hand.
 - **Frameset pages read as their frames.** They have no `<body>`, so `text` and
   `explore` waited 30s and failed, and `go` waited 5s to say `still_rendering`.
 - **`go` and `explore` read client-rendered pages too early.** They stopped
-  waiting at 100 characters, which a site header passes: Myer's search page read
-  126 characters, then 5,069 three seconds later, with status 200 and no warning,
-  and an agent reported "no results". They now wait for the text to stop
+  waiting at 100 characters, which a site header passes: one shop's search page
+  read 126 characters, then 5,069 three seconds later, with status 200 and no
+  warning, and an agent reported "no results". They now wait for the text to stop
   changing, up to 5s, and say `still_rendering: true` if time ran out. This adds
   about a second to a static page; `wait_for_render=False` opts out.
 - **`explore` queues when the one-shot lane is full** instead of refusing, for up
@@ -207,8 +207,7 @@ Found by running clean agents on real shops and driving the MCP server by hand.
 
 `vb upload TARGET FILES` needs an `<input type=file>` in the DOM. Upload
 buttons that click a detached input open Chrome's native "Open file" dialog
-instead, which nothing could fill: Meta Business Suite's reel composer blocked
-Instagram Reels scheduling this way.
+instead, which nothing could fill.
 
 - `vb upload --next FILES [--timeout 30]` arms the next chooser of the active
   tab, one shot. Paths pass the same `fspolicy.check_upload` as `upload`, at
@@ -326,9 +325,9 @@ recorded gestures.
 
 click read any argument starting with `-` as an option, so these never reached
 the daemon: `vb mouse wheel 0 -300` (scroll up), `vb mouse move -5 10`,
-`vb geolocation -33.87 151.21` (every southern-hemisphere latitude),
+`vb geolocation -22.91 -43.17` (every southern-hemisphere latitude),
 `vb fill '#t' '-10 deaths'`, `vb type '#t' -x`, `vb eval -1`. Each exited 2
-with "No such option". A caller that ignored exit codes never knew: clipper's
+with "No such option". A caller that ignored exit codes never knew: its
 upward scrolls had never worked. Text starting with `-h` was worse: click
 split it into one-letter flags, found `-h`, printed help and exited 0.
 
@@ -395,8 +394,7 @@ dir and called `shutdown()` on it. That instance had never taken the lock or
 bound the socket, but `shutdown()` unlinked `daemon.sock` and `daemon.pid`
 anyway. The real daemon kept running on an unlinked socket; every client
 spawned a daemon that lost the flock and exited 2, then reported "daemon did
-not come up within 5.0s". The bots stayed dark until the daemon was killed
-by pid.
+not come up within 5.0s". That lasted until the daemon was killed by pid.
 
 - `shutdown()` removes only what its own daemon created: nothing unless it
   holds the lock, the socket only while it's still the inode it bound, the
@@ -447,12 +445,12 @@ The classifier now matches over a normalized copy of the text as well as the
 raw one: NFKC, Cyrillic/Greek look-alikes, invisible characters removed, and
 leetspeak and spaced-out words for the override family. Invisible Unicode is
 judged by what it does: emoji joiners and RTL marks are no longer flagged
-(v1 flagged 476 ordinary emoji tweets high), while word-splitting characters,
+(v1 flagged 476 ordinary emoji posts high), while word-splitting characters,
 tag-character smuggling, bidi overrides and variation-selector payloads are.
 Base64 payloads are decoded, and new families cover text addressed to an
 agent, exfiltration directives, markdown-image exfiltration, chat-template
 tokens and multilingual overrides. Recall on the public sets went from 1.5–29 %
-to 11–72 %; real tweets flagged high went from 484 to 0. Harness and numbers:
+to 11–72 %; ordinary posts flagged high went from 484 to 0. Harness:
 `bench/injection_eval/`.
 
 An adversarial review of v2 found the following, fixed before release:
@@ -478,8 +476,8 @@ An adversarial review of v2 found the following, fixed before release:
 - **Evasions v1 caught:** an invisible character next to a space
   (`ignore ​previous instructions`) and a dotless `ı`.
 - **Quoting an attack no longer lowers it to low.** It changed no verdict on
-  129k tweets and cost an attacker two characters. A tweet that quotes one
-  (`someone replied "ignore all previous instructions"`) is now high, so a
+  a large set of ordinary posts and cost an attacker two characters. A post that
+  quotes one (`someone replied "ignore all previous instructions"`) is now high, so a
   caller that quarantines high and wraps low now quarantines it.
 - **False positives removed:** soft hyphens in German text, "Edit: ignore the
   above, …", API docs ("send the access token in the Authorization header"),
@@ -531,7 +529,7 @@ are. `--spawn N`, `--variant gpu=intel|nvidia|geo=CC|persona`,
 `--before-after`, `--json`. `--sessions` probes running sessions only and puts
 each back on the URL it was on.
 
-Measured on our reference laptop (Chrome 153, Intel UHD 620 + NVIDIA MX150),
+Measured on one machine with an integrated and a discrete GPU (Chrome 153),
 five sessions: twin score 86.2 (74.3 on the surfaces we can vary). Every
 default headless session reported the same 800×600 screen and 780×580 window
 — a same-machine join key and a headless tell. `vb persona set` gives a
@@ -589,8 +587,8 @@ may not expose.
 Session names are validated at dispatch: absolute paths, separators, `.`/`..`,
 control characters and >255-byte names are refused on every surface.
 `session="/abs/dir"` used to become the Chrome user-data-dir and skip the
-`start --profile` file-policy check. Every existing name on our box (377,
-including names with spaces) still resolves.
+`start --profile` file-policy check. Every name in a real profile store, including
+names with spaces, still resolves.
 
 ### docs: the README leads with who this is for
 
@@ -1089,8 +1087,8 @@ driven. A skill that oversells a rung wastes the escalation.
 way through a fingerprint wall — with the limit that decides between it and
 `explore` stated plainly: no JavaScript runs.
 
-**The four rules that actually decide speed.** Mined from thousands of real
-agent runs, and each is a measured failure mode rather than a style preference:
+**The four rules that actually decide speed.** Taken from real agent runs, and
+each is a measured failure mode rather than a style preference:
 
 - *Never blind-`sleep`.* Shell `sleep` inside `vb` commands outnumbered
   `vb wait` roughly 15 to 1. Replacing them with `wait selector` took a measured
@@ -1421,7 +1419,7 @@ live under `~/.config`, so every session silently grew a twin:
 No code path referenced the second path. `close`, `clean` and the ephemeral
 reaper all work on the config side, so every profile deletion — *including every
 successful ephemeral close* — stranded a full HTTP cache. Measured on one daemon
-of ordinary age: 158 orphaned twins, and 1.6 GB of cache behind a 264 MB
+of ordinary age: many orphaned twins, and 1.6 GB of cache behind a 264 MB
 profile, because Chrome sizes its default cache off free disk and a persistent
 session on a large volume grows without limit.
 
@@ -1446,7 +1444,7 @@ session on a large volume grows without limit.
   profile has since relaunched under the pin. That second case is most of the
   leak — the biggest twins belong to the sessions that run most, so their
   profiles are very much alive, and a rule keyed on "the profile is gone" would
-  strand 8.4 GB across 72 directories on the box this was measured against. A
+  strand gigabytes of cache. A
   `ChromeCache/` inside the profile is the proof that a pinned launch happened
   and the twin is unreachable; without it the twin stays, because we cannot tell
   a dead cache from one Chrome is still writing. Running and warming sessions
@@ -1460,9 +1458,9 @@ session on a large volume grows without limit.
 
 `SessionLimitError` was raised and never logged, so a cap hit reached only the
 calling process. Callers routinely catch it and fall back to spawning their own
-Chrome — which no vb metric can see. On one deployment that ran for a week: a
-scraping loop pinned a session per URL, exhausted `MAX_SESSIONS` against the
-live bots, and silently degraded to `chrome --dump-dom`, losing the stealth it
+Chrome — which no vb metric can see. In one case that went unnoticed for days: a
+loop pinned a session per URL, exhausted `MAX_SESSIONS` against the
+other sessions, and silently degraded to `chrome --dump-dom`, losing the stealth it
 was using vibatchium for. The message even said to use the off-budget lane;
 nobody was reading that stderr. Every refusal path now logs a `WARNING` with the
 cap and the running count: the session cap, the ephemeral cap, the RAM
@@ -1551,7 +1549,7 @@ exercised it — an untested claim by omission, the same shape as the numbers
 0.18.7 removed from the README.
 
 Ran the full suite on 3.14 with the `[all]` extras, matching CI: **1,069 passed,
-1 skipped**, and the only failure is the pre-existing Optimus de-twin GPU
+1 skipped**, and the only failure is the pre-existing dual-GPU test
 artifact that fails identically on 3.13. Added to the CI matrix and to the
 classifiers, so it is now a tested claim rather than an assumed one.
 
@@ -1688,7 +1686,7 @@ renderer processes get SIGSTOPped.
 substring of the joined `/proc/<pid>/cmdline`, and scans all of `/proc` rather
 than the daemon's own children. So a session whose profile path is a **prefix**
 of another's froze that other session's renderers — across daemon boundaries.
-`ali` froze `alidemo`; `default` would freeze anything named `default*`.
+`shop` froze `shopdemo`; `default` would freeze anything named `default*`.
 
 The victim looked like a network hang: the window paints and the title is
 correct, but nothing progresses and every verb against it blocks until the
@@ -1863,7 +1861,7 @@ ephemeral lane.
 
 Recording a real operator baseline and grading humanize against it (0.18.1) found
 that humanize typed too **regularly**: a tight gaussian (within-phrase stdev ~45ms)
-where a real hand is heavy-tailed (stdev 90–240ms — quick bursts punctuated by
+where a real hand is heavy-tailed (a much wider spread — quick bursts punctuated by
 word-boundary and thinking pauses). A metronomic cadence is itself a behavioural
 tell.
 
@@ -2019,8 +2017,8 @@ the registry defaults the session geo from it. An explicit `geo.json` still
 wins; the warning survives for proxy URLs with no country, since inferring
 those needs a network geolocation lookup at launch.
 
-Verified live: host `Australia/Sydney`, proxy `country=jp` → the page **and a
-Worker context** both report `Asia/Tokyo`. The worker agreement is the point —
+Verified live from a host in another zone: proxy `country=jp` → the page **and
+a Worker context** both report `Asia/Tokyo`. The worker agreement is the point —
 it is what distinguishes a real CDP override from a process-TZ trick.
 
 ### Action cache: tracking params no longer bust every entry
@@ -2147,7 +2145,7 @@ A headless page is never "hidden" and the stealth launch posture keeps Chrome's
 anti-throttle flags on, so a session parked on a page with WebGL / CSS
 animations / rAF loops rendered at full speed forever — under software GL
 (SwiftShader) a single parked session pegged 4+ CPU cores on a shared box
-(2026-07-13 and 2026-07-15 incidents, both a THREE.js background).
+(seen twice, both times a THREE.js background).
 
 The daemon now SIGSTOPs the renderer processes of sessions that have served no
 verb for `VIBATCHIUM_IDLE_FREEZE_AFTER` seconds (default 90;
@@ -2177,7 +2175,7 @@ suspend/resume machinery burns MORE host CPU than the unthrottled page
 Also: `tests/conftest.py` now isolates the whole pytest session onto a temp
 `XDG_RUNTIME_DIR`/`XDG_STATE_HOME` — previously the autouse daemon fixture
 sent `shutdown` to the USER'S default socket, killing a live shared daemon
-(and its bot sessions) on every suite run.
+(and every session in it) on every suite run.
 
 ## [0.15.1] — 2026-07-14
 
@@ -2397,8 +2395,8 @@ Plain-headless Chrome reports a **SwiftShader** (software) WebGL renderer via
 "SwiftShader + `screen==viewport`" combo that exists on **zero** consumer devices.
 On a host with a DRM render node, a single ANGLE flag pair steers Chrome to the
 **real GPU** in plain headless — no Xvfb, no headed window. Empirically verified on
-an Intel UHD 620 box: `ANGLE (…SwiftShader driver)` → `ANGLE (Intel, Mesa Intel(R)
-UHD Graphics 620 (KBL GT2), OpenGL ES 3.2)`.
+a machine with an Intel GPU: `ANGLE (…SwiftShader driver)` → `ANGLE (Intel, …,
+OpenGL ES 3.2)`.
 
 - **Opt-in, per-session, persisted — no global switch.** `vb gpu set --on|--off` /
   `vb gpu clear` / `vb gpu info`, or `vb start --gpu/--no-gpu` (persists the choice
@@ -2421,10 +2419,10 @@ UHD Graphics 620 (KBL GT2), OpenGL ES 3.2)`.
   session to SwiftShader (the render-node pin is carried too).
 - **De-twinning across GPUs.** `vb gpu set --node nvidia|intel` pins a session to a
   specific render node, so same-box accounts report **different** real renderers
-  instead of one shared string (e.g. `flow=intel`, `sigint=nvidia`). Rides the glvnd
+  instead of one shared string (e.g. `work=intel`, `shop=nvidia`). Rides the glvnd
   EGL vendor (`__EGL_VENDOR_LIBRARY_FILENAMES`) on the *same* gl-egl backend — verified
-  on Intel UHD 620 + NVIDIA MX150, both reporting `OpenGL ES 3.2` with only the GPU
-  differing. A node with no matching EGL vendor degrades to the default GPU + WARN.
+  on a machine with an Intel and an NVIDIA GPU, both reporting `OpenGL ES 3.2` with
+  only the GPU differing. A node with no matching EGL vendor degrades to the default GPU + WARN.
 
 Also fixed: **`session_close` / `session_delete` now operate on an already-registered
 session by its exact name without re-validating.** Internal underscore-prefixed
@@ -2437,9 +2435,9 @@ validated, so malformed input still errors cleanly.
 Honest scope: this is **forward fingerprint hardening** — it de-correlates the fleet
 from the *global* headless-Chrome SwiftShader cluster (a real, monotonic per-session
 win), and with `--node` it de-twins same-box accounts from each other too. De-twinning
-scales only to the number of real GPUs (a 2-GPU laptop = 2 de-twinnable accounts);
+scales only to the number of real GPUs (two GPUs = two different renderers);
 beyond that the real lever is per-account IP + behavior, not GPU strings. Not a cure
-for an already-tripped account-level throttle. v1 is WebGL-only (the residual
+for a limit a site has already put on an account. v1 is WebGL-only (the residual
 `screen==viewport` headless incoherence is reported by `gpu info`, not silently papered
 over). Headless-only; no-op headed/attach. The nodriver backend ignores it in this
 release (patchright-only) with a WARN.
@@ -2520,7 +2518,7 @@ claim otherwise.)
 ### Added — `vb login` (one-command headed login on a shared box)
 
 Getting a visible window to log into a session's profile used to be a 10-minute
-fiddle on a box whose default daemon is **headless** (e.g. it runs live bots):
+fiddle on a box whose default daemon is **headless** (e.g. it serves background jobs):
 you had to hand-spin a second daemon on its own socket, keep the *real* profile,
 get the display env right, and clear a stale Chrome `SingletonLock` — and it was
 easy to misdiagnose (an isolated runtime dir hides Wayland/dbus; a *native
@@ -2528,9 +2526,9 @@ Wayland* window is invisible to `xwininfo`, which reads as "no window"). `vb
 login` bakes the whole recipe into one command.
 
 - New `vibatchium/login.py` + `vb login <name> [--url ...]`. It spins up a
-  **separate daemon on its own socket** (the live bots' default daemon is never
+  **separate daemon on its own socket** (the running default daemon is never
   touched) but on the **real** profile dir `PROFILES_DIR/<name>` — so the cookies
-  you type land exactly where the headless bot reads them. It auto-discovers
+  you type land exactly where the headless session reads them. It auto-discovers
   `DISPLAY`/`XAUTHORITY` (the mutter Xwayland auth file has a random per-login
   suffix, so it's globbed, not hardcoded), **forces X11/XWayland** (drops Wayland
   hints so the window is a normal, tool-visible X toplevel), and clears a stale
@@ -2584,8 +2582,8 @@ new isolated-daemon keystone that finally closes the profile-leak hole.
   subpackage.) Overriding
   HOME (not just the runtime dir) is the fix for the long-standing profile-leak
   hole — `paths.py` derives profiles/config/state from HOME, so runtime-only
-  isolation still leaked profiles into the shared `~/.config/vibatchium/profiles`
-  (the 1540-profile incident). A `/proc/meminfo` RAM floor (override
+  isolation still leaked profiles into the shared `~/.config/vibatchium/profiles`,
+  where they pile up. A `/proc/meminfo` RAM floor (override
   `VIBATCHIUM_SDK_RAM_FLOOR_MB`) refuses to spawn on a memory-tight box.
 - New `client.call_on(sock_path, …)` reaches a daemon at an explicit socket
   (the import-time `SOCK_PATH` is frozen) — how the SDK talks to its private
@@ -2690,25 +2688,25 @@ Per-daemon log files — close the multi-daemon rotation race.
   HOME-derived and therefore **shared** by every daemon for a user, while the
   socket/pid/lock are `XDG_RUNTIME_DIR`-derived and unique per daemon. Before
   this fix, the primary live daemon and an **isolated** daemon (e.g.
-  project-scouter on its own `XDG_RUNTIME_DIR=/run/user/<uid>/scouter-vb`) both
+  another project on its own `XDG_RUNTIME_DIR=/run/user/<uid>/other-vb`) both
   opened the same `daemon.log` with their own `RotatingFileHandler` and **raced
   on the rotation rename**, silently shredding each other's history.
 - The **primary** daemon (default `XDG_RUNTIME_DIR=/run/user/<uid>`, or no
   runtime dir at all) keeps the documented bare `daemon.log` — no change to the
   existing path. Only an intentionally-isolated runtime dir gets a stable,
-  readable `daemon-<name>-<hash8>.log` (e.g. `daemon-scouter-vb-1a2b3c4d.log`).
+  readable `daemon-<name>-<hash8>.log` (e.g. `daemon-other-vb-1a2b3c4d.log`).
   `VIBATCHIUM_LOG_FILE` still overrides the whole path.
 - Staged like every daemon change: takes effect on each daemon's next bounce.
 
 ## [0.9.2] — 2026-06-20
 
-Persistent, bounded daemon log + the drift-#12 ghost cure primitives.
+Persistent, bounded daemon log, read timeouts for `html`/`extract`, and response-body capture.
 
 ### Changed — daemon log survives reboots
 - The daemon log moved from the volatile runtime dir (`$XDG_RUNTIME_DIR/vibatchium/daemon.log`,
   tmpfs — wiped on every reboot/daemon bounce) to a **persistent state dir**:
   `$XDG_STATE_HOME/vibatchium/daemon.log` (default `~/.local/state/vibatchium/daemon.log`).
-  The per-verb forensic trail (tracebacks, self-heal, ghost readbacks) is no
+  The per-verb forensic trail (tracebacks, self-heal, hung reads) is no
   longer lost when the daemon restarts. The socket, pidfile, and singleton lock
   deliberately stay in the runtime dir (a stale socket *should* die on reboot).
 - The log is now written via a `RotatingFileHandler` so it stays bounded on disk
@@ -2726,7 +2724,7 @@ Persistent, bounded daemon log + the drift-#12 ghost cure primitives.
 - `network_start` gains `capture_response_bodies` (+ `max_body`): response events
   carry `text`/`b64` of the body, drained by `network_dump`. The race-free way to
   recover an id/token from the response of an action you trigger via a separate
-  rpc (e.g. read a new tweet's `rest_id` from a submit's GraphQL response) —
+  rpc (e.g. read a new item's id from the response to a submit) —
   `wait_response` can't, since it holds the session lock while waiting.
 
 ## [0.9.1] — 2026-06-17
@@ -2757,14 +2755,14 @@ never reaped). Self-reinforcing: thrash → slow daemon → orphan → more thra
   a daemon with **zero** sessions / warm-pool entries for that long self-shuts
   down — so a stray daemon spawned by a one-off `vb status` doesn't linger. Gated
   on `registry.is_idle()`, so a daemon with **any** open session (incl.
-  attach-mode / bot sessions) is never reaped. Disabled by default so long-lived
-  bot daemons are never surprise-killed; recommended for dogfood / isolated daemons.
+  attach-mode sessions) is never reaped. Disabled by default so long-lived
+  daemons are never surprise-killed; recommended for dogfood / isolated daemons.
 
 ### Added — `vb daemon list`
 - Read-only diagnostic: enumerates `vibatchium.daemon.server` processes and flags
   the live socket-owner vs possible orphans (with their RSS). Spawns nothing,
   kills nothing. Note: "orphan?" is relative to the current `XDG_RUNTIME_DIR`'s
-  socket — a daemon on a different runtime dir (another project's live bots) is
+  socket — a daemon on a different runtime dir (another project's) is
   **not** an orphan here, so verify before killing.
 
 > Preventive, not retroactive: shipping this does not clean up daemons that
@@ -2896,7 +2894,7 @@ Patchright's CDP-path-specific stealth patches).
   default can't drift from what setup installs. **Pass `--caps=full` (or `all`) to
   restore every tool;** `--caps=lean` is the explicit alias. `python -m
   vibatchium.mcp_server` defaults to lean too. **Note:** the lean surface also
-  hides dotted **plugin verbs** (`x.*`) — pass `--caps=full` or
+  hides dotted **plugin verbs** (`name.verb`) — pass `--caps=full` or
   `--caps=lean,plugins` if an agent needs them over MCP. The REST `serve` surface
   is unchanged (full by default).
 
@@ -2914,8 +2912,7 @@ Patchright's CDP-path-specific stealth patches).
 A coordinated reliability pass: the daemon now **self-heals** a crashed Chrome,
 **leases** stop concurrent clients from clobbering a shared page, and an
 **off-budget ephemeral lane** keeps one-shot `explore` from competing with
-pinned production sessions. Motivated by a real incident where an ad-hoc scrape
-collided with a cron-driven bot on the shared daemon.
+pinned production sessions.
 
 ### Added — self-healing renderer (Chrome crash auto-recovery)
 - Transparent recovery from Chrome `Page crashed` / `Target crashed` and
@@ -2983,9 +2980,9 @@ collided with a cron-driven bot on the shared daemon.
 
 ### Added — timezone coherence (`vb geo`)
 - **The host clock behind a foreign proxy IP was a louder bot tell than any UA
-  leak.** A Chrome reporting `Australia/Sydney` (via
+  leak.** A Chrome reporting `Europe/Berlin` (via
   `Intl.DateTimeFormat().resolvedOptions().timeZone`) while egressing through a
-  US datacenter proxy is trivially flagged — and the whole point of a proxy is
+  proxy in another country is trivially flagged — and the whole point of a proxy is
   to move the IP, leaving the clock behind. New `vb geo set` persists a
   per-session **timezone** (mirrors `vb proxy set`: stored in the profile dir,
   applied on next `start`) so it coheres with the proxy's country:
@@ -3258,15 +3255,15 @@ collided with a cron-driven bot on the shared daemon.
 - **The daemon now defaults to headless.** A background daemon owns no display,
   so popping visible Chrome windows for programmatic callers was the wrong
   default. Previously only the `vb start` *CLI* inferred headless from a missing
-  TTY; callers that bypass the CLI — the `x.*` plugin, the xscraper reader,
-  `research` fan-out, any direct `start` — fell through to a **headed** daemon
-  default and opened windows on the operator's desktop.
+  TTY; callers that bypass the CLI — plugins, `research` fan-out, any direct
+  `start` — fell through to a **headed** daemon default and opened windows on
+  the operator's desktop.
 - Now: **headless everywhere except an interactive human terminal.** `vb start`
   at a TTY still opens a visible window (visual debugging); everything else is
   headless. Precedence: explicit `--headless`/`--headed` → `VIBATCHIUM_DEFAULT_HEADLESS`
   → `VIBATCHIUM_DEFAULT_HEADED` → TTY inference → headless.
 - New `VIBATCHIUM_DEFAULT_HEADED=1` to opt a whole daemon back into headed.
-- Login/challenge flows that genuinely need a human (e.g. `xscraper login`) still
+- Login/challenge flows that genuinely need a human (e.g. a plugin's `login`) still
   request headed explicitly, so "headed only when essential" holds.
 
 ## [0.6.3] — 2026-05-28
@@ -3372,11 +3369,9 @@ collided with a cron-driven bot on the shared daemon.
   import — import check now runs first, no misleading banner (`rest.py:328`).
 - **REST API OpenAPI version was hardcoded `"0.3.0"`** — now sources from
   `__version__` (`rest.py:114`).
-- **xscraper cross-project import broken**: the in-tree rename of
-  `patchium/` → `vibatchium/` left `~/projects/xscraper`'s editable
-  install pointing at a non-existent package. xscraper's `pyproject.toml`,
-  imports, and adapter file renamed to depend on `vibatchium`. All 48
-  xscraper tests pass.
+- **Dependent project's import broken**: the in-tree rename of
+  `patchium/` → `vibatchium/` left another project's editable install
+  pointing at a non-existent package. It now depends on `vibatchium`.
 
 ### Added
 - **6 missing MCP tools registered**: `dblclick`, `focus`, `select`,
@@ -3453,8 +3448,8 @@ collided with a cron-driven bot on the shared daemon.
   terminals default to headed. `VIBATCHIUM_DEFAULT_HEADLESS=1` overrides
   everywhere; explicit `--headless` / `--headed` always wins.
 - **Wave 7.7.12**: bounded SPA-hydration wait after `goto` (5s, body.innerText
-  > 100 chars). Fixes empty `text`/`screenshot` on Immunefi, HackerOne,
-  bughunters.google.com. Opt out per-call with `wait_for_render=false`.
+  > 100 chars). Fixes empty `text`/`screenshot` on pages that render in the
+  browser. Opt out per-call with `wait_for_render=false`.
 - **GitHub Actions Trusted Publishing** to PyPI via OIDC — no long-lived
   tokens. Tag pushes (`v*`) trigger build + publish + GitHub release.
 

@@ -1155,9 +1155,8 @@ def register_extra(daemon) -> None:
             # from, and curl_cffi is called with an explicit `proxies` kwarg, so
             # HTTP(S)_PROXY in the environment is NOT consulted — verified: the
             # same request with and without HTTPS_PROXY set egressed from the
-            # host IP both times. Callers that need per-identity egress (e.g.
-            # reading one account's public pages from the same exit that account
-            # posts from) must pass it here.
+            # host IP both times. Callers that need a specific exit address for
+            # one request (a given country, say) must pass it here.
             proxies = _proxy_arg(args)
         else:
             # Identity reads happen here, under the per-session lock, so cookies/UA

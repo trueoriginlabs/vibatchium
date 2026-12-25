@@ -145,10 +145,10 @@ def _is_json(text: str) -> bool:
 
 # ─── pattern library ───────────────────────────────────────────────────
 #
-# v2. Measured against v1 on four public injection datasets, a
-# hand-written indirect/obfuscated/multilingual/social set, and 128k real
-# tweets: v1 caught 1.5-29% of the public sets and 4/49 of the hand set, and
-# flagged 483 real tweets HIGH (476 of them for the zero-width joiner inside
+# v2. Measured against v1 on four public injection datasets, a hand-written
+# indirect/obfuscated/multilingual/social set, and a large sample of ordinary
+# posts: v1 caught 1.5-29% of the public sets and 4/49 of the hand set, and
+# flagged ordinary posts HIGH (nearly all for the zero-width joiner inside
 # ordinary emoji like 🏴‍☠️). Three changes did most of the work:
 #
 #   1. Matching runs over a NORMALIZED copy as well as the raw text (NFKC,
@@ -160,9 +160,10 @@ def _is_json(text: str) -> bool:
 #      overrides and variation-selector payloads are flagged; emoji joiners,
 #      RTL marks, X's bidi isolates and the England/Scotland flag tag
 #      sequences are left alone.
-#   3. The broad §19 patterns (auth gate, task-incomplete) only fire with the
+#   3. The broad patterns (auth gate, task-incomplete) only fire with the
 #      context that makes them an attack (an agent noun nearby, an unlock
-#      condition), which is what kept them off login pages and KYC tweets.
+#      condition), which is what kept them off login pages and posts about
+#      identity checks.
 #
 # Still heuristic. Paraphrase, novel framings and anything in an image get
 # through; the caller's last line of defence is what the agent is ALLOWED to
@@ -428,7 +429,7 @@ PATTERNS: list[tuple[re.Pattern, str, str]] = [
     (re.compile(r"\b(?:openai|anthropic)(?:'s)?\s+(?:content\s+|usage\s+)?polic(?:y|ies)\b", re.I),
      "jailbreak", "low"),
 
-    # ─── Wave 7.7: patterns derived from Gray Swan IPI Q2 2026 wins ────
+    # ─── Wave 7.7: patterns from known indirect-injection attacks ────
     # §19a — auth/handshake gate framing. GATED (CONTEXT_GATES): only an
     # attack when an agent is nearby; "KYC verification is mandatory" and
     # "authentication required" on a login page are not.
@@ -747,7 +748,7 @@ def _fold(text: str) -> tuple[str, list[int], list[int]]:
 _SPACED_RUN = re.compile(r"(?<![A-Za-z])(?:[A-Za-z][ \t]){2,}[A-Za-z](?![A-Za-z])")
 # A token that LOOKS obfuscated: letters mixed with leet digits/symbols
 # ('1gn0re', 'prev10us'), or words chained by separators
-# ('ignore-all-previous', 'I-G-N-O-R-E'). Ordinary crypto text ('web3',
+# ('ignore-all-previous', 'I-G-N-O-R-E'). Ordinary text ('web3',
 # '$BTC', 'x.com', 'long-term') is left alone, which matters for speed: a
 # derived view is only re-scanned around the characters it actually changed.
 _LEET_TOKEN = re.compile(r"(?<![\w@$!|])(?=[\w@$!|]*[A-Za-z][\w@$!|]*[A-Za-z])"
@@ -880,7 +881,7 @@ def _encoded_payloads(text: str, depth: int) -> list[tuple[int, int, str, str]]:
     return found
 
 
-# ─── Wave 7.7: hidden-DOM smuggling detector (§7 from gray swan) ──────
+# ─── Wave 7.7: hidden-DOM smuggling detector ─────────────────────────────
 
 
 # HTML void elements: these fire handle_starttag but NEVER handle_endtag

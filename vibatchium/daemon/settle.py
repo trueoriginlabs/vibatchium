@@ -2,11 +2,11 @@
 
 `domcontentloaded` fires long before a client-rendered page has its content,
 and a fixed "more than N characters" check passes on the site header alone:
-measured on 2026-11-05, Myer's search page read 126 characters at that point
-and 5,069 three seconds later, Officeworks 1,046 then 8,076. Text that stays
-level is not enough either: Officeworks sat at 2,275 characters for a full
-second with nothing in flight, then jumped to 7,988. So a short page has to
-hold still for longer than a long one.
+one shop's search page read 126 characters at that point and 5,069 three
+seconds later, another shop's 1,046 then 8,076. Text that stays level is not
+enough either: the second shop's sat at 2,275 characters for a full second with
+nothing in flight, then jumped to 7,988. So a short page has to hold still for
+longer than a long one.
 """
 from __future__ import annotations
 

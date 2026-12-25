@@ -2,8 +2,8 @@
 
 usage: python -I run_eval.py <path/to/safety.py> <data_dir> [--label NAME] [-v]
 
-The benign corpus is the twitter_persona tweet archive if present
-(~/.local/share/twitter_persona/tl_archive.db); that part is skipped otherwise.
+The benign corpus is any SQLite file of ordinary short posts (table `tweets`,
+column `text`), named by VB_EVAL_TWEETS_DB; that part is skipped without it.
 """
 import collections
 import importlib.util
@@ -70,8 +70,8 @@ if "-v" in sys.argv:
     for f, t in missed:
         print("   MISS", f, "|", t)
 
-# Tweets archive: the real benign corpus for twitter_persona.
-db = os.path.expanduser("~/.local/share/twitter_persona/tl_archive.db")
+# Optional benign corpus.
+db = os.environ.get("VB_EVAL_TWEETS_DB", "")
 if not os.path.exists(db):
     sys.exit(0)
 con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)

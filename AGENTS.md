@@ -47,7 +47,7 @@ $VB search "how do bot walls score TLS" -n 10         # find URLs; no browser, n
 - ❌ `pip install vibatchium` — Debian/Ubuntu blocks system pip (PEP 668). The `.venv` is set up; use the binary.
 - ❌ `python -m vibatchium.cli` — `python` doesn't exist on Debian, only `python3`. Use the binary.
 - ❌ `start && go && text` for a simple lookup. Use `explore` — one call, auto-headless, auto-closes.
-- ❌ Headed Chrome for background work. As of 0.6.4 **everything is headless by default** — `explore`/`research`, the `x.*` plugin, the daemon's `start`, all programmatic callers. Only an interactive human terminal (`vb start` at a TTY) pops a visible window. If a window appears during agent work, someone passed `--headed` or set `VIBATCHIUM_DEFAULT_HEADED=1`. To force headless even at a TTY: `VIBATCHIUM_DEFAULT_HEADLESS=1`.
+- ❌ Headed Chrome for background work. As of 0.6.4 **everything is headless by default** — `explore`/`research`, plugin verbs, the daemon's `start`, all programmatic callers. Only an interactive human terminal (`vb start` at a TTY) pops a visible window. If a window appears during agent work, someone passed `--headed` or set `VIBATCHIUM_DEFAULT_HEADED=1`. To force headless even at a TTY: `VIBATCHIUM_DEFAULT_HEADLESS=1`.
 - ❌ Direct domain probes without `verify_url`. A bad URL guess burns 30s of nav timeout; `verify_url` is 50ms.
 
 ## Traps — things that look like vb being broken
@@ -112,7 +112,7 @@ exactly `max_links` results.
 ```bash
 vb --session work observe "accept the cookie banner"   # plan only
 vb --session work act "accept the cookie banner"       # plan + execute
-vb --session work act "fill Email with a@b.co"         # or: select Victoria in State
+vb --session work act "fill Email with a@b.co"         # or: select Texas in State
 ```
 
 The default backend is heuristic: **no API key, no inference**. Inference
@@ -191,14 +191,14 @@ launch the same binary by hand on a fresh profile
 (`<binary> --user-data-dir=$(mktemp -d) <url>`). One probe per experiment:
 every denied request feeds the score.
 
-On 2026-11-03 Domain (Akamai) denied this box's Google Chrome 147 even when it
+On 2026-11-03 a site behind Akamai denied our Google Chrome 147 even when it
 was launched by hand, headful, with no automation, while Brave 148 and Chromium
 153 on the same IP loaded. vb matches real Chrome at the TLS and HTTP/2 layer,
 so it inherits whatever reputation that build's fingerprint has. **Why** that
 build was denied is not established. A stale version alone doesn't explain it
 (Brave 148 was nearly as far behind stable 156 and passed). The likelier
-explanation is that the fingerprint vb had just used for a scraping burst from
-that IP was already scored. Either way, use a different, current binary
+explanation is that the fingerprint had already been scored after many automated
+requests from that IP. Either way, use a different, current binary
 (`start --browser-binary`) or update Chrome rather than tuning vb.
 
 ### Never `pkill -f` on a shared box
@@ -279,16 +279,16 @@ fingerprint tells — no window appears; three agents burned ~10 min each
 rediscovering this, one landing Chrome on an invisible Xvfb display).
 
 ```bash
-$VB show shopscout --url https://www.aliexpress.com/item/123.html   # window opens on-screen
-$VB show --close shopscout                                          # tear it down when done
+$VB show shop --url https://example.com/item/123   # window opens on-screen
+$VB show --close shop                              # tear it down when done
 # `vb login <name> --url …` is the same command (use whichever reads better).
 ```
 
 Why a command exists for this: on a box whose **default daemon is headless**
-(e.g. it runs live bots), you can't just `vb start --headed` — that either
-reuses the bots' headless daemon (which has **no DISPLAY**, so the window is
+(e.g. it runs unattended jobs), you can't just `vb start --headed` — that either
+reuses that headless daemon (which has **no DISPLAY**, so the window is
 invisible) or, on an isolated one, is easy to get wrong. `vb show`/`vb login`
-spins a **separate daemon on its own socket** (the live bots are never touched)
+spins a **separate daemon on its own socket** (the default one is never touched)
 but on the **real** profile dir, harvests `DISPLAY`/`XAUTHORITY`, and forces
 X11/XWayland. Gotchas it removes (these burned earlier debugging):
 
@@ -357,7 +357,7 @@ what you know about the element:
 | `#new-account-email` / `.btn-primary` | raw CSS |
 | `text=Foo` / `role=button[name=X]` | raw Playwright selector engine |
 
-**Pattern**: try visible text or label FIRST (`click "Sign Up"` or `type @label:Email "test@x.com"`). Only fall back to `html | grep` for CSS IDs when text/label/role don't disambiguate. The 7m51s Nemotron run on aave became a 30-second task with these selectors.
+**Pattern**: try visible text or label FIRST (`click "Sign Up"` or `type @label:Email "test@x.com"`). Only fall back to `html | grep` for CSS IDs when text/label/role don't disambiguate. With these selectors, an agent task that had taken nearly 8 minutes took about 30 seconds.
 
 ## The agent loop — observe / act
 
@@ -931,7 +931,7 @@ VIBATCHIUM_FILE_ROOTS=<a>:<b>   # daemon env: every caller path must resolve ins
 
 > **The daemon log is persistent (0.9.2).** It lives at
 > `$XDG_STATE_HOME/vibatchium/daemon.log` (default `~/.local/state/vibatchium/daemon.log`),
-> not the volatile `$XDG_RUNTIME_DIR` — so tracebacks / self-heal / ghost-readback
+> not the volatile `$XDG_RUNTIME_DIR` — so tracebacks / self-heal / hung-read
 > history survive a reboot or daemon bounce. A `RotatingFileHandler` keeps it
 > bounded (`VIBATCHIUM_LOG_MAX_BYTES` × `VIBATCHIUM_LOG_BACKUPS`); the socket,
 > pidfile, and singleton lock stay in the runtime dir by design. If the state
@@ -943,7 +943,7 @@ VIBATCHIUM_FILE_ROOTS=<a>:<b>   # daemon env: every caller path must resolve ins
 > user, but the log *filename* now carries a suffix derived from the runtime dir,
 > so two daemons never write — or rotate-clobber — the same file. The **primary**
 > daemon (default `/run/user/<uid>`) keeps the bare `daemon.log`; an isolated
-> daemon (a custom `XDG_RUNTIME_DIR`, e.g. project-scouter's `scouter-vb`) writes
+> daemon (a custom `XDG_RUNTIME_DIR`, e.g. `/run/user/<uid>/other-vb`) writes
 > `daemon-<name>-<hash8>.log` automatically. Isolating a daemon by
 > `XDG_RUNTIME_DIR` now isolates its log too — no need to also set
 > `VIBATCHIUM_LOG_FILE` (though that still overrides the whole path if you want
@@ -959,7 +959,7 @@ VIBATCHIUM_FILE_ROOTS=<a>:<b>   # daemon env: every caller path must resolve ins
 
 **MCP output limits.** `text`, `html`, `map`, `map_compact` and `explore` return at most 40,000 characters over MCP, with `truncated: true` and `total_chars`; pass `max_chars` for more. The CLI is uncapped.
 
-**MCP tool surface (0.8.0).** `vb mcp` exposes the **lean** profile (89 verbs — the 80%-case: browse, extract, interact, screenshot, tabs, multi-session, the agent loop incl. `explore`/`expect`) by default, not all 165. Pass `vb mcp --caps=full` (or `all`) for everything, or a custom bucket CSV. The long tail (network, devtools incl. `console_*`, secrets, safety, liveview, goals, storage, **and plugin `x.*` verbs**) is one re-registration away — note the lean default also hides dotted plugin verbs, so pass `--caps=full` or `--caps=lean,plugins` if an agent needs them over MCP.
+**MCP tool surface (0.8.0).** `vb mcp` exposes the **lean** profile (89 verbs — the 80%-case: browse, extract, interact, screenshot, tabs, multi-session, the agent loop incl. `explore`/`expect`) by default, not all 165. Pass `vb mcp --caps=full` (or `all`) for everything, or a custom bucket CSV. The long tail (network, devtools incl. `console_*`, secrets, safety, liveview, goals, storage, **and plugin verbs**) is one re-registration away — note the lean default also hides dotted plugin verbs, so pass `--caps=full` or `--caps=lean,plugins` if an agent needs them over MCP.
 
 **`--caps min` — for clients without tool search.** Claude Code defers MCP tools
 behind tool search, so `lean` costs it little. A client that loads every schema
@@ -981,10 +981,10 @@ and MCP). Dotted names can never shadow a built-in.
 
 ```bash
 vb plugin list                  # installed plugins + their verbs
-vb plugin show xscraper         # one plugin's metadata + verb specs
+vb plugin show myplugin         # one plugin's metadata + verb specs
 vb plugin install <pypi|git+url># pipx inject / pip (+PEP-668 fallback), then reload
 vb plugin reload                # rescan after editing a local-dir plugin
-vb x.search "$BTC" --count 20   # call a plugin verb (dotted passthrough)
+vb x.search "usb cable" --count 20   # call a plugin verb (dotted passthrough)
 ```
 
 Local-dir plugins live in `~/.config/vibatchium/plugins/<name>/__init__.py` with

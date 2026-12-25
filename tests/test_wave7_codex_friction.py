@@ -1,6 +1,6 @@
 """Wave 7.7.8 — fixes for friction observed in a real Codex run.
 
-Codex tried "use vibatchium to make an aave forums account" and burned 3 retries:
+Codex was given a sign-up form to fill in and burned 3 retries:
   1. `verify_url X` → "No such command" (hyphenated alias missing)
   2. `verify-url --url X` → "No such option" (CLI was positional-only)
   3. `explore <url>` → returned 2,800 lines of base64 PNG in stdout

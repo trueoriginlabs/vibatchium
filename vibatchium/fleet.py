@@ -85,7 +85,7 @@ SURFACES: dict[str, tuple[str, str]] = {
     "math": ("d", "V8/libm float results — identical for the same build+CPU arch"),
     "navigator_misc": ("d", "build defaults (webdriver, pdfViewer, touch points)"),
     "storage_quota": ("d", "a fixed 10 GiB per-origin cap on this build (measured "
-                           "on tmpfs and on a 209 GB disk alike) — not box-specific"),
+                           "on tmpfs and on a large disk alike) — not box-specific"),
     "lies": ("-", "main-thread vs worker mismatches — should be EMPTY"),
 }
 

@@ -1,8 +1,8 @@
 """Captcha gate: input verbs don't fight a visible captcha challenge.
 
 Before the gate, `vb click` under an open reCAPTCHA challenge retried for the
-full 30 s timeout, re-scrolling the page on every attempt (2026-12-07, a NSW
-Crime Stoppers form in a `vb login` window).
+full 30 s timeout, re-scrolling the page on every attempt, even
+while a person was solving it in a `vb login` window.
 """
 from __future__ import annotations
 

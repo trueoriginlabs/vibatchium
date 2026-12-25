@@ -14,12 +14,12 @@ from vibatchium import fspolicy
 from vibatchium.client import call
 from vibatchium.daemon import paths
 
-# Shapes seen on the reference box + every prefix the code / tests mint.
+# Shapes seen in real use (made-up names) + every prefix the code / tests mint.
 KNOWN_GOOD = [
-    "default", "_ex-1816-7", "whoisdave-real", "vbtest-abc", "fleet-1a2b3c-0",
-    "amb_live_0123abcd", "bbin_live", "lane-eu1", "macro-ui-1440",
-    "sdk_0123abcd", "flow_interno", "dave-repair-83279", "x.y",
-    "Shunxing 39 Taiwan cable January 2025", "-dash-led", ".hidden-ok",
+    "default", "_ex-1816-7", "shop-real", "vbtest-abc", "fleet-1a2b3c-0",
+    "amb_live_0123abcd", "bbin_live", "lane-eu1", "news-ui-1440",
+    "sdk_0123abcd", "my_account", "work-repair-83279", "x.y",
+    "a name with spaces 2025", "-dash-led", ".hidden-ok",
     "unicodé", "a" * 64,
 ]
 

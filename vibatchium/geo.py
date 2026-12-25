@@ -1,7 +1,7 @@
 """Per-session timezone coherence (0.6.11).
 
 The host timezone vs the egress IP's geolocation is a *louder* bot tell than any
-UA leak: a Chrome whose clock reads `Australia/Sydney` behind a US datacenter
+UA leak: a Chrome whose clock reads `Europe/Berlin` behind a US datacenter
 proxy is trivially flagged (compare `Intl.DateTimeFormat().resolvedOptions()
 .timeZone` against the IP's country). Proxies make it worse — the whole point of
 a proxy is to move the egress IP, but the browser clock stays on the host's zone.

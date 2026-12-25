@@ -1,7 +1,7 @@
 """Wave 7.7.3 — walled-page logging + warm-pool recycle on close.
 
 Both gaps surfaced by the second dogfood run:
-  - Reddit block was invisible in the daemon log (walled detection
+  - A blocked page was invisible in the daemon log (walled detection
     happens in _go but doesn't INFO-log) → fix: log.info on detection
   - 6 sequential same-name sessions cold-launched 5 of 6 times because
     warm pool doesn't refill after close → fix: VIBATCHIUM_WARM_RECYCLE=1

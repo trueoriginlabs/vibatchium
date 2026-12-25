@@ -90,7 +90,7 @@ def test_unwritable_state_dir_falls_back_to_cache(tmp_path):
 #
 # The bug this closes: STATE_DIR is HOME-derived (shared) while socket/pid/lock
 # are XDG_RUNTIME_DIR-derived (per-daemon). Pre-0.9.3 the primary live daemon and
-# an isolated daemon (e.g. project-scouter's own runtime dir) both opened the
+# an isolated daemon (another project's own runtime dir) both opened the
 # SAME state-dir daemon.log with independent RotatingFileHandlers → they raced on
 # the rotation rename and shredded each other's history. The suffix gives each
 # daemon its own file; the primary keeps the documented bare daemon.log.
@@ -117,13 +117,13 @@ def test_log_suffix_empty_for_unset_or_missing_runtime_dir(tmp_path):
 
 
 def test_log_suffix_isolated_runtime_dir_is_stable_and_readable(tmp_path):
-    """An intentionally-isolated runtime dir (scouter's scouter-vb) gets a
+    """An intentionally-isolated runtime dir (e.g. other-vb) gets a
     readable, deterministic, collision-safe suffix → a SEPARATE log file."""
     import re
     from vibatchium.daemon.paths import _runtime_log_suffix
-    rt = tmp_path / "scouter-vb"; rt.mkdir()
+    rt = tmp_path / "other-vb"; rt.mkdir()
     suffix = _runtime_log_suffix(str(rt))
-    assert re.fullmatch(r"-scouter-vb-[0-9a-f]{8}", suffix), suffix
+    assert re.fullmatch(r"-other-vb-[0-9a-f]{8}", suffix), suffix
     # pure function of the path → identical across calls (stable filename)
     assert _runtime_log_suffix(str(rt)) == suffix
 
@@ -133,13 +133,13 @@ def test_log_suffix_distinct_per_runtime_dir(tmp_path):
     daemons' RotatingFileHandlers can never touch the same path (no rotation
     race). Even a same-basename dir at a different path stays distinct."""
     from vibatchium.daemon.paths import _runtime_log_suffix
-    a = tmp_path / "scouter-vb"; a.mkdir()
+    a = tmp_path / "other-vb"; a.mkdir()
     b = tmp_path / "test-sandbox"; b.mkdir()
     sa, sb = _runtime_log_suffix(str(a)), _runtime_log_suffix(str(b))
     assert sa and sb and sa != sb
-    c = tmp_path / "nest" / "scouter-vb"; c.mkdir(parents=True)
+    c = tmp_path / "nest" / "other-vb"; c.mkdir(parents=True)
     sc = _runtime_log_suffix(str(c))
-    assert sc.startswith("-scouter-vb-") and sc != sa   # same name, different hash
+    assert sc.startswith("-other-vb-") and sc != sa   # same name, different hash
 
 
 # ─── _SecureRotatingFileHandler: rotation + 0600 + maxBytes=0 (pure unit) ──────

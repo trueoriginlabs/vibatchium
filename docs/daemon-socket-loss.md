@@ -1,6 +1,6 @@
-# Daemon cut off from its clients — 2026-10-30
+# Daemon cut off from its clients
 
-**TL;DR.** The shared daemon (pid 5475) went unreachable after a review script
+**TL;DR.** A running daemon went unreachable after a script
 called `shutdown()` on a `Daemon()` it had built in-process. That `shutdown()`
 deleted the live daemon's socket and pidfile even though its own instance owned
 neither. Three changes on branch `daemon-socket-loss`:
@@ -23,14 +23,14 @@ either one, while the daemon keeps running, cuts it off:
 
 | Cause | What happened on master | Now |
 |-|-|-|
-| A different process calls `Daemon().shutdown()` (the 10-30 incident; any script or harness outside pytest's conftest isolation) | Unlinked the live socket and pidfile. The daemon kept running unreachable, and every spawn exited 2 on the flock | Nothing is removed: that instance holds no lock |
+| A different process calls `Daemon().shutdown()` (any script or harness outside pytest's conftest isolation) | Unlinked the live socket and pidfile. The daemon kept running unreachable, and every spawn exited 2 on the flock | Nothing is removed: that instance holds no lock |
 | `rm` of the socket (by hand, or a cleanup script) | Unreachable until killed | The socket is rebound within 2 s; a client waiting 5 s in `spawn_daemon` connects |
 | Socket replaced by another inode (a dead socket left by a stray bind) | Unreachable | Rebound. If the new inode answers a connect, another process is serving the path: the daemon logs it and keeps running, unreachable (see "left open") |
 | A regular file or directory at the socket path | Unreachable | Can't be rebound (asyncio only replaces a stale socket). Logged once; rebound as soon as the path is removed |
 | `vibatchium/` runtime dir deleted (`rm -r`, a cleanup tool) | Unreachable, **and** the next spawn creates a fresh lockfile inode and wins it, leaving two daemons; the old one is orphaned with its Chromes | Still one daemon either way. If no client calls in the ≤2 s before the next check, the dir, lock, socket and pidfile are put back. With active clients that is the exception: the first call recreates the dir and spawns a daemon that takes the new lock in about 0.3 s, so the old daemon shuts down and its sessions are lost (see "left open") |
-| `XDG_RUNTIME_DIR` itself gone (logind cleanup; Linger=yes on this box, so it shouldn't happen here) | Unreachable forever | The daemon shuts down |
-| `pkill` (2026-09-09), OOM kill | The daemon is gone and the next call spawns a fresh one. This was never a reachability bug; the damage was the lost sessions | Unchanged |
-| pytest against the default socket (2026-07-15) | Fixed back then by conftest isolation | Unchanged |
+| `XDG_RUNTIME_DIR` itself gone (logind cleanup at logout, when lingering is off) | Unreachable forever | The daemon shuts down |
+| `pkill`, OOM kill | The daemon is gone and the next call spawns a fresh one. This was never a reachability bug; the damage was the lost sessions | Unchanged |
+| pytest against the default socket | Fixed back then by conftest isolation | Unchanged |
 
 The reason this went unnoticed: nothing in the daemon looked at its paths
 after startup, and the client only knew that the spawn didn't come up, so it
@@ -112,15 +112,14 @@ after a dir wipe, versus one on the branch.
 - **A runtime-dir wipe usually costs the sessions.** Any client call in the
   ≤2 s before the old daemon re-takes the lock spawns a daemon that wins it,
   and the old one shuts down. With active clients that is the common outcome
-  (a reviewer saw it in 5 of 6 trials), so the bot sessions must be
-  recreated. That beats master (an orphaned daemon plus an empty one), but it
-  is not a heal. The plain socket-unlink case, the one that happened, does
-  not race: the lock survives, so the spawn exits 2 and the old daemon
-  rebinds.
+  (5 of 6 trials), so the open sessions must be recreated. That beats master (an
+  orphaned daemon plus an empty one), but it is not a heal. The plain
+  socket-unlink case, the one that happened, does not race: the lock survives,
+  so the spawn exits 2 and the old daemon rebinds.
 - **Another live listener on the socket path** leaves the daemon running and
   unreachable, with its sessions. It logs once and doesn't take the path
   over, because it can't tell a stray listener from a real daemon that has
-  lost its lock. Nothing on this box creates one today.
+  lost its lock.
 - **A wedged event loop** (socket present, nothing answers) is still not
   detected by the daemon. The client now names the pid, but no automatic
   recovery happens.
@@ -134,12 +133,11 @@ after a dir wipe, versus one on the branch.
   importing vibatchium, as `tests/conftest.py` does.
 - **Phantom daemons from env mismatch.** A client with a different (or unset)
   `XDG_RUNTIME_DIR` talks to a different daemon. That isn't a socket-loss bug,
-  but it looks like one from a bot's side.
+  but it looks like one from the client's side.
 - **A test leaks a daemon per suite run.** In `tests/test_wave7_codex_friction.py`,
   the explore-default-screenshot test runs `vb explore` with a temp HOME and
   no `XDG_RUNTIME_DIR`, and never shuts down the daemon that spawns. It's
   isolated, so it can't touch the shared socket, but it stays alive under
-  `systemd --user` (pids 43396 and 86835 earlier; I killed 233969 from this
-  branch's run). This predates the branch and isn't fixed here.
+  `systemd --user`. This predates the branch and isn't fixed here.
 - `vb daemon list` still learns `live_pid` from the pidfile only. The watchdog
   now restores the pidfile, so this matters only for old daemons.
