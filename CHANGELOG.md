@@ -6,6 +6,53 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+## [0.22.1] — 2026-12-26
+
+Security: update if you use goals with a list of allowed sites (`--allow-domains`), a proxy with
+a login, or the verb log (`VIBATCHIUM_LOG_VERBS=1`). The first install also works again as the
+README describes it.
+
+### fix: the README's second install step failed
+
+After `pipx install` or `uv tool install`, `patchright install chrome` ended in "command not
+found", because only `vb` is on your PATH. The step is now `vb install`. It installs Google
+Chrome if it is missing (on Linux it asks for your password), shows what the installer says,
+and no longer reports success when the installer failed. Starting vb without Chrome now tells
+you to run `vb install`.
+
+### security: a redirect could take a goal to a site that isn't allowed
+
+With `--allow-domains`, an allowed site could redirect the browser to any other site, after
+`go`, a click, a form or a new tab. The other site got the request. Every step of a
+redirect is now checked. Frames inside an allowed page may still load from anywhere, as before.
+
+What this does not cover: if vb can't watch redirects in a session, it only writes a warning
+to the daemon log, and the goal goes on without that check. Sessions on your own Chrome
+(`vb attach`) and on the `nodriver` backend have not been tested.
+
+New tabs also work again while such a goal runs. The check used to fail on a new tab's first
+request.
+
+### security: an error about a proxy address could show part of the password
+
+If a password had an unescaped `/`, `?` or `#`, or the port wasn't a number, the error repeated
+a part of it. These errors no longer repeat anything from the address, and say which characters
+to escape.
+
+### security: the verb log kept the login of some addresses
+
+With `VIBATCHIUM_LOG_VERBS=1` (off by default), addresses like `https://user:password@host` were
+logged in full for `explore`, `page_new`, `fingerprint`, `attach`, `wait_response`, `route_add`
+and `skill_import`. The login is now masked for every verb, and the address given to `attach` is
+left out completely. If you used this log with such addresses, delete the old
+`~/.local/state/vibatchium/daemon.log*` files or change those passwords.
+
+### deps: Pillow 13 is allowed
+
+Annotated screenshots and tiles were limited to Pillow 12, which has known holes that only
+version 13 closes. Both give the same pixels with version 13. vb only opens its own screenshots
+with Pillow. `uv.lock`, used for development, is refreshed; Patchright stays at 1.61.2.
+
 ## [0.22.0] — 2026-12-26
 
 vb now says when a newer version is out, and agents say that they use it. **The vault is
