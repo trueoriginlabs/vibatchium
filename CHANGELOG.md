@@ -6,6 +6,12 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+## [0.23.2] — 2026-12-26
+
+Fixes for pages that crash and for tabs that close under a command. If your scripts read a popup
+that may close by itself, they now get an error (`recovered: true`) and not an answer about the
+page behind it.
+
 ### fix: some commands took a crashed or closed tab for a page
 
 0.23.1 named most of this as limits.
@@ -21,7 +27,8 @@ minor bumps may include breaking changes; we'll always call them out here.
   which switches all of this off.
 - **`go` reported success** if the page crashed while vb waited for its text to settle. It now gives
   the error, but only when the time for that is over (5 seconds by default). It can also give an
-  error for a page that closes its own tab.
+  error for a page that closes its own tab. Limit: a `go` that starts the session itself still
+  reports success then; the next command about the page says that it is gone.
 - **When only an iframe crashed,** such as an ad, vb could give up the whole page and move to a
   blank tab. The page now stays, with what you typed into it, and what is on it can be read and
   used. Limits: a command that runs at that moment ends with an error that says so. From then on,

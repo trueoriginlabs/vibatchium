@@ -684,8 +684,9 @@ timeout. `reload` reloads the page but ends with the same error, and `content` e
 and leaves you on a blank tab.
 A command whose page crashes ends when Chrome reports the crash, or up to 2 seconds later.
 `go` can take longer: until the time it waits for the text to settle is over (5 seconds by default).
-**Limits:** `console start` on a crashed page never returns, `wait response` and plugin commands
-aren't covered, and with `VIBATCHIUM_SELF_HEAL=0` none of this applies: a command can then run on
+**Limits:** a `go` that starts the session itself reports success if the page crashes while its text
+settles; the next command about the page says that it is gone. `console start` on a crashed page
+never returns, `wait response` and plugin commands aren't covered, and with `VIBATCHIUM_SELF_HEAL=0` none of this applies: a command can then run on
 past its time limit.
 `vb status` and `vb session list --json` carry a per-session `recovered` count.
 
