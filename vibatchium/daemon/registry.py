@@ -33,6 +33,7 @@ import logging
 import os
 import shlex
 import shutil
+import sys
 import time
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -312,6 +313,17 @@ def _claim_profile(profile_dir: Path, *, ephemeral: bool) -> None:
             mark_throwaway(profile_dir)
 
 
+def _no_core_dumps() -> None:
+    """For this process and those it starts, Chrome included. While the system saves a dump of a
+    crashed page, Chrome doesn't tell anyone about the crash: with systemd-coredump that took
+    over a minute. And the dump holds what the page held, logins included. The limit is 1
+    because Linux ignores 0 if it hands dumps to a program."""
+    if sys.platform == "linux":
+        import resource
+        with contextlib.suppress(OSError, ValueError):
+            resource.setrlimit(resource.RLIMIT_CORE, (1, resource.getrlimit(resource.RLIMIT_CORE)[1]))
+
+
 def _keep_logins(profile_dir: Path) -> None:
     """Have Chrome keep the cookies without an expiry date: many logins are one.
 
@@ -539,6 +551,7 @@ class SessionRegistry:
                 log.warning("shared Playwright driver lost, starting a new one")
                 self._pw = None
             if self._pw is None:
+                _no_core_dumps()
                 self._pw = await async_playwright().start()
                 self._pw.login_safe = _driver_guard.active()
                 log.info("started shared Playwright driver")

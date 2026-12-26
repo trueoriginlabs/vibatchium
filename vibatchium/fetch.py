@@ -384,23 +384,73 @@ _INVISIBLE = re.compile(
     "\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
 
 
-def _plain_host(host: str) -> str | None:
-    """`host` as curl reads it: %31 is 1, and so are the many other forms of a digit or
-    letter in Unicode; invisible characters are dropped. None if it can't be a host name.
-    For checks only. Python's idna codec alone knows no characters newer than Unicode 3.2."""
+_TWO_WAYS = "\u00df\u1e9e\u03c2\u200c\u200d"          # the standards for host names differ on these
+# scheme://login@host:port, the host in brackets or without a colon. No white space, control
+# characters or backslashes, and one @ at most: there, programs differ on what the host is.
+_ADDRESS = re.compile(r"""[a-z][a-z0-9+.-]*://
+    (?:[^\x00-\x20\x7f\\/?#@\[\]]*@)?
+    (?:\[(?P<ip6>[0-9a-f:.]+(?:%[^\x00-\x20\x7f\\/?#@\[\]]+)?)\] | (?P<name>[^\x00-\x20\x7f\\/?#@\[\]:]+))
+    (?::[0-9]*)?
+    (?:[/?#].*)?""", re.I | re.S | re.X)
+
+
+def host_to_check(url: str) -> str:
+    """The host of `url`, if curl is sure to take the same one. An address in any other form
+    is refused: `http:///127.0.0.1` has no host for Python, but one for curl."""
     try:
-        text = unicodedata.normalize("NFKC", _INVISIBLE.sub("", unquote(host)))
-        return text.encode("idna").decode().lower()
+        m = _ADDRESS.fullmatch(url)
+        if m and urlsplit(url).hostname:
+            return m["ip6"] or m["name"]    # not `hostname`: its lower case is another one
+    except ValueError:
+        pass
+    raise ValueError("this address has no host, or one that programs read in different "
+                     "ways. It must look like https://example.com/path")
+
+
+def _small(char: str) -> str:
+    """One character in its plain, small form. \u00df, \u1e9e, \u03c2 and joiners stay."""
+    if char in _TWO_WAYS:
+        return char
+    for _ in range(2):              # a small letter can fold again
+        char = unicodedata.normalize("NFKC", char).casefold()
+    return unicodedata.normalize("NFKC", char)
+
+
+def _encoded(name: str) -> str:
+    return ".".join(x if x.isascii() else "xn--" + x.encode("punycode").decode()
+                    for x in re.split("[.\u3002]", unicodedata.normalize("NFC", name)))
+
+
+def _names(host: str) -> set[str]:
+    """The names that curl may ask for when it is given `host`; empty if it can't be a host
+    name. For checks only. %31 is 1, and so are the many other forms of a digit or letter in
+    Unicode; invisible characters are dropped. There are two standards for such names. curl
+    follows the newer one, and the older one where that gives an error: it also turns \u00df into
+    ss and \u03c2 into \u03c3, and drops joiners. \u1e9e depends on the version of curl's library. Python's
+    codec is the older one, without the letters that came after 2002."""
+    try:
+        text = unquote(host, errors="strict")
+        shown = "".join(c for c in text if c in _TWO_WAYS or not _INVISIBLE.match(c))
+        if any(unicodedata.category(c) == "Cn" for c in shown):
+            return set()            # newer than this Python: curl may know what it folds to
+        shown = "".join(map(_small, shown))
+        older = shown.translate({0xdf: "ss", 0x1e9e: "ss", 0x3c2: "\u03c3", 0x200c: None, 0x200d: None})
+        codec = unicodedata.normalize("NFKC", _INVISIBLE.sub("", text)).encode("idna").decode()
+        return {codec.lower(), _encoded(older), _encoded(shown.replace("\u1e9e", "ss")),
+                _encoded(shown.replace("\u1e9e", "\u00df"))}
     except UnicodeError:
-        return None
+        return set()
 
 
 def names_this_network(host: str) -> bool:
     """`host_is_internal` without a lookup: addresses, in any spelling, and localhost. For a
     request through a proxy, which looks up the names; doing it here too would tell this
     machine's DNS which site it is."""
-    if (host := _plain_host(host or "")) is None:
-        return True
+    names = _names(host or "")
+    return not names or any(map(_names_this_network, names))
+
+
+def _names_this_network(host: str) -> bool:
     host = host.rstrip(".")
     if host == "localhost" or host.endswith(".localhost"):
         return True
@@ -434,8 +484,11 @@ def host_is_internal(host: str) -> bool:
     """
     if not host:
         return False
-    if (host := _plain_host(host)) is None:
-        return True
+    names = _names(host)
+    return not names or any(map(_leads_inside, names))
+
+
+def _leads_inside(host: str) -> bool:
     try:
         return _ip_is_internal(ipaddress.ip_address(host))   # literal IP
     except ValueError:

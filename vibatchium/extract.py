@@ -23,7 +23,8 @@ _SKIP_SUBTREE = {
     "option", "iframe", "object", "embed", "canvas",
 }
 # Boxes that a browser starts on a line of their own.
-_BOXES = {"div", "dt", "dd", "main", "figcaption", "details", "summary", "address", "fieldset"}
+_BOXES = {"div", "dl", "dt", "dd", "main", "figcaption", "details", "summary", "address", "fieldset",
+          "legend", "hgroup", "search", "menu", "dialog", "center", "dir", "listing", "xmp", "marquee"}
 _HEADINGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 
 # An svg this small in BOTH dimensions is a decorative icon (chevron, glyph,
@@ -61,6 +62,7 @@ class _MarkdownExtractor(HTMLParser):
         self._box_edge = False        # a box began or ended; the next text starts a line
         self._line_open = False       # there is text on the current line
         self._one_line = False        # inside a heading or a cell: a space instead
+        self._around: list[bool] = []   # `_one_line` outside of each open heading and table
         self._marks = 0               # **, * or ` at the end of the output, still without text
         self._outside = (False, False, 0)     # the three values from before the open link
         # 0.10.0: structure-loss accounting — count the visual/structural
@@ -156,9 +158,12 @@ class _MarkdownExtractor(HTMLParser):
         if tag in _HEADINGS:
             self._nl(2)
             self._emit("#" * _HEADINGS[tag] + " ")
+            self._around.append(self._one_line)
             self._one_line = True
         elif tag in _BOXES or tag == "table":
             self._box_edge = True
+            if tag == "table":
+                self._around.append(self._one_line)
         elif tag in ("p", "section", "article", "figure"):
             self._nl(2)
         elif tag == "br":
@@ -178,6 +183,7 @@ class _MarkdownExtractor(HTMLParser):
             self._nl(2); self._emit("> ")
         elif tag in ("ul", "ol"):
             self._list_stack.append([tag, 0])
+            self._box_edge = True
         elif tag == "li":
             depth = max(0, len(self._list_stack) - 1)
             indent = "  " * depth
@@ -217,11 +223,11 @@ class _MarkdownExtractor(HTMLParser):
             return
         if tag in _HEADINGS:
             self._nl(2)
-            self._one_line = False
+            self._one_line = self._around.pop() if self._around else False
         elif tag in _BOXES:
             self._box_edge = True
         elif tag == "table":
-            self._one_line = False
+            self._one_line = self._around.pop() if self._around else False
             self._line_open = self._box_edge = True
         elif tag in ("p", "section", "article", "figure"):
             self._nl(2)
@@ -239,8 +245,11 @@ class _MarkdownExtractor(HTMLParser):
         elif tag in ("ul", "ol"):
             if self._list_stack:
                 self._list_stack.pop()
+            self._box_edge = True
             if not self._list_stack:
                 self._nl(1)
+        elif tag == "li":
+            self._box_edge = True
         elif tag == "a":
             text = "".join(self._a_text).strip()
             href = self._a_href

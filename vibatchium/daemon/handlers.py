@@ -307,9 +307,11 @@ async def _custom_option(frame, wanted: str):
     name wins. A part of a name counts only from the start of a word, and if one option has
     it: "Virginia" is not "West Virginia", and "Kansas" is not "Arkansas"."""
     wanted = " ".join(wanted.split())
-    name = _re.escape(wanted)
+    # As numbers: a / or a quote would end the pattern on its way to the browser.
+    name = "".join(c if c.isalnum() or not c.isascii() else f"\\x{ord(c):02x}" for c in wanted)
     # \w knows only a to z in the browser: the range has the other European letters.
-    part = frame.get_by_role("option", name=_re.compile(rf"(?<![\w\u00c0-\u052f]){name}", _re.IGNORECASE))
+    start = r"(?<![\w\u00c0-\u052f])" if wanted[:1].isalnum() else ""
+    part = frame.get_by_role("option", name=_re.compile(start + name, _re.IGNORECASE))
     await part.first.wait_for()
     found = frame.get_by_role("option", name=wanted, exact=True)
     if not await bounded(found.count(), "options"):

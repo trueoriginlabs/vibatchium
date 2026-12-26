@@ -339,6 +339,79 @@ async def test_other_spellings_of_internal_addresses_are_refused(daemon, curl, h
     assert curl.asked == []
 
 
+@pytest.mark.parametrize("address", [
+    "http:///127.0.0.1:8000/", "http:///localhost/", "http:////127.0.0.1/", "http://", "http:///", "http://:80/",
+    "http://\\127.0.0.1/", "http://x.test\\@127.0.0.1/", "http://a@x.test@127.0.0.1/", "http://x.test\t@127.0.0.1/",
+    "http://x.test /", "http://[::1/", "http://x.test:8 0/", "http://x\n.test/"])
+@pytest.mark.parametrize("proxied", [{}, {"proxy": "http://p.test:80"}])
+async def test_an_address_without_a_clear_host_is_refused(daemon, curl, address, proxied):
+    out = await daemon.do("fetch", url=address, cookies=False, user_agent="x", **proxied)
+    assert out["ok"] is False and "https://example.com" in out["error"]
+    if not proxied:         # and as the proxy
+        out = await daemon.do("fetch", url="http://x.test/", cookies=False, user_agent="x", proxy=address)
+        assert out["ok"] is False and "proxy" in out["error"]
+    assert curl.asked == []
+
+
+async def test_a_provider_without_a_host_in_its_address_still_works(daemon, curl):
+    out = await daemon.do("fetch", url="http://x.test/", cookies=False, user_agent="x",
+                          proxy="iproyal://al:pw@/?country=us")
+    assert out["ok"] and "@geo.iproyal.com:" in curl.asked[0][1]["https"], out
+
+
+def _name(text):
+    return "xn--" + text.encode("punycode").decode() + ".evil.test"
+
+
+@pytest.mark.parametrize("host, asked", [
+    ("faß.evil.test", _name("faß")), ("faß.evil.test", "fass.evil.test"), ("FAẞ.evil.test", _name("faß")),
+    ("fa%C3%9F.evil.test", _name("faß")), ("ẞß.evil.test", _name("ssß")), ("ος.evil.test", _name("ος")),
+    ("ΟΣ.evil.test", _name("οσ")), ("ab\u200cc.evil.test", _name("ab\u200cc")),
+    ("क्\u200dष.evil.test", _name("क्\u200dष"))])
+async def test_each_name_that_curl_may_ask_for_is_looked_up(daemon, curl, monkeypatch, host, asked):
+    """The standards for host names differ: faß is fass in the old one, xn--fa-hia in the new one."""
+    monkeypatch.setattr(socket, "getaddrinfo",
+                        lambda h, *a, **k: [(2, 1, 6, "", ("127.0.0.1" if h == asked else "93.184.216.34", 0))])
+    out = await daemon.do("fetch", url=f"http://{host}/", cookies=False, user_agent="x")
+    assert out["ok"] is False and "SSRF guard" in out["error"]
+    assert curl.asked == []
+
+
+def test_curl_asks_for_a_name_that_was_checked():
+    """The real curl_cffi, with a proxy on this machine that says which host it was asked for."""
+    import http.server
+    import threading
+    from urllib.parse import urlsplit
+    requests = pytest.importorskip("curl_cffi.requests")
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(urlsplit(self.path).hostname.encode())
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    via, session = f"http://127.0.0.1:{srv.server_port}", requests.Session(trust_env=False)
+    try:
+        for host in ("faß.test", "FAẞ.test", "ẞß.test", "ΟΣ.test", "ος.test", "क्\u200dष.test", "a\u200db.test",
+                     "münchen.test", "Ꭰa.test", "ᾼ.test", "fa%C3%9F.test", "１２.test", "\U0001fbf1.test", "a_b.test",
+                     "نامه\u200cای.test", "👩\u200d💻.test"):
+            url = f"http://{host}/"
+            r = session.get(url, proxies={"http": via}, timeout=5)
+            assert r.text in fetch._names(fetch.host_to_check(url)), (host, r.text)
+    finally:
+        session.close()
+        srv.shutdown()
+
+
+def test_a_name_with_letters_newer_than_this_python_is_refused(monkeypatch):
+    monkeypatch.setattr(fetch.unicodedata, "category", lambda c: "Cn" if c == "\U0001fbf1" else "Ll")
+    assert fetch.names_this_network("\U0001fbf1.test") and not fetch.names_this_network("é.test")
+
+
 @pytest.mark.parametrize("host", ["münchen.de", "例え.jp", "\U0001f600.example", "_dmarc.x.test", "x.test.",
                                   "[2606:4700::1111]", "93.184.216.34", "xn--mnchen-3ya.de"])
 async def test_other_names_pass_and_are_asked_for_as_given(daemon, curl, host):

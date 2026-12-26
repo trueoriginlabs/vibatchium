@@ -13,7 +13,7 @@ deleted that folder, logins included. vb now refuses that. The error names the p
 
 ### security: saved logins could end up in the wrong place
 
-- **`vb storage export --path` left the file readable for other users of the machine.** It holds
+- **`vb storage export -o FILE` left the file readable for other users of the machine.** It holds
   all logins of the session. The file is now for its owner only (0600). Check older export files.
 - **`vb storage restore` could write a saved login into another site.** It took an open page at
   `https://site.com.evil.net` for `https://site.com`. It now compares scheme, host and port at the
@@ -24,7 +24,9 @@ deleted that folder, logins included. vb now refuses that. The error names the p
 - A saved site that didn't load ended the command, and the sites after it were not restored. Each
   site now has 15 seconds to load, and `failed` in the answer names those that could not be
   restored in full, with the reason. If that is all of them and nothing was written, the command
-  fails. The addresses in the file are checked before the first cookie is set.
+  fails. The addresses in the file are checked before the first cookie is set. Limit: with many
+  sites that don't load, this takes longer than the 120 seconds that `vb` waits for an answer. vb
+  still goes on restoring in the background.
 
 ### security: with a proxy, `vb fetch` and `vb search` still looked names up themselves
 
@@ -36,8 +38,12 @@ address. The name of the proxy given with `--proxy` is still looked up here. A p
 
 ### security: `vb fetch` took other spellings of internal addresses
 
-`http://%31%32%37.0.0.1`, or digits and letters from other parts of Unicode, passed the check and
-reached this machine. The check now reads a host name the way the request does.
+`http://%31%32%37.0.0.1`, digits and letters from other parts of Unicode, and `http:///127.0.0.1`
+passed the check and reached this machine. The check now looks at each name that the request may
+use. Where the standards differ, as for `ß`, that is more than one. An address without a host, or
+with one that programs read in different ways, is refused, also for `--proxy`: `http:///x`, a
+backslash or a space in the host, two `@`. Limits: only the address you give is checked, not where
+a redirect leads, and a name can point to another machine by the time of the request.
 
 ### fix: a proxy login with `%2F` or other escaped characters didn't work
 
@@ -80,8 +86,8 @@ included. vb now accepts only `http` and `https` addresses with a host.
   and has no page title, footer or text field in it, or an iframe that speaks of them. "Accept
   all", "Reject all" and similar still count anywhere. Limits: the page's own button in a dialog,
   in a bar that sticks to the screen, or in a small box that mentions one of these words (say, a
-  newsletter checkbox) still passes for one in a banner. A newsletter form that is part of the
-  page is left alone.
+  newsletter checkbox) still passes for one in a banner. So does the button of the page's own
+  newsletter form, if the box right around it is named like `newsletter__actions`.
 - **Refs like `@e3` of another tab** were looked up in the active one, for example after a popup
   had closed or after `page switch`. They now end in an error that says to run `map` again.
 - **A frame chosen with `vb frame`** stayed in use after a change to another tab. It now counts
@@ -95,11 +101,16 @@ included. vb now accepts only `http` and `https` addresses with a host.
 - **After a crash of the page,** `text`, `extract` and other reads were repeated on a blank tab and
   returned nothing, as success. vb now repeats only `go`. Every other command gets an error that
   says the page is gone, and so does each one after it that needs a page, until you open one.
+  Limit: a `vb wait` command that is the first to meet a crashed page gives the browser's own error
+  or a timeout, and `wait load` and `wait url` can even succeed. The command after it says it.
+- **A crash could look like a hang** for a minute or more, on Linux systems that save a copy of a
+  crashed program, as `systemd-coredump` does. Such a copy also holds what the page had in memory,
+  logins included. The Chrome that vb starts no longer leaves one.
 - **When a tab closed during a command,** such as a popup, a read could return the page behind it.
   You now get an error that names the tab that closed.
 - **`extract` ran boxes together:** a price of $19 next to 99 reviews could become "$1999 reviews".
-  Text in a box of its own, and text after a table, now starts on a new line; in a table cell, a
-  heading or a link, there is a space instead. Boxes in a code block are lines.
+  Text in a box of its own, and text after a table or list, now starts on a new line; in a table
+  cell, a heading or a link, there is a space instead. Boxes in a code block are lines.
 - **Downloads were caught only in the first session** after a start of the daemon, and only in one
   tab. `download arm` now covers all tabs of its session, also new ones and after a relaunch.
   `download save` gives up waiting after 100 seconds; the download goes on in the background.

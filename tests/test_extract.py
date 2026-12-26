@@ -292,6 +292,14 @@ def test_screenshot_short_page_no_height_signal(tmp_path):
     ("<a href=/p><b><div>x</div></b><div>y</div></a>", "[**x** y](/p)"),
     ("<div>a</div><i><b><div>x</div></b></i>", "a\n***x***"),
     ("one<b> two</b> three", "one** two** three"),
+    *[(f"Price<{t}>$19</{t}>99", "Price\n$19\n99") for t in ("legend", "center", "hgroup", "search", "menu", "dl",
+                                                             "dialog open")],
+    ("<ul><li>a<ul><li>b</li></ul>c</li></ul>", "- a\n  - b\nc"),
+    # In a cell, a heading or a table inside it ends, but the cell goes on.
+    ("<table><tr><td><h3>a</h3><div>b</div><div>c</div></td></tr></table>", "|\n\n### a\n\nb c"),
+    ("<table><tr><td>a<table><tr><td>in</td></tr></table><div>b</div><div>c</div></td></tr></table>",
+     "| a\n | in b c"),
+    ("<h2>One</h2><div>a</div><div>b</div>", "## One\n\na\nb"),
 ])
 def test_boxes_start_on_a_line_of_their_own(html, md):
     assert html_to_markdown(html) == md

@@ -1058,8 +1058,17 @@ def register_extra(daemon) -> None:
         # legitimate proxy on a private LAN stays reachable deliberately.
         from urllib.parse import urlsplit as _us
         if not args.get("allow_internal"):
-            phost = _us(purl if "://" in purl else "http://" + purl).hostname
             from .. import fetch as _fmod
+            full = purl if "://" in purl else "http://" + purl
+            try:
+                named = _us(full).hostname
+            except ValueError:
+                named = full
+            # Without a host, `parse` below refuses it or takes the provider's own.
+            try:
+                phost = _fmod.host_to_check(full) if named else None
+            except ValueError as e:
+                raise ValueError(f"{verb} can't use this `proxy`: {e}") from None
             if phost and await _fmod.looks_internal(phost):
                 raise ValueError(
                     f"{verb} refuses an internal/loopback/link-local proxy "
@@ -1105,15 +1114,14 @@ def register_extra(daemon) -> None:
         # host's internal network for free. NOTE: validates the INITIAL target
         # only; a public URL that redirects to an internal host is not re-checked
         # (set allow_redirects=false to be strict).
-        from urllib.parse import urlsplit as _urlsplit
         from ..proxy import load_session_proxy, parse as _proxy_parse
         # An unreadable proxy is an error: a direct request would show the real address.
         saved_proxy = (load_session_proxy(s.profile_dir) if not args.get("proxy")
                        and getattr(s, "profile_dir", None) is not None else None)
         if not args.get("allow_internal"):
-            host = _urlsplit(url).hostname
-            if host and (_f.names_this_network(host) if args.get("proxy") or saved_proxy
-                         else await _f.looks_internal(host)):
+            host = _f.host_to_check(url)
+            if (_f.names_this_network(host) if args.get("proxy") or saved_proxy
+                    else await _f.looks_internal(host)):
                 raise ValueError(
                     f"fetch refuses an internal/loopback/link-local target ({host}) "
                     "— SSRF guard; pass allow_internal=true to override"

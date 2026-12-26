@@ -3,7 +3,9 @@ tabs, frames, a page lost to a crash, downloads."""
 from __future__ import annotations
 
 import asyncio
+import html
 import http.server
+import os
 import threading
 import time
 import types
@@ -19,7 +21,7 @@ o.onclick=()=>{got.textContent=o.textContent;l.hidden=true}</script>"""
 
 
 def _options(*names):
-    return DROPDOWN % "".join(f"<div role=option>{n}</div>" for n in names)
+    return DROPDOWN % "".join(f"<div role=option>{html.escape(n)}</div>" for n in names)
 
 
 def _app(inside, attrs=""):
@@ -42,6 +44,7 @@ NO_BANNER = {
 }
 
 HITS = []           # what the site was asked for
+SIGNS = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
 _BUTTON = """<button onclick="n.textContent='gone'">OK</button>"""
 # Real banners with something in them that also marks a page.
@@ -62,6 +65,8 @@ PAGES = {
 <script>addEventListener('keydown',e=>{if(e.key=='Escape')l.hidden=true})
 for (const o of document.querySelectorAll('[role=option]'))
 o.onclick=()=>{got.textContent=o.textContent;l.hidden=true}</script>""",
+    "/signs": _options("N/A", "Male/Female", "America/New_York", "10/2026", *[f"a{c}z" for c in SIGNS],
+                       *[f"{c}start" for c in SIGNS]),
     "/late": _options("Arkansas") + """<script>b.addEventListener('click',()=>setTimeout(()=>{
 const o=document.createElement('div');o.role='option';o.textContent='Kansas';l.append(o);
 o.onclick=()=>{got.textContent='Kansas'}},400))</script>""",
@@ -113,7 +118,7 @@ def site():
                 return
             self.send_header("Content-Type", "text/html")
             self.end_headers()
-            self.wfile.write(PAGES.get(self.path, "").encode())
+            self.wfile.write(PAGES.get(self.path.partition("?")[0], "").encode())
 
         def log_message(self, *a):
             pass
@@ -180,6 +185,15 @@ async def test_select_takes_no_part_from_the_middle_of_a_word(asked):
         await handlers._custom_option(Frame(), asked)
     assert not any(names[0].search(o) for o in ("Arkansas", "Female", "Томск", "Région"))
     assert names[0].search(f"New {asked} (x)")
+
+
+@pytest.mark.parametrize("signs", [SIGNS[:16], SIGNS[16:]])
+def test_select_takes_names_with_any_sign_in_them(tab, signs):
+    tab.go("/signs")
+    for asked, got in [("N/A",) * 2, ("n/a", "N/A"), ("Male/Fem", "Male/Female"), ("New_York", "America/New_York"),
+                       ("10/2026",) * 2, *[(f"a{c}z",) * 2 for c in signs], *[(f"A{c}Z", f"a{c}z") for c in signs],
+                       *[(f"{c}star", f"{c}start") for c in signs]]:
+        assert tab("select", target="#b", label=asked, timeout_ms=3000)["selected"] == [got], asked
 
 
 def test_select_waits_for_an_option_that_is_drawn_late(tab):
@@ -417,6 +431,19 @@ async def _crash(entry):
     await asyncio.wait_for(crashed.wait(), 10)
 
 
+@pytest.mark.skipif(not os.path.exists("/proc/self/limits"), reason="needs /proc")
+def test_a_crashed_page_leaves_no_dump(site, monkeypatch):
+    """Until the system has saved one, Chrome keeps the crash to itself, and vb seems to hang."""
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+
+    async def steps(do, entry):
+        chrome = os.readlink(entry.profile_dir / "SingletonLock").rpartition("-")[2]
+        with open(f"/proc/{chrome}/limits") as f:
+            [line] = [x for x in f if x.startswith("Max core file size")]
+        assert line.split()[4] == "1", line
+    _in_a_daemon(site, steps)
+
+
 def _is_lost(out, *words):
     return (out["ok"] is False and out["recovered"] is True and "Open it again with" in out["error"]
             and all(w in out["error"] for w in words))
@@ -458,7 +485,7 @@ def test_another_tab_can_be_used_after_a_crash_and_a_key_is_not_repeated(site, m
         await do("go", path="/other")
         await do("page_new")
         await do("go", path="/framed?token=s3cret")
-        await do("frame", name="inner")
+        assert (await do("frame", name="inner"))["ok"]
         await _crash(entry)
         out = await do("text")
         assert _is_lost(out, "http://127.0.0.1", "go URL") and "s3cret" not in out["error"], out
