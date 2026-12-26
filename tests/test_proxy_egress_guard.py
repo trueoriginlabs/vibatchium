@@ -51,3 +51,12 @@ def test_both_curl_lanes_declare_proxy_redaction():
     from vibatchium.daemon.server import _REDACTED_ARG_FIELDS
     assert "proxy" in _REDACTED_ARG_FIELDS["fetch"]
     assert "proxy" in _REDACTED_ARG_FIELDS["search"]
+
+
+def test_no_curl_lane_reads_proxy_settings_from_the_environment():
+    """`NO_PROXY` made curl skip a proxy that was asked for; tests/test_fetch.py shows it."""
+    import inspect
+
+    from vibatchium.daemon import handlers_extra
+    src = inspect.getsource(handlers_extra)
+    assert src.count("_cc.AsyncSession(") == src.count("_cc.AsyncSession(trust_env=False)") == 2

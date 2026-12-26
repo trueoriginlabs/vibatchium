@@ -6,6 +6,42 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+### fix: a saved login could be deleted or cut off by accident
+
+- **`start --ephemeral` on a saved profile is refused.** It used to delete the profile, logins
+  included, when the session closed, even when another client held a lease on the session. A
+  running session can't be turned into a throwaway any more either.
+- **SDK: `vb.session(name="work")` keeps the profile.** It used to delete it at the end. Only a
+  session without a name is a throwaway now, unless you pass `ephemeral=True`. The end of the
+  block closes and deletes only a session that this call started.
+- **`session delete`, `session prune` and `clean` leave a profile alone that a Chrome has open,**
+  for example in a `vb show` window. `clean` also removed that Chrome's lock, so a second Chrome
+  could open the same profile.
+- **`vb show --close NAME` and `vb login --close NAME` close only their own window.** Without
+  one, they used to kill the Chrome of a running session with that name.
+- **BREAKING: agents don't get `clean`, `session_close_all`, `session_delete` and
+  `profile_delete` by default,** because these reach other agents' sessions and saved logins.
+  They moved from the `session` bucket to a new one: `--caps lean,cleanup`. The CLI has them as
+  before.
+
+- **Deleting a session right after `session new` no longer leaves a Chrome running** that nobody
+  knows of. vb now waits until that Chrome has started and closes it.
+
+A throwaway profile that an older vb left behind after a crash counts as saved. Delete it once
+with `vb session delete NAME`.
+
+### security: `vb fetch` sent cookies to subdomains that the browser wouldn't
+
+A cookie that a site sets for one exact host also went to that host's subdomains. `vb fetch` now
+follows the browser's rule. After a redirect, it sends only those of the first address's cookies
+that also fit the new address, by host, path and `Secure` flag.
+
+### security: `vb fetch --proxy` could go out directly
+
+If the daemon was started with `NO_PROXY` set and the address matched it, `vb fetch` and
+`vb search` skipped the proxy and showed your real address. This also applied to a proxy saved
+for the session. They no longer read proxy settings from the environment.
+
 ### fix: a login was lost each time the session closed
 
 Many sites keep a login in a cookie without an expiry date. Chrome deletes those cookies when

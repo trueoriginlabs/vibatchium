@@ -144,13 +144,16 @@ class Session:
 
 
 @contextmanager
-def session(ephemeral: bool = True, *, name: str | None = None,
+def session(ephemeral: bool | None = None, *, name: str | None = None,
             headless: bool = True, backend: str | None = None,
             call: Callable[..., Any] | None = None) -> Iterator[Session]:
-    """Open a session, yield a `Session`, and GUARANTEE teardown on exit.
+    """Open a session, yield a `Session`, and close it again on exit.
 
-    The default is an ephemeral throwaway: created, used, then closed and its
-    profile dir removed — on normal exit AND on exception. The ephemeral path
+    Without a `name` it is a throwaway: created, used, then closed and its
+    profile dir removed — on normal exit AND on exception. With a `name` the
+    profile is kept, unless you pass `ephemeral=True`, which the daemon refuses
+    for a saved profile. A session that was already running is left running.
+    The ephemeral path
     calls `start{ephemeral:true}` DIRECTLY rather than `session_new` first,
     because `session_new` defaults `prewarm=True` and would spawn a second,
     redundant warm Chrome.
@@ -169,30 +172,35 @@ def session(ephemeral: bool = True, *, name: str | None = None,
         from .daemon.paths import validate_name
         validate_name(name, kind="session name")
     sname = name or f"sdk_{uuid.uuid4().hex[:8]}"
+    if ephemeral is None:
+        ephemeral = name is None
+    ours = False        # did this call start it? Only then may the end close it
     try:
         if ephemeral:
             args: dict[str, Any] = {"ephemeral": True, "headless": headless}
             if backend:
                 args["backend"] = backend
             # Direct start — NO session_new, so no prewarm Chrome (the correction).
-            _call("start", args, session=sname)
+            started = _call("start", args, session=sname)
         else:
             _call("session_new", {"name": sname, "prewarm": False})
             args = {"headless": headless}
             if backend:
                 args["backend"] = backend
-            _call("start", args, session=sname)
+            started = _call("start", args, session=sname)
+        ours = not (started or {}).get("already_started")
         yield Session(_call, sname, ephemeral=ephemeral)
     finally:
         # Close stops Chrome; for an ephemeral session the registry also rmtree's
         # the profile dir. Both are best-effort so teardown can never mask the
         # body's own exception. The extra delete on the ephemeral path is a
         # belt-and-suspenders guarantee of no on-disk leak.
-        try:
-            _call("session_close", {"name": sname})
-        except Exception:  # noqa: BLE001
-            pass
-        if ephemeral:
+        if ours:
+            try:
+                _call("session_close", {"name": sname})
+            except Exception:  # noqa: BLE001
+                pass
+        if ours and ephemeral:
             try:
                 _call("session_delete", {"name": sname})
             except Exception:  # noqa: BLE001
@@ -373,7 +381,7 @@ class IsolatedDaemon:
         return _client.call_on(self._sock_path, cmd, args, session=session,
                                timeout=timeout)
 
-    def session(self, ephemeral: bool = True, **kw: Any):
+    def session(self, ephemeral: bool | None = None, **kw: Any):
         """Open a guaranteed-teardown session on THIS daemon."""
         return session(ephemeral=ephemeral, call=self.call, **kw)
 

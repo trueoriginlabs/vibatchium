@@ -328,38 +328,41 @@ def proxy_cfg_to_curl(cfg: dict | None) -> dict | None:
     return {"http": url, "https": url}
 
 
-def cookies_for_url(cookies: list[dict], url: str) -> dict:
-    """Filter a Playwright ``context.cookies()`` list down to the cookies that
-    apply to ``url`` and collapse to a ``{name: value}`` dict for curl_cffi.
+def cookies_for_url(cookies: list[dict], url: str):
+    """The cookies of a Playwright ``context.cookies()`` list that apply to ``url``, as a
+    curl_cffi jar. Each keeps the host, path and Secure flag it was set with, so a redirect
+    gets only those the browser would send there. (Falsy when empty. A daemon that was
+    started before an update passes the result on as it is.)
 
-    Domain matching is eTLD-conservative: a cookie domain with no dot (e.g. a
-    bare TLD) only matches that exact host — never a suffix — so a malformed
-    ``.com`` cookie can't leak across an entire TLD. Honors path-prefix and the
+    Like the browser: a cookie whose domain starts with a dot was set for a whole
+    domain and goes to its subdomains too; any other goes only to the exact host that
+    set it. A domain with a single label (``.com``) never matches a suffix, so a
+    malformed cookie can't leak across an entire TLD. Honors path-prefix and the
     Secure attribute (a Secure cookie is dropped for an ``http://`` URL).
     """
     u = urlsplit(url)
     host = (u.hostname or "").lower()
     scheme = (u.scheme or "").lower()
     path = u.path or "/"
-    out: dict[str, str] = {}
+    from curl_cffi.requests import Cookies
+    jar = Cookies()
     for c in cookies:
-        dom = (c.get("domain") or "").lower().lstrip(".")
+        raw = (c.get("domain") or "").lower()
+        dom = raw.lstrip(".")
         if not dom:
             continue
-        if "." in dom:
-            if not (host == dom or host.endswith("." + dom)):
-                continue
-        elif host != dom:                       # bare label → exact host only
+        whole_domain = raw.startswith(".") and "." in dom
+        if host != dom and not (whole_domain and host.endswith("." + dom)):
             continue
         cpath = c.get("path") or "/"
         if not (path == cpath or path.startswith(cpath.rstrip("/") + "/") or cpath == "/"):
             continue
         if c.get("secure") and scheme != "https":
             continue
-        name = c.get("name")
-        if name:
-            out[name] = c.get("value", "")
-    return out
+        if c.get("name"):
+            jar.set(c["name"], c.get("value", ""), path=cpath, secure=bool(c.get("secure")),
+                    domain=raw if whole_domain else "")     # "": the requested host only
+    return jar
 
 
 def _ip_is_internal(ip: ipaddress._BaseAddress) -> bool:

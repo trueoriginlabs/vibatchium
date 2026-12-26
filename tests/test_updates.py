@@ -346,7 +346,7 @@ def test_line_breaks_never_reach_curl():
         with pytest.raises(ValueError, match="line break"):
             refuse_line_breaks("fetch", method, headers)
     src = (ROOT / "vibatchium/daemon/handlers_extra.py").read_text()
-    assert src.count("_f.refuse_line_breaks(") == src.count("_cc.AsyncSession()")
+    assert src.count("_f.refuse_line_breaks(") == src.count("_cc.AsyncSession(")
 
 
 def test_an_empty_text_clears_a_field(vb, monkeypatch):

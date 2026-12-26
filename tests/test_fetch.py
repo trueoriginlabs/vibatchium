@@ -229,33 +229,90 @@ def test_proxy_cfg_none_returns_none():
 # ─── cookies_for_url ──────────────────────────────────────────────────────
 _COOKIES = [
     {"name": "sess", "value": "v1", "domain": ".ex.com", "path": "/", "secure": True},
-    {"name": "scoped", "value": "v2", "domain": "ex.com", "path": "/app", "secure": False},
+    {"name": "scoped", "value": "v2", "domain": ".ex.com", "path": "/app", "secure": False},
+    {"name": "host", "value": "v3", "domain": "ex.com", "path": "/", "secure": False},
     {"name": "evil", "value": "x", "domain": "evil.com", "path": "/"},
     {"name": "tld", "value": "x", "domain": "com", "path": "/"},
+    {"name": "tld2", "value": "x", "domain": ".com", "path": "/"},
 ]
 
 
-def test_cookies_domain_suffix_match_https():
-    out = fetch.cookies_for_url(_COOKIES, "https://www.ex.com/app/x")
-    assert out == {"sess": "v1", "scoped": "v2"}
+def _sent(url):
+    pytest.importorskip("curl_cffi.requests")
+    return set(fetch.cookies_for_url(_COOKIES, url))
+
+
+def test_a_domain_cookie_goes_to_subdomains_and_a_host_cookie_does_not():
+    assert _sent("https://www.ex.com/app/x") == {"sess", "scoped"}
+    assert _sent("https://ex.com/app/x") == {"sess", "scoped", "host"}
 
 
 def test_cookies_secure_dropped_for_http():
-    out = fetch.cookies_for_url(_COOKIES, "http://www.ex.com/app/x")
-    assert "sess" not in out          # Secure cookie excluded over http
-    assert out.get("scoped") == "v2"
+    assert _sent("http://www.ex.com/app/x") == {"scoped"}
 
 
 def test_cookies_path_prefix_filters():
-    out = fetch.cookies_for_url(_COOKIES, "https://ex.com/")
-    assert "scoped" not in out        # /app cookie not sent to /
-    assert out.get("sess") == "v1"
+    assert _sent("https://ex.com/") == {"sess", "host"}     # /app cookie not sent to /
 
 
 def test_cookies_bare_tld_does_not_leak_across_tld():
     # a malformed bare-label "com" cookie must NOT match arbitrary .com hosts
-    assert "tld" not in fetch.cookies_for_url(_COOKIES, "https://anything.com/")
-    assert "evil" not in fetch.cookies_for_url(_COOKIES, "https://www.ex.com/")
+    assert _sent("https://anything.com/") == set()
+    assert not fetch.cookies_for_url(_COOKIES, "https://anything.com/")
+
+
+@pytest.fixture
+def echo():
+    """A server that answers with what it was sent; /to?URL redirects there."""
+    import http.server
+    import threading
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if "/to?" in self.path:
+                self.send_response(302)
+                self.send_header("Location", self.path.split("?", 1)[1])
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(f"{self.path} {self.headers.get('Cookie')}".encode())
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv.server_port
+    srv.shutdown()
+
+
+def test_a_redirect_gets_only_the_cookies_of_the_new_address(echo):
+    cc = pytest.importorskip("curl_cffi.requests")
+    cookies = [{"name": "whole", "value": "1", "domain": ".ex.localhost", "path": "/"},
+               {"name": "host", "value": "2", "domain": "ex.localhost", "path": "/"},
+               {"name": "scoped", "value": "3", "domain": ".ex.localhost", "path": "/to"}]
+
+    def get(start, end):
+        url = f"http://ex.localhost:{echo}{start}?http://{end}:{echo}/x"
+        return cc.get(url, cookies=fetch.cookies_for_url(cookies, url)).text
+    assert get("/to", "sub.ex.localhost") == "/x whole=1"
+    assert get("/to", "other.localhost") == "/x None"
+    assert set(get("/to", "ex.localhost").replace(";", "").split()[1:]) == {"whole=1", "host=2"}
+
+
+async def test_no_proxy_in_the_environment_does_not_bypass_an_explicit_proxy(echo, monkeypatch):
+    pytest.importorskip("curl_cffi.requests")
+    from vibatchium.daemon.server import Daemon
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setenv("no_proxy", "*")
+    d = Daemon()
+    out = await d._handlers["fetch"](d, {
+        "url": "http://127.0.0.1:9/page", "proxy": f"http://127.0.0.1:{echo}",
+        "cookies": False, "allow_internal": True})
+    # A proxy is asked for the whole address. Port 9 itself has nobody listening.
+    assert out["body"].startswith("http://127.0.0.1:9/page")
 
 
 # ─── truncate_body ────────────────────────────────────────────────────────

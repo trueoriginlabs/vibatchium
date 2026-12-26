@@ -372,11 +372,11 @@ def test_clean_apply_json_requires_yes(local_server):
             pass
 
 
-def test_clean_is_in_session_cap_bucket():
-    """`clean` must be reachable under the `session` cap (so cap-gated REST
+def test_clean_is_in_cleanup_cap_bucket():
+    """`clean` must be reachable under the `cleanup` cap (so cap-gated REST
     can use it) and denied otherwise."""
     from vibatchium.caps import verb_in_caps, resolve_caps
-    assert verb_in_caps("clean", resolve_caps("session"))
+    assert verb_in_caps("clean", resolve_caps("cleanup"))
     assert not verb_in_caps("clean", resolve_caps("nav"))
 
 

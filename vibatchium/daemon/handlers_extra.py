@@ -1219,7 +1219,7 @@ def register_extra(daemon) -> None:
             kw["data"] = args["data"]
 
         t0 = time.monotonic()
-        async with _cc.AsyncSession() as sess:
+        async with _cc.AsyncSession(trust_env=False) as sess:
             try:
                 resp = await sess.request(method, url, **kw)
             except Exception as e:  # noqa: BLE001
@@ -1315,7 +1315,7 @@ def register_extra(daemon) -> None:
         # without a network. A per-engine failure is data, not an exception:
         # returning it lets the ladder advance instead of aborting the request.
         t0 = time.monotonic()
-        async with _cc.AsyncSession() as sess:
+        async with _cc.AsyncSession(trust_env=False) as sess:
             async def _get(url):
                 try:
                     resp = await sess.get(

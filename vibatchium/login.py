@@ -352,6 +352,17 @@ def _kill_singleton_owner(profile_dir: str | os.PathLike, *,
     return True
 
 
+def _started_by(profile_dir: Path, runtime_dir: Path) -> bool:
+    """Was the Chrome that has this profile open started by the daemon in `runtime_dir`?
+    It inherits that daemon's environment."""
+    try:
+        pid = parse_singleton_pid(os.readlink(profile_dir / "SingletonLock"))
+        env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    return f"XDG_RUNTIME_DIR={runtime_dir}".encode() in env
+
+
 def close_login(name: str, *,
                 base_env: Mapping[str, str] | None = None,
                 wait: float = 20.0) -> dict[str, Any]:
@@ -385,8 +396,14 @@ def close_login(name: str, *,
     deadline = time.time() + wait
     while time.time() < deadline and _sock_alive(sock, timeout=1.0):
         time.sleep(0.2)
-    # 3. Backstop: a Chrome that survived still owns the profile lock.
-    killed = _kill_singleton_owner(PROFILES_DIR / name)
+    # 3. Backstop: a Chrome that survived still owns the profile lock. Only the one from
+    #    this window: the profile may be open in a running bot's session instead.
+    profile = PROFILES_DIR / name
+    out = {"session": name, "closed": closed, "runtime_dir": str(rt), "orphan_killed": False}
+    if _started_by(profile, rt):
+        out["orphan_killed"] = _kill_singleton_owner(profile)
+    elif chrome_running(profile):
+        out["note"] = (f"{name!r} is still open in another vb session, not in a window of "
+                       f"this command. To close it: `vb session close {name}`")
     shutil.rmtree(rt, ignore_errors=True)
-    return {"session": name, "closed": closed, "runtime_dir": str(rt),
-            "orphan_killed": killed}
+    return out

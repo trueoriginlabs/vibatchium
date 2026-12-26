@@ -29,7 +29,7 @@ from .paths import (
 )
 from .registry import (current_session_ctx, get_explore_queue_s,
                        get_explore_timeout_s, get_max_ephemeral,
-                       SessionLimitError,
+                       refuse_throwaway, SessionLimitError,
                        session_explicit_ctx)
 
 
@@ -597,20 +597,8 @@ def register_all(daemon) -> None:
 
         if d.registry.has(name):
             entry = d.registry.get(name)
-            # Allow `start --ephemeral` to mark an already-running session for
-            # cleanup-on-close — but a persistent→ephemeral reclassification must
-            # respect the ephemeral budget. Otherwise the flip lowers
-            # count_persistent() without closing a Chrome, and a later persistent
-            # start would push total live Chromes past MAX_SESSIONS+MAX_EPHEMERAL.
             if want_ephemeral and not entry.ephemeral:
-                if d.registry.count_ephemeral() >= get_max_ephemeral():
-                    log.warning("session refused name=%s reason=ephemeral-cap "
-                                "cap=%d running=%d (reclassify)", name,
-                                get_max_ephemeral(), d.registry.count_ephemeral())
-                    raise SessionLimitError(
-                        f"VIBATCHIUM_MAX_EPHEMERAL={get_max_ephemeral()} reached "
-                        f"— cannot reclassify {name!r} as ephemeral")
-                entry.ephemeral = True
+                refuse_throwaway(name)
             out = {"already_started": True, "mode": entry.session.mode,
                    "session": name, "profile": str(entry.profile_dir),
                    "ephemeral": entry.ephemeral,
@@ -1532,6 +1520,7 @@ def register_all(daemon) -> None:
         """
         import shutil as _shutil
         import time as _time
+        from ..login import chrome_running
         from .paths import CACHE_DIR, LOG_PATH, cache_mirror_dir
 
         apply = bool(args.get("apply"))
@@ -1544,7 +1533,9 @@ def register_all(daemon) -> None:
         # "in use" = running sessions PLUS pre-warming Chromes (not in the
         # registry's _entries but holding a live lock on their profile dir).
         # Both must be off-limits to lock removal AND profile pruning.
-        in_use = set(d.registry.list_running()) | d.registry.warming_names()
+        # So is a profile that another daemon has open, such as a `vb show` window.
+        in_use = (set(d.registry.list_running()) | d.registry.warming_names()
+                  | {n for n in list_session_names() if chrome_running(PROFILES_DIR / n)})
         protected = {DEFAULT_SESSION_NAME, active, *keep}
         cats: dict = {}
 

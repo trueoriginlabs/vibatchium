@@ -1,0 +1,228 @@
+"""A saved profile holds logins. Only an explicit delete may remove one."""
+from __future__ import annotations
+
+import asyncio
+import os
+import socket
+import subprocess
+import sys
+import threading
+import types
+
+import pytest
+
+import vibatchium as vb
+from vibatchium import caps, login
+from vibatchium.daemon import registry as R
+
+
+@pytest.fixture
+def reg(tmp_path, monkeypatch):
+    """A registry whose Chromes are stand-ins, with profiles under tmp_path."""
+    monkeypatch.setattr(R, "PROFILES_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(R, "session_dir", lambda name: tmp_path / "profiles" / name)
+
+    async def launch(self, name, *, profile_dir, **kw):
+        (profile_dir / "Default").mkdir(parents=True, exist_ok=True)
+        return types.SimpleNamespace(mode="launch", headless=True)
+
+    async def close(sess):
+        pass
+
+    monkeypatch.setattr(R.SessionRegistry, "_launch_for", launch)
+    monkeypatch.setattr("vibatchium.daemon.backends.close", close)
+    return R.SessionRegistry()
+
+
+def _chrome_has_it_open(profile):
+    """What Chrome leaves in a profile that it has open: here our own, living, pid."""
+    profile.mkdir(parents=True, exist_ok=True)
+    os.symlink(f"{socket.gethostname()}-{os.getpid()}", profile / "SingletonLock")
+
+
+# ─── start --ephemeral ──────────────────────────────────────────────────
+
+
+async def test_ephemeral_refuses_a_saved_profile(reg, tmp_path):
+    await reg.create("work")
+    await reg.close("work")
+    with pytest.raises(RuntimeError, match="'work' has a saved profile.*delete"):
+        await reg.create("work", ephemeral=True)
+    assert not reg.has("work") and (tmp_path / "profiles" / "work").exists()
+
+
+async def test_ephemeral_still_deletes_what_it_made(reg, tmp_path):
+    p = tmp_path / "profiles" / "tmp"
+    p.mkdir(parents=True)
+    (p / "persona.json").write_text("{}")       # set up before the first start
+    await reg.create("tmp", ephemeral=True)
+    await reg.close("tmp")
+    assert not p.exists()
+
+
+async def test_a_throwaway_left_by_a_crash_can_be_started_again(reg, tmp_path):
+    await reg.create("tmp", ephemeral=True)
+    reg._entries.clear()                        # the daemon died: nothing was deleted
+    await reg.create("tmp", ephemeral=True)
+    reg._entries.clear()
+    # Started without --ephemeral it becomes a saved profile.
+    await reg.create("tmp")
+    await reg.close("tmp")
+    with pytest.raises(RuntimeError, match="saved profile"):
+        await reg.create("tmp", ephemeral=True)
+
+
+async def test_a_running_session_cannot_be_turned_into_a_throwaway(reg, monkeypatch):
+    # Also the leased one of another client: `start` isn't held back by a lease.
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    from vibatchium.daemon.server import Daemon
+    d = Daemon()
+    d.registry = reg
+    entry = await reg.create("work")
+    out = await d.dispatch({"cmd": "start", "id": "1",
+                            "args": {"_session": "work", "ephemeral": True}})
+    assert out["ok"] is False and "saved profile" in out["error"]
+    assert entry.ephemeral is False
+
+
+# ─── the SDK ────────────────────────────────────────────────────────────
+
+
+def _recorder(start=None):
+    calls = []
+
+    def call(verb, args=None, session=None):
+        calls.append(verb)
+        if verb == "start":
+            calls.append(bool((args or {}).get("ephemeral")))
+            if isinstance(start, Exception):
+                raise start
+            return start or {}
+        return {}
+    return calls, call
+
+
+def test_sdk_keeps_a_session_that_has_a_name():
+    calls, call = _recorder()
+    with vb.session(name="work", call=call):
+        pass
+    assert calls == ["session_new", "start", False, "session_close"]
+
+
+def test_sdk_deletes_nothing_when_the_start_was_refused():
+    calls, call = _recorder(start=RuntimeError("saved profile"))
+    with pytest.raises(RuntimeError, match="saved profile"):
+        with vb.session(ephemeral=True, name="work", call=call):
+            pass
+    assert calls == ["start", True]
+
+
+@pytest.mark.parametrize("ephemeral", [None, True])
+def test_sdk_leaves_a_session_alone_that_was_already_running(ephemeral):
+    calls, call = _recorder(start={"already_started": True})
+    with vb.session(ephemeral, name="work", call=call):
+        pass
+    assert "session_close" not in calls and "session_delete" not in calls
+
+
+# ─── delete, prune and clean while another daemon has the profile open ───
+
+
+async def test_a_profile_open_in_a_show_window_is_not_deleted(reg, tmp_path):
+    p = tmp_path / "profiles" / "work"
+    _chrome_has_it_open(p)
+    with pytest.raises(RuntimeError, match="open in a Chrome"):
+        await reg.delete_profile_dir("work")
+    assert p.exists()
+
+
+def test_prune_skips_a_profile_open_in_a_show_window(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+
+    from vibatchium import cli
+    monkeypatch.setattr(cli, "PROFILES_DIR", tmp_path)
+    _chrome_has_it_open(tmp_path / "shown")
+    (tmp_path / "idle").mkdir()
+    deleted = []
+
+    def call(verb, args=None, **kw):
+        if verb == "session_list":
+            return {"active": "default", "sessions": [{"name": "shown"}, {"name": "idle"}]}
+        deleted.append(args["name"])
+    monkeypatch.setattr(cli, "call", call)
+    assert CliRunner().invoke(cli.cli, ["session", "prune", "--yes"], obj={}).exit_code == 0
+    assert deleted == ["idle"]
+
+
+async def test_clean_leaves_a_profile_open_in_a_show_window(tmp_path, monkeypatch):
+    from tests.test_wave8_bloat import _inprocess_daemon
+    d, profiles, _cache = _inprocess_daemon(tmp_path, monkeypatch)
+    p = profiles / "shown"
+    _chrome_has_it_open(p)
+    out = await d._handlers["clean"](d, {"apply": True, "older_than": 0, "cache": False,
+                                         "logs": False})
+    # Without its lock a second Chrome could open the same profile and damage it.
+    assert (p / "SingletonLock").is_symlink()
+    assert "shown" not in out["categories"]["profiles"]["names"]
+
+
+# ─── show --close ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("ours", [True, False])
+def test_show_close_stops_only_the_chrome_of_its_own_window(tmp_path, monkeypatch, ours):
+    monkeypatch.setattr(login, "PROFILES_DIR", tmp_path / "profiles")
+    base = {"XDG_RUNTIME_DIR": str(tmp_path)}
+    rt = login.login_runtime_dir(str(tmp_path), "bot") if ours else tmp_path
+    os.symlink(os.path.realpath(sys.executable), tmp_path / "chrome")      # for its process name
+    p = subprocess.Popen([tmp_path / "chrome", "-ISc", "import time; time.sleep(60)"],
+                         env={"XDG_RUNTIME_DIR": str(rt)})
+    try:
+        profile = tmp_path / "profiles" / "bot"
+        profile.mkdir(parents=True)
+        os.symlink(f"{socket.gethostname()}-{p.pid}", profile / "SingletonLock")
+        threading.Thread(target=p.wait, daemon=True).start()
+        out = login.close_login("bot", base_env=base, wait=0)
+        assert out["orphan_killed"] is ours
+        assert (p.poll() is not None) is ours
+        assert ("another" in out.get("note", "")) is not ours
+    finally:
+        p.kill()
+
+
+# ─── the default tools of an agent ──────────────────────────────────────
+
+
+@pytest.mark.parametrize("verb", ["clean", "session_close_all", "session_delete",
+                                  "profile_delete"])
+def test_an_agent_gets_no_tool_that_hits_other_sessions_by_default(verb):
+    for spec in ("lean", "min", "session"):
+        assert not caps.verb_in_caps(verb, caps.resolve_caps(spec))
+    assert caps.verb_in_caps(verb, caps.resolve_caps("lean,cleanup"))
+    assert caps.verb_in_caps(verb, caps.resolve_caps("full"))
+
+
+async def test_a_chrome_that_is_still_starting_is_closed_and_not_forgotten(reg, monkeypatch):
+    # `session_new` starts one ahead of time. Cancelling that halfway left a Chrome that
+    # nobody knew, with the profile open.
+    events = []
+
+    async def launch(*a, **kw):
+        events.append("starts")
+        await asyncio.sleep(0.2)
+        events.append("started")
+        return types.SimpleNamespace(profile_dir=a[1], headless=True)
+
+    async def close(sess):
+        events.append("closed")
+
+    async def driver(self):
+        return None
+    monkeypatch.setenv("VIBATCHIUM_WARM", "both")
+    monkeypatch.setattr("vibatchium.daemon.backends.launch", launch)
+    monkeypatch.setattr("vibatchium.daemon.backends.close", close)
+    monkeypatch.setattr(R.SessionRegistry, "_ensure_pw", driver)
+    reg.schedule_prewarm("brief", R.PROFILES_DIR / "brief", headless=True)
+    await asyncio.sleep(0.05)
+    assert await reg.cancel_prewarm("brief") is True
+    assert events == ["starts", "started", "closed"] and not reg._warm_sessions

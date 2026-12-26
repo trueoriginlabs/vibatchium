@@ -266,6 +266,30 @@ def _within_profiles_dir(path: Path) -> bool:
     return rp != base and base in rp.parents
 
 
+# In the profile of a throwaway session, from its first start on.
+_THROWAWAY = ".vb-throwaway"
+
+
+def refuse_throwaway(name: str) -> None:
+    raise RuntimeError(
+        f"session {name!r} has a saved profile, and `--ephemeral` would delete it, logins "
+        f"included, when the session closes. Use another name, or start it without "
+        f"--ephemeral. To delete it, run `vb session delete {name}`")
+
+
+def _claim_profile(name: str, profile_dir: Path, *, ephemeral: bool) -> None:
+    """Only a profile that began as a throwaway may be deleted when its session closes.
+    One that a crash left behind has the mark and can be used again. Starting it without
+    `ephemeral` makes it a saved one."""
+    mark = profile_dir / _THROWAWAY
+    if not ephemeral:
+        mark.unlink(missing_ok=True)
+    elif _within_profiles_dir(profile_dir) and not mark.exists():
+        if (profile_dir / "Default").exists():      # Chrome has used it
+            refuse_throwaway(name)
+        mark.touch(mode=0o600)
+
+
 def _keep_logins(profile_dir: Path) -> None:
     """Have Chrome keep the cookies without an expiry date: many logins are one.
 
@@ -602,11 +626,12 @@ class SessionRegistry:
         cancelled = False
         task = self._warm_tasks.pop(name, None)
         if task is not None and not task.done():
-            task.cancel()
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
-                pass
+            # Let the launch finish and close that Chrome below. Cancelling it halfway
+            # leaves a Chrome that nobody knows, with the profile open.
+            await asyncio.wait({task}, timeout=15)
+            if not task.done():
+                task.cancel()
+                await asyncio.wait({task}, timeout=5)
             cancelled = True
         sess = self._warm_sessions.pop(name, None)
         if sess is not None:
@@ -805,6 +830,7 @@ class SessionRegistry:
                 )
         pdir = profile_dir if profile_dir is not None else session_dir(name)
         pdir.mkdir(parents=True, exist_ok=True)
+        _claim_profile(name, pdir, ephemeral=ephemeral)
         from . import backends as _backends
         # Per-session proxy (proxy.json) + geo (geo.json). Loaded here so the
         # warm-claim guard can refuse a pre-warm that was launched WITHOUT these
@@ -1320,6 +1346,11 @@ class SessionRegistry:
         if name in self._warm_tasks or name in self._warm_sessions:
             await self.cancel_prewarm(name)
         pdir = PROFILES_DIR / name
+        from ..login import chrome_running
+        if chrome_running(pdir):    # a `vb show` window, or another daemon
+            raise RuntimeError(
+                f"the profile {name!r} is open in a Chrome that this daemon didn't start, "
+                f"for example a `vb show` window. Close that first")
         # Defence in depth for the rmtree below. Callers are supposed to hand us
         # a validated bare name, but a single gap upstream turns this into
         # arbitrary directory deletion — `PROFILES_DIR / "../../x"` resolves

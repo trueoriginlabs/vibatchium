@@ -17,6 +17,7 @@ import click
 from . import __version__, updates
 from .gone import GONE, USE_SECRET
 from .client import call, daemon_is_running, DaemonError, DaemonNotRunning
+from .daemon.paths import PROFILES_DIR
 
 
 def _emit(result, json_mode: bool, fallback_key: str | None = None):
@@ -783,6 +784,7 @@ def session_prune(ctx, pattern, older_than, keep_list, dry_run, assume_yes):
     while leaving anything used in the last week alone.
     """
     import time as _time
+    from .login import chrome_running
     cutoff_age = _parse_age_seconds(older_than) if older_than else None
     now = _time.time()
     res = call("session_list")
@@ -797,6 +799,9 @@ def session_prune(ctx, pattern, older_than, keep_list, dry_run, assume_yes):
             continue
         if entry.get("running"):
             continue  # never prune running sessions
+        if chrome_running(PROFILES_DIR / name):
+            click.echo(f"skip {name}: open in another window", err=True)
+            continue
         if pattern and pattern not in name:
             continue
         if cutoff_age is not None:
@@ -1020,7 +1025,10 @@ def _headed_window_cmd(ctx, name, url, close_, *, verb):
     user invoked, echoed back so the teardown hint matches what they typed."""
     from . import login as _login
     if close_:
-        _emit(_login.close_login(name), ctx.obj["json"], "session")
+        out = _login.close_login(name)
+        if out.get("note"):
+            click.echo(out["note"], err=True)
+        _emit(out, ctx.obj["json"], "session")
         return
     try:
         info = _login.run_login(name, url=url)
