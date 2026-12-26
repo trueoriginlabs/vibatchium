@@ -57,6 +57,8 @@ from .registry import (SessionEntry, SessionRegistry, current_session_ctx,
 log = logging.getLogger("vibatchium.server")
 
 
+MAX_REQUEST = 64 << 20      # one request, in bytes; asyncio's own limit is 64 KB
+
 # Wave 7.5e: fields that must be redacted from per-verb DEBUG logs.
 # Maps verb name → set of arg keys whose values should be replaced with
 # `<redacted>` before logging. Conservative — when in doubt, redact.
@@ -851,7 +853,17 @@ class Daemon:
 
     async def handle_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            line = await reader.readline()
+            try:
+                line = await reader.readuntil(b"\n")
+            except asyncio.IncompleteReadError as exc:
+                line = exc.partial
+            except asyncio.LimitOverrunError:       # read the rest, or the client can't send it
+                while (rest := await reader.read(1 << 16)) and b"\n" not in rest:
+                    pass
+                too_long = f"the request is too long (over {MAX_REQUEST >> 20 or 1} MB)"
+                writer.write((json.dumps({"id": "", "ok": False, "error": too_long}) + "\n").encode())
+                await writer.drain()
+                return
             if not line:
                 return
             try:
@@ -907,7 +919,8 @@ class Daemon:
     async def _bind_socket(self) -> None:
         """Listen on SOCK_PATH, remember the inode we created and write the
         pidfile. Called at startup, and by _check_paths when the path is lost."""
-        server = await asyncio.start_unix_server(self.handle_conn, path=str(SOCK_PATH))
+        server = await asyncio.start_unix_server(
+            self.handle_conn, path=str(SOCK_PATH), limit=MAX_REQUEST)
         os.chmod(SOCK_PATH, 0o600)
         self._sock_id = _path_id(SOCK_PATH)
         self._foreign_sock_id = None

@@ -21,6 +21,7 @@ handler imports ``curl_cffi`` lazily behind an ImportError guard.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import functools
 import ipaddress
@@ -315,6 +316,8 @@ def proxy_cfg_to_curl(cfg: dict | None) -> dict | None:
     server = cfg.get("server")
     if not server:
         return None
+    # With plain `socks5` curl looks names up on this machine; the h leaves that to the proxy.
+    server = re.sub(r"^socks5://", "socks5h://", server)
     parts = urlsplit(server if "://" in server else "http://" + server)
     user = cfg.get("username")
     if user:
@@ -370,6 +373,34 @@ def _ip_is_internal(ip: ipaddress._BaseAddress) -> bool:
         ip.is_loopback or ip.is_link_local or ip.is_private
         or ip.is_reserved or ip.is_multicast or ip.is_unspecified
     )
+
+
+def names_this_network(host: str) -> bool:
+    """`host_is_internal` without a lookup: addresses, in any spelling, and localhost. For a
+    request through a proxy, which looks up the names; doing it here too would tell this
+    machine's DNS which site it is."""
+    host = (host or "").rstrip(".").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return _ip_is_internal(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    try:                                                    # 127.1, 0x7f000001, 2130706433
+        return _ip_is_internal(ipaddress.ip_address(socket.inet_aton(host)))
+    except (OSError, UnicodeError):
+        return False
+
+
+LOOKUP_TIMEOUT_S = 10
+
+
+async def looks_internal(host: str) -> bool:
+    """`host_is_internal` off the event loop: a slow DNS server stops only this request."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(host_is_internal, host), LOOKUP_TIMEOUT_S)
+    except TimeoutError:
+        raise ValueError(f"looking up {host} took longer than {LOOKUP_TIMEOUT_S} s") from None
 
 
 def host_is_internal(host: str) -> bool:

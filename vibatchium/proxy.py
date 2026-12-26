@@ -32,7 +32,7 @@ import re
 import stat
 from pathlib import Path
 from collections.abc import Callable
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl, unquote, urlparse
 
 log = logging.getLogger("vibatchium.proxy")
 
@@ -41,8 +41,8 @@ class ProxyParseError(ValueError):
     """Raised when a proxy URL is malformed or addresses an unknown adapter."""
 
 
-_BAD_HOST = ("missing or invalid host or port in proxy URL. A login with / ? or # in it "
-             "can't be read")
+_BAD_HOST = ("missing or invalid host or port in proxy URL. In a login, write / as %2F, "
+             "? as %3F, # as %23 and % as %25")
 _LOGIN_IN_ADDRESS = re.compile(r"://[^\s/?#]*@")
 
 
@@ -103,6 +103,12 @@ def mask_userinfo(url: object) -> str:
 # ─── adapter registry ──────────────────────────────────────────────────
 
 
+def _login(parsed) -> tuple[str | None, str | None]:
+    """Username and password as the proxy expects them: in an address, characters like / or #
+    are written as %2F and %23."""
+    return tuple(part and unquote(part) for part in (parsed.username, parsed.password))
+
+
 def _generic(url: str, parsed) -> dict:
     """http://, https://, socks5:// — pass through unchanged."""
     if not parsed.hostname:
@@ -111,10 +117,11 @@ def _generic(url: str, parsed) -> dict:
         raise ProxyParseError(_BAD_HOST)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     cfg = {"server": f"{parsed.scheme}://{parsed.hostname}:{port}"}
-    if parsed.username:
-        cfg["username"] = parsed.username
-    if parsed.password:
-        cfg["password"] = parsed.password
+    user, password = _login(parsed)
+    if user:
+        cfg["username"] = user
+    if password:
+        cfg["password"] = password
     return cfg
 
 
@@ -126,8 +133,7 @@ def _brightdata(url: str, parsed) -> dict:
       username = brd-customer-<id>-zone-<zone>[-country-<cc>][-session-<id>]
       password = <password>
     """
-    customer = parsed.username
-    password = parsed.password
+    customer, password = _login(parsed)
     zone = parsed.hostname
     if not (customer and password and zone):
         raise ProxyParseError(
@@ -155,8 +161,7 @@ def _iproyal(url: str, parsed) -> dict:
       username = <user>[_country-<cc>][_lifetime-<sticky>]
       password = <password>
     """
-    user = parsed.username
-    password = parsed.password
+    user, password = _login(parsed)
     if not (user and password):
         raise ProxyParseError(
             "iproyal URL must be iproyal://user:pass@host:port"
@@ -187,8 +192,7 @@ def _decodo(url: str, parsed) -> dict:
       username = user-<base-user>[-country-<cc>][-session-<id>][-sessionduration-<sec>]
       password = <password>
     """
-    user = parsed.username
-    password = parsed.password
+    user, password = _login(parsed)
     if not (user and password):
         raise ProxyParseError(
             "decodo URL must be decodo://user:pass@host:port"

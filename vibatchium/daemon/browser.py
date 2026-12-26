@@ -774,7 +774,10 @@ async def close_session(session: BrowserSession) -> None:
     try:
         if session.mode == "launch":
             await session.context.close()
-        # attach mode: don't close the user's Chrome, just disconnect
+        elif session.context.browser is not None:
+            # Over CDP this only ends our connection; the user's Chrome and tabs stay. Without
+            # it the shared driver stays connected and dismisses the user's own dialogs.
+            await session.context.browser.close()
     finally:
         # Only stop the Playwright driver if THIS session owns it.
         # In multi-session mode, the daemon owns a shared driver and stops it

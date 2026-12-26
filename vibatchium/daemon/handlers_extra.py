@@ -1000,7 +1000,7 @@ def register_extra(daemon) -> None:
             return {"path": path, "events": len(events)}
         return {"events": events}
 
-    def _proxy_arg(args, verb="fetch"):
+    async def _proxy_arg(args, verb="fetch"):
         """Parse an explicit `proxy` arg into a curl_cffi proxies dict.
 
         Unlike the session-inherited path this does NOT swallow a bad value:
@@ -1029,7 +1029,7 @@ def register_extra(daemon) -> None:
         if not args.get("allow_internal"):
             phost = _us(purl if "://" in purl else "http://" + purl).hostname
             from .. import fetch as _fmod
-            if phost and _fmod.host_is_internal(phost):
+            if phost and await _fmod.looks_internal(phost):
                 raise ValueError(
                     f"{verb} refuses an internal/loopback/link-local proxy "
                     f"({phost}) — SSRF guard; pass allow_internal=true to "
@@ -1075,9 +1075,14 @@ def register_extra(daemon) -> None:
         # only; a public URL that redirects to an internal host is not re-checked
         # (set allow_redirects=false to be strict).
         from urllib.parse import urlsplit as _urlsplit
+        from ..proxy import load_session_proxy, parse as _proxy_parse
+        # An unreadable proxy is an error: a direct request would show the real address.
+        saved_proxy = (load_session_proxy(s.profile_dir) if not args.get("proxy")
+                       and getattr(s, "profile_dir", None) is not None else None)
         if not args.get("allow_internal"):
             host = _urlsplit(url).hostname
-            if host and _f.host_is_internal(host):
+            if host and (_f.names_this_network(host) if args.get("proxy") or saved_proxy
+                         else await _f.looks_internal(host)):
                 raise ValueError(
                     f"fetch refuses an internal/loopback/link-local target ({host}) "
                     "— SSRF guard; pass allow_internal=true to override"
@@ -1096,7 +1101,6 @@ def register_extra(daemon) -> None:
             )
 
         _cc = _f.load_curl_cffi("fetch")
-        from ..proxy import load_session_proxy, parse as _proxy_parse
         from .browser import coherent_headless_ua
 
         ua_override = args.get("user_agent")
@@ -1120,7 +1124,7 @@ def register_extra(daemon) -> None:
             # same request with and without HTTPS_PROXY set egressed from the
             # host IP both times. Callers that need a specific exit address for
             # one request (a given country, say) must pass it here.
-            proxies = _proxy_arg(args)
+            proxies = await _proxy_arg(args)
         else:
             # Identity reads happen here, under the per-session lock, so cookies/UA
             # are coherent with the live context.
@@ -1164,11 +1168,9 @@ def register_extra(daemon) -> None:
                           else await coherent_headless_ua(s.pw))
             # An explicit --proxy overrides the session's own, so a caller can
             # route one request differently without touching the session config.
-            proxies = _proxy_arg(args)
-            if proxies is None and getattr(s, "profile_dir", None) is not None:
-                # An unreadable proxy is an error: a direct request would show the real address.
-                purl = load_session_proxy(s.profile_dir)
-                proxies = _f.proxy_cfg_to_curl(_proxy_parse(purl)) if purl else None
+            proxies = await _proxy_arg(args)
+            if proxies is None and saved_proxy:
+                proxies = _f.proxy_cfg_to_curl(_proxy_parse(saved_proxy))
 
         impersonate = _f.pick_impersonate(ua, args.get("impersonate"))
         headers = {}
@@ -1308,7 +1310,7 @@ def register_extra(daemon) -> None:
         # entirely. Routing queries through a proxy is the direct remedy — and
         # since this lane never carries session cookies, changing egress changes
         # nothing else about the request's identity.
-        proxies = _proxy_arg(args, "search")
+        proxies = await _proxy_arg(args, "search")
 
         # Transport only — the ladder policy (order, what counts as an answer,
         # what gets recorded) lives in vibatchium/search.py so it is testable

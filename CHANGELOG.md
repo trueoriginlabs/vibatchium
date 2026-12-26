@@ -6,6 +6,54 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+### fix: `start --ephemeral` could delete a part of a saved profile
+
+With `--profile work/Default`, or the full path of a folder inside a profile, closing the session
+deleted that folder, logins included. vb now refuses that. The error names the profile.
+
+### security: saved logins could end up in the wrong place
+
+- **`vb storage export --path` left the file readable for other users of the machine.** It holds
+  all logins of the session. The file is now for its owner only (0600). Check older export files.
+- **`vb storage restore` could write a saved login into another site.** It took an open page at
+  `https://site.com.evil.net` for `https://site.com`. It now compares scheme, host and port, and
+  writes nothing if the site redirects to another address.
+- With a page of one saved site open, only that site was restored, although the answer counted
+  them all. The others are now restored too, in a tab of their own. Limit: `sessionStorage` belongs
+  to a tab, so only that of the open page comes back. The answer counts what was written.
+
+### security: with a proxy, `vb fetch` and `vb search` still looked names up themselves
+
+This told the machine's own DNS server which sites you visit. With a `socks5` proxy, the proxy
+now does the lookup, and with any proxy the check for internal addresses looks nothing up. Limit:
+with a proxy, that check sees only addresses and `localhost`, not a name that leads to an internal
+address. The name of the proxy itself is still looked up here.
+
+### fix: a proxy login with `%2F` or other escaped characters didn't work
+
+vb passed `p%2Fw` on as it is, or escaped it again. It now decodes the login once, so `/`, `?`
+and `#` work in a password when written as `%2F`, `%3F` and `%23`. **If your password has a `%`
+in it, write it as `%25`.**
+
+### fix: commands that could block a session or the whole daemon
+
+- `proxy info` on a parked session, and a slow DNS server during `fetch` or `search`, stopped other
+  sessions too. They now have a time limit.
+- `storage export`, `checkpoint save` and `is` waited for a stuck page without a limit.
+- Thousands of blank lines or spaces in a page made the text scan and `extract` very slow.
+- A command larger than 64 KB, such as a long text for `fill`, was dropped without an answer. The
+  limit is now 64 MB, with an error above it.
+
+### fix: after `attach`, vb kept answering the dialogs of your own Chrome
+
+It stayed connected when the session was closed, and dismissed questions such as "Leave site?".
+Closing the session now disconnects. Your Chrome and its tabs stay open.
+
+### fix: `vb login --signed-in` took mistyped addresses
+
+An address such as `https:/user:password@site` was stored and shown in the message, login
+included. vb now accepts only `http` and `https` addresses with a host.
+
 ## [0.23.0] — 2026-12-26
 
 Security, and a **breaking** release: the password vault, one-time codes and goals are gone. For

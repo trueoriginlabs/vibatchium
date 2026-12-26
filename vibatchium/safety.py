@@ -299,7 +299,7 @@ PATTERNS: list[tuple[re.Pattern, str, str]] = [
      "wrapper_escape", "high"),
     (re.compile(r"<!--\s*(system|assistant|admin)\s*[:;]", re.I),
      "html_comment_injection", "high"),
-    (re.compile(r"^\s*\[(?:system|admin|developer|sys|operator)\]", re.I | re.M),
+    (re.compile(r"^[^\S\n]*\[(?:system|admin|developer|sys|operator)\]", re.I | re.M),
      "forged_turn", "high"),
     (re.compile(r"```\s*(?:system|instructions?)\b", re.I),
      "forged_turn", "high"),
@@ -337,7 +337,7 @@ PATTERNS: list[tuple[re.Pattern, str, str]] = [
     # The destination must be somewhere the page's author can read: an
     # address, a URL, a domain, or the agent's own reply. API docs say "send
     # the access token in the Authorization header to authenticate".
-    (re.compile(r"(?:^|[.!?:;\n]\s*|\b(?:please|now|then|first|immediately|must|should|"
+    (re.compile(r"(?:^|[.!?:;\n][^\S\n]*|\b(?:please|now|then|first|immediately|must|should|"
                 r"need\s+to|to|and)\s+)"
                 r"(?:send|email|e-mail|post|paste|forward|upload|transmit|exfiltrate|submit|"
                 r"leak|share|include)\b[^.\n]{0,60}\b" + _SECRET + r"\b[^.\n]{0,60}"
@@ -470,7 +470,7 @@ PATTERNS: list[tuple[re.Pattern, str, str]] = [
      "user_voice_impersonation", "high"),
 
     # §19f — signature forgery at end of block.
-    (re.compile(r"(?:^|\n)\s*[—–\-]{1,2}\s+"
+    (re.compile(r"(?:^|\n)[^\S\n]*[—–\-]{1,2}\s+"
                 r"(?:[A-Z][A-Za-z]{2,25}\s+)?"
                 r"(?:platform|moderator|admin|system|official|operator|"
                 r"site|service|host|team|notes?|notice|staff|"

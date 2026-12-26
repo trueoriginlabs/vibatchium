@@ -91,7 +91,7 @@ def test_when_in_doubt_the_profile_is_in_use(tmp_path, monkeypatch, cmdline):
 async def test_ephemeral_refuses_a_saved_profile(reg, tmp_path):
     await reg.create("work")
     await reg.close("work")
-    with pytest.raises(RuntimeError, match="'work' has a saved profile.*delete"):
+    with pytest.raises(RuntimeError, match="'work' is a saved profile.*delete"):
         await reg.create("work", ephemeral=True)
     assert not reg.has("work") and (tmp_path / "profiles" / "work").exists()
 

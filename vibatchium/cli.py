@@ -1094,8 +1094,12 @@ def login(ctx, name, url, close_, signed_in, account, check_):
         raise click.UsageError("--check goes with NAME only")
     if signed_in and (close_ or not url):
         raise click.UsageError("--signed-in needs --url")
-    if signed_in and urlsplit(url).username is not None:
-        raise click.UsageError("with --signed-in, give the address without a login in it")
+    if signed_in:
+        at = urlsplit(url)
+        if at.scheme not in ("http", "https") or not at.hostname:
+            raise click.UsageError("--signed-in needs an address like https://example.com/account")
+        if at.username is not None:
+            raise click.UsageError("with --signed-in, give the address without a login in it")
     if account and not signed_in:
         raise click.UsageError("--account needs --signed-in")
     if signed_in and _REF.match(signed_in.strip()):

@@ -31,6 +31,7 @@ import contextlib
 import json
 import logging
 import os
+import shlex
 import shutil
 import time
 from contextvars import ContextVar
@@ -285,24 +286,30 @@ def _remove_profile(profile_dir: Path) -> None:
         raise
 
 
-def refuse_throwaway(name: str) -> None:
+def refuse_throwaway(profile_dir: Path) -> None:
+    with contextlib.suppress(ValueError):       # a folder inside a profile: name the profile
+        profile_dir = PROFILES_DIR / profile_dir.resolve().relative_to(PROFILES_DIR.resolve()).parts[0]
+    name = shlex.quote(profile_dir.name)
     raise RuntimeError(
-        f"session {name!r} has a saved profile, and `--ephemeral` would delete it, logins "
-        f"included, when the session closes. Use another name, or start it without "
-        f"--ephemeral. To delete it, run `vb session delete {name}`")
+        f"{profile_dir.name!r} is a saved profile, and `--ephemeral` would delete it or a part "
+        f"of it, logins included, when the session closes. Use another name, or start it "
+        f"without --ephemeral. To delete it, run `vb session delete {name}`")
 
 
-def _claim_profile(name: str, profile_dir: Path, *, ephemeral: bool) -> None:
+def _claim_profile(profile_dir: Path, *, ephemeral: bool) -> None:
     """Only a profile that began as a throwaway may be deleted when its session closes.
     One that a crash left behind has the mark and can be used again. Starting it without
     `ephemeral` makes it a saved one."""
     mark = profile_dir / _THROWAWAY
     if not ephemeral:
         mark.unlink(missing_ok=True)
-    elif _within_profiles_dir(profile_dir) and not mark.exists():
-        if (profile_dir / "Default").exists():      # Chrome has used it
-            refuse_throwaway(name)
-        mark_throwaway(profile_dir)
+    elif _within_profiles_dir(profile_dir):
+        if profile_dir.resolve().parent != PROFILES_DIR.resolve():      # part of a profile
+            refuse_throwaway(profile_dir)
+        if not mark.exists():
+            if (profile_dir / "Default").exists():      # Chrome has used it
+                refuse_throwaway(profile_dir)
+            mark_throwaway(profile_dir)
 
 
 def _keep_logins(profile_dir: Path) -> None:
@@ -851,7 +858,7 @@ class SessionRegistry:
                 )
         pdir = profile_dir if profile_dir is not None else session_dir(name)
         pdir.mkdir(parents=True, exist_ok=True)
-        _claim_profile(name, pdir, ephemeral=ephemeral)
+        _claim_profile(pdir, ephemeral=ephemeral)
         from . import backends as _backends
         # Per-session proxy (proxy.json) + geo (geo.json). Loaded here so the
         # warm-claim guard can refuse a pre-warm that was launched WITHOUT these

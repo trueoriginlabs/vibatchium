@@ -115,6 +115,17 @@ import re as _re
 _REF_TARGET_RE = _re.compile(r"^@?((?:f\d+)?e\d+)$|^\[ref=(?:f\d+)?e\d+\]$")
 
 
+def _origin_of(url) -> tuple | None:
+    """(scheme, host, port) of a web address, or None."""
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(url or "")
+        port = u.port or {"http": 80, "https": 443}.get(u.scheme)
+    except ValueError:
+        return None
+    return (u.scheme, u.hostname, port) if u.hostname and port else None
+
+
 def _mask_url(url: str) -> str:
     """Return a credential-redacted version of a proxy URL safe for logging /
     returning to callers. `http://user:pass@host:port` → `http://***@host:port`."""
@@ -598,7 +609,7 @@ def register_all(daemon) -> None:
         if d.registry.has(name):
             entry = d.registry.get(name)
             if want_ephemeral and not entry.ephemeral:
-                refuse_throwaway(name)
+                refuse_throwaway(entry.profile_dir)
             out = {"already_started": True, "mode": entry.session.mode,
                    "session": name, "profile": str(entry.profile_dir),
                    "ephemeral": entry.ephemeral,
@@ -987,18 +998,22 @@ def register_all(daemon) -> None:
             try:
                 import time as _t
                 t0 = _t.time()
-                # Use a fresh page to avoid polluting the user's active page
-                page = await entry.session.context.new_page()
-                try:
-                    await page.goto("https://api.ipify.org?format=json",
-                                     timeout=10_000, wait_until="domcontentloaded")
-                    body = await bounded(page.evaluate("() => document.body.innerText"), "exit IP")
-                    import json as _json
-                    parsed = _json.loads(body)
-                    out["exit_ip"] = parsed.get("ip")
-                    out["latency_ms"] = int((_t.time() - t0) * 1000)
-                finally:
-                    await page.close()
+                # As in geo_info: this holds mutate_lock, so a parked session has to be
+                # woken and no call may wait forever.
+                async with entry.lock:
+                    await _freeze.lift(entry)
+                    # Use a fresh page to avoid polluting the user's active page
+                    page = await bounded(entry.session.context.new_page(), "new tab", 15)
+                    try:
+                        await page.goto("https://api.ipify.org?format=json",
+                                         timeout=10_000, wait_until="domcontentloaded")
+                        body = await bounded(page.evaluate("() => document.body.innerText"), "exit IP")
+                        import json as _json
+                        parsed = _json.loads(body)
+                        out["exit_ip"] = parsed.get("ip")
+                        out["latency_ms"] = int((_t.time() - t0) * 1000)
+                    finally:
+                        await bounded(page.close(), "closing the tab")
             except Exception as exc:  # noqa: BLE001
                 out["exit_ip_error"] = str(exc)
         return out
@@ -1281,7 +1296,7 @@ def register_all(daemon) -> None:
                 scroll_y = 0
             tabs.append({"url": p.url, "title": title, "scroll_y": scroll_y})
         # Capture storage state (cookies + per-origin LS/SS)
-        storage_state = await s.context.storage_state()
+        storage_state = await bounded(s.context.storage_state(), "saved logins", 60)
         # Viewport
         viewport = s.page.viewport_size or {}
         doc = {
@@ -3015,7 +3030,7 @@ def register_all(daemon) -> None:
         }.get(state)
         if method is None:
             raise ValueError(f"unknown state: {state}")
-        return {"state": state, "value": await method()}
+        return {"state": state, "value": await bounded(method(), "element state", 30)}
 
     # ─── viewport ─────────────────────────────────────────────────────────
 
@@ -3050,9 +3065,11 @@ def register_all(daemon) -> None:
         path = args.get("path")
         if path:
             real = fspolicy.check_write(path, verb="storage_export")
-            await s.context.storage_state(path=real)
+        state = await bounded(s.context.storage_state(), "saved logins", 60)
+        if path:        # not by Playwright: it leaves the file readable for everyone
+            import json as _json
+            secure_write(Path(real), _json.dumps(state))
             return {"path": path}
-        state = await s.context.storage_state()
         return {"state": state}
 
     @daemon.handler("storage_restore")
@@ -3081,71 +3098,61 @@ def register_all(daemon) -> None:
         await s.context.add_cookies(state.get("cookies", []))
 
         origins = state.get("origins") or []
-        origin_urls = {o.get("origin") for o in origins if o.get("origin")}
-        original_url = s.page.url
-        # Restore-in-place when current URL is one of the origins
-        in_place = any(original_url.startswith(u) for u in origin_urls if u)
-
         # Origins come from caller-supplied state: each one is navigated to.
         for origin in origins:
             fspolicy.check_nav_url(origin.get("origin"), verb="storage_restore")
-        if origins and not in_place:
-            page = s.page
-            for origin in origins:
-                url = origin.get("origin")
-                ls = origin.get("localStorage") or []
-                ss = origin.get("sessionStorage") or []
-                if not url or (not ls and not ss):
-                    continue
-                await page.goto(url, wait_until="domcontentloaded")
-                if ls:
-                    await bounded(page.evaluate(
-                        """(items) => {
-                            for (const {name, value} of items) {
-                                try { localStorage.setItem(name, value); } catch(e) {}
-                            }
-                        }""",
-                        ls,
-                    ), "localStorage restore", 30)
-                if ss:
-                    await bounded(page.evaluate(
-                        """(items) => {
-                            for (const {name, value} of items) {
-                                try { sessionStorage.setItem(name, value); } catch(e) {}
-                            }
-                        }""",
-                        ss,
-                    ), "sessionStorage restore", 30)
-            # Restore caller's original URL if it was meaningful
-            if original_url and original_url not in ("about:blank", ""):
-                await page.goto(original_url, wait_until="domcontentloaded")
-                _invalidate_snapshot(d)
-        elif origins and in_place:
-            # Already on a relevant origin — write directly without navigation
-            page = s.page
-            for origin in origins:
-                if not (original_url.startswith(origin.get("origin", "") or "_")):
-                    continue
-                for store_key, payload in (("localStorage", origin.get("localStorage") or []),
-                                           ("sessionStorage", origin.get("sessionStorage") or [])):
-                    if payload:
-                        await bounded(page.evaluate(
-                            f"""(items) => {{
-                                for (const {{name, value}} of items) {{
-                                    try {{ {store_key}.setItem(name, value); }} catch(e) {{}}
-                                }}
-                            }}""",
-                            payload,
-                        ), "storage restore", 30)
+        active, original_url = s.page, s.page.url
+        in_place = _origin_of(original_url) in {_origin_of(o.get("origin")) for o in origins} - {None}
+        wrote = {"localStorage": 0, "sessionStorage": 0}
 
-        # Count what we actually restored
-        ls_total = sum(len(o.get("localStorage") or []) for o in origins)
-        ss_total = sum(len(o.get("sessionStorage") or []) for o in origins)
+        async def put(page, origin, *stores):
+            """Write into `page`, but only if it is at that very site: a similar address, or
+            one that the site redirects to, must not get the login."""
+            for store in stores:
+                items = origin.get(store) or []
+                if items and _origin_of(page.url) == _origin_of(origin["origin"]):
+                    await bounded(page.evaluate(
+                        f"""(items) => {{
+                            for (const {{name, value}} of items) {{
+                                try {{ {store}.setItem(name, value); }} catch(e) {{}}
+                            }}
+                        }}""", items), f"{store} restore", 30)
+                    wrote[store] += len(items)
+
+        for origin in origins:
+            url = origin.get("origin")
+            if _origin_of(url) is None or not (origin.get("localStorage") or origin.get("sessionStorage")):
+                continue
+            if not in_place:
+                await active.goto(url, wait_until="domcontentloaded")
+                await put(active, origin, "localStorage", "sessionStorage")
+            elif _origin_of(url) == _origin_of(original_url):
+                await put(active, origin, "localStorage", "sessionStorage")
+            elif origin.get("localStorage"):
+                # The caller's page stays where it is. sessionStorage belongs to a tab, so
+                # that of another site can't be put back from here.
+                s.checking_login += 1       # keeps the new tab from becoming the active one
+                try:
+                    tab = await bounded(s.context.new_page(), "new tab", 30)
+                    s.check_tabs.add(tab)
+                    try:
+                        await tab.goto(url, wait_until="domcontentloaded")
+                        await put(tab, origin, "localStorage")
+                    finally:
+                        with contextlib.suppress(Exception):
+                            await bounded(tab.close(), "closing the tab")
+                        s.check_tabs.discard(tab)
+                finally:
+                    s.checking_login -= 1
+        # Restore caller's original URL if it was meaningful
+        if origins and not in_place and original_url and original_url not in ("about:blank", ""):
+            await active.goto(original_url, wait_until="domcontentloaded")
+            _invalidate_snapshot(d)
         return {
             "cookies": len(state.get("cookies", [])),
             "origins": len(origins),
-            "localStorage_items": ls_total,
-            "sessionStorage_items": ss_total,
+            "localStorage_items": wrote["localStorage"],
+            "sessionStorage_items": wrote["sessionStorage"],
             "in_place": in_place,
         }
 

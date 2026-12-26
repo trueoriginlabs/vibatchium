@@ -214,7 +214,7 @@ class _MarkdownExtractor(HTMLParser):
 
     def result(self) -> str:
         md = "".join(self._out)
-        md = re.sub(r"[ \t]+\n", "\n", md)         # strip trailing spaces at line ends
+        md = re.sub(r"(?<![ \t])[ \t]+\n", "\n", md)   # strip trailing spaces at line ends
         md = re.sub(r"\n{3,}", "\n\n", md)         # collapse blank-line runs
         # NOTE: intra-line spaces are NOT globally collapsed — <pre> content is
         # emitted verbatim, so collapsing would corrupt code-block indentation.
