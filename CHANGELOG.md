@@ -6,6 +6,32 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+### BREAKING: the vault, one-time codes and goals are removed
+
+They were deprecated in 0.22.0 and 0.22.1. An agent could still read a password that the vault
+had filled in, so the vault didn't keep its promise.
+
+- **Gone:** `vb secret` (except `show`, below), `vb fill --use-secret`, `vb wait-email-code`, all
+  `vb goal` commands, their MCP tools and REST endpoints, the REST event stream of a goal, and the
+  variables `VIBATCHIUM_SECRET_ALLOW_CROSS_ORIGIN` and `VIBATCHIUM_SECRET_ALLOW_READBACK`.
+- **An old command answers with one line** that says it is gone, and does nothing. REST answers
+  with status 410. `secrets` and `goals` in an old `--caps` list are accepted and add no tools.
+- **For logins, use `vb login NAME --url URL`** and sign in by hand. The agent then works in the
+  signed-in profile and doesn't need the password.
+- **Your files stay.** vb doesn't delete `secrets.enc` or `goals.db` in `~/.config/vibatchium`.
+- **To get your passwords out of the vault, run `vb secret show`** in a terminal of your own. It
+  prints them after you say yes. It refuses to run in a pipe or in an agent session that vb
+  recognizes, and it isn't available over MCP or REST. It is not a protection against a program
+  that already runs as your user: that can read the vault without vb. The command goes away in a
+  later version.
+- The extra `[all]` no longer installs `pynacl` and `keyring`. If `vb secret show` says that they
+  are missing, install `vibatchium[secrets]`.
+
+What went with the vault: `eval`, `value` and `record` are no longer refused after a fill,
+`map` no longer blanks out filled passwords, and `route clear` no longer removes the service
+workers of a site that you had faked an answer for. A password typed with `vb fill` or `vb type`
+was not covered by any of this before either.
+
 ## [0.22.1] — 2026-12-26
 
 Security: update if you use goals with a list of allowed sites (`--allow-domains`) or with

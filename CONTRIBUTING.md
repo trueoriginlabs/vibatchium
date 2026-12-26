@@ -50,7 +50,7 @@ defend or extend that, not chase a commodity the giants already own.
 
 3. **Do NOT build CAPTCHA-solving as a core feature.** AI CAPTCHA solving is a
    decaying treadmill. The durable answer is *avoid-or-authenticate*: the
-   credential vault + IMAP/TOTP + attach-mode + human-takeover. An optional,
+   hand login (`vb login`) + attach-mode + human-takeover. An optional,
    cap-gated, spend-capped solver *plugin* is the most a fallback ever warrants.
 
 4. **Do NOT fake behavioral biometrics.** Synthetic input rides CDP `Input.*`

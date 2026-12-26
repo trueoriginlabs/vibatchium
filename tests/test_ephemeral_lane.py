@@ -54,7 +54,7 @@ def test_count_helpers_partition():
     assert reg.count_ephemeral() == 1
     b = reg.budgets()
     assert b["persistent"]["used"] == 2 and b["ephemeral"]["used"] == 1
-    # classification is dynamic — a goal-claim that flips .ephemeral is reflected
+    # classification is dynamic — flipping .ephemeral is reflected
     e3.ephemeral = False
     assert reg.count_persistent() == 3 and reg.count_ephemeral() == 0
 

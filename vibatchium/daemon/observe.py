@@ -432,15 +432,7 @@ async def observe(page, intent: str, *, use_llm: bool = False,
     the snapshot-specific @eN ref, and falls back to re-observe if the
     durable selector fails (the page changed).
     """
-    snap = skipped = None
-    if use_llm and (force_refresh or not cache_get(page.url, intent)):
-        try:
-            snap = await elements.take_snapshot(page, strict=True)
-        except elements.SecretsUnchecked as exc:
-            log.warning("observe: planning without the model: %s", exc)
-            use_llm, skipped = False, str(exc)
-    if snap is None:
-        snap = await elements.take_snapshot(page)
+    snap = await elements.take_snapshot(page)
     yaml_text = snap.text(indent=True)
     url = page.url
 
@@ -487,7 +479,5 @@ async def observe(page, intent: str, *, use_llm: bool = False,
         "plan": plan,
         "source": source,
     }
-    if skipped:         # not cached: the next call should ask the model again
-        return {**result, "cached": False, "llm_skipped": skipped}
     cache_put(url, intent, result)
     return {**result, "cached": False}

@@ -25,12 +25,12 @@ JOBS = {"lint", "pytest (3.11)", "pytest (3.12)", "pytest (3.13)", "pytest (3.14
 HARMLESS = re.compile(r"^(tests|docs|assets|bench)/|^(README|CHANGELOG|CONTRIBUTING)\.md$")
 RISKY = (
     ".github/workflows/publish.yml", ".github/workflows/publish-mcp.yml",
-    ".github/workflows/test.yml", "scripts/check.py", "pyproject.toml", "vibatchium/goals/allowlist.py",
+    ".github/workflows/test.yml", "scripts/check.py", "pyproject.toml",
     *(f"vibatchium/{name}.py" for name in (
-        "secrets", "login", "proxy", "fetch", "fspolicy", "client", "updates", "caps", "rest",
+        "old_vault", "login", "proxy", "fetch", "fspolicy", "client", "updates", "caps", "rest",
         "mcp_server", "setup_cmd", "browser_binary")),
     *(f"vibatchium/daemon/{name}.py" for name in (
-        "secret_guard", "driver_guard", "file_guard", "server", "paths", "backends", "browser")),
+        "driver_guard", "file_guard", "server", "paths", "backends", "browser")),
 )
 
 

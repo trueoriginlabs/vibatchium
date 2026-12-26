@@ -338,16 +338,11 @@ def test_daemon_log_is_0600(local_server):
 
 
 def test_verb_log_redacts_secret_values():
-    """The redactor must strip `value` from secret_set, `text` from fill,
+    """The redactor must strip `text` from fill,
     `url` from proxy_set, `expr` from eval. Direct unit test on the
     redaction helper, so the live audit log can be trusted."""
     from vibatchium.daemon.server import _redact_for_log
-    # secret_set: value redacted
-    r = _redact_for_log("secret_set", {"site": "github", "key": "totp-seed",
-                                         "value": "JBSWY3DPEHPK3PXP"})
-    assert r["value"] == "<redacted>"
-    assert r["site"] == "github"
-    # fill: text redacted (could be a password via --use-secret resolution)
+    # fill: text redacted (could be a password)
     r = _redact_for_log("fill", {"target": "@e2", "text": "hunter2"})
     assert r["text"] == "<redacted>"
     assert r["target"] == "@e2"

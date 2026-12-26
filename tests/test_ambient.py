@@ -109,7 +109,7 @@ def _daemon(monkeypatch, page=None, *, mode="launch", backend="patchright"):
     page = page or FakePage()
     sess = types.SimpleNamespace(
         context=types.SimpleNamespace(pages=[page]), page=page, frame_ref=None,
-        mode=mode, headless=True, nav_allowlist=None)
+        mode=mode, headless=True)
     e = SessionEntry(name="t", profile_dir=Path("/tmp/vbtest-ambient"), session=sess)
     e.flags["backend"] = backend
     page.entry = e
@@ -539,7 +539,7 @@ async def test_dispatcher_pairs_end_even_when_the_verb_fails(monkeypatch):
 
 
 async def test_refused_calls_never_reach_the_ambient_hooks(monkeypatch):
-    # The lease and goal-caps gates run first: a call they refuse must not
+    # The lease gate runs first: a call it refuses must not
     # cancel a burst, reset the idle clock or clear the scroll pin.
     d, e, _ = _daemon(monkeypatch)
     rec = _Recorder()
@@ -552,10 +552,6 @@ async def test_refused_calls_never_reach_the_ambient_hooks(monkeypatch):
     e.lease_grant("other-bot", 60)
     out = await d.dispatch({"cmd": "click", "args": {"_session": "t"}, "id": "1"})
     assert out["ok"] is False
-    e.lease_clear()
-    e.flags["goal_caps"] = "nav"
-    out = await d.dispatch({"cmd": "click", "args": {"_session": "t"}, "id": "2"})
-    assert out["ok"] is False and "goal caps" in out["error"]
     assert rec.events == []
 
 
@@ -793,7 +789,7 @@ async def test_relaunch_and_revive_drop_a_stale_button_flag(monkeypatch):
     from vibatchium.daemon import file_chooser
     from vibatchium.daemon.registry import SessionRegistry
     reg = SessionRegistry()
-    old = types.SimpleNamespace(mode="launch", headless=True, nav_allowlist=None,
+    old = types.SimpleNamespace(mode="launch", headless=True,
                                 file_chooser=file_chooser.new_state())
     e = SessionEntry(name="s", profile_dir=Path("/tmp/vbtest-ambient"), session=old)
     e.flags["_buttons_down"] = True
@@ -803,7 +799,7 @@ async def test_relaunch_and_revive_drop_a_stale_button_flag(monkeypatch):
         return None
 
     async def _fresh(*a, **k):
-        return types.SimpleNamespace(mode="launch", headless=True, nav_allowlist=None)
+        return types.SimpleNamespace(mode="launch", headless=True)
 
     monkeypatch.setattr(_backends, "close", _noop)
     monkeypatch.setattr(reg, "_launch_for", _fresh)

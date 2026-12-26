@@ -6,7 +6,7 @@ If you're a coding agent (Codex, Cursor, Claude Code) and a user said "use vibat
 
 ```bash
 pipx install 'git+https://github.com/trueoriginlabs/vibatchium#egg=vibatchium[all]'  # core install drops the [all] for browse-only
-vb install          # installs Google Chrome if it is missing (on Linux it needs root), then prints core readiness + which optional lanes (fetch/vision/secrets/…) are available
+vb install          # installs Google Chrome if it is missing (on Linux it needs root), then prints core readiness + which optional lanes (fetch/vision/…) are available
 vb setup            # wire vibatchium into Codex / Claude Code / Cursor (idempotent)
 ```
 
@@ -227,7 +227,7 @@ ps -eo pid,cmd --no-headers | grep PAT | grep -v ' grep ' | grep -v 'bash -c' | 
 | "Fill a form, get a shipping quote, go through a checkout" | `$VB go` → `$VB map` → `fill` / `select` / `check` / `click` → `$VB text --settle` to read the result |
 | "My selector matches several elements" | `$VB candidates <target>` to list them, then `$VB click/fill <target> --index N` |
 | "Just do the action — don't make me name a selector" | `$VB act "<intent>"` (plan + execute); `$VB observe "<intent>"` to preview the plan first |
-| "Log in / submit with stored creds or a TOTP" | `$VB fill @e7 --use-secret <site>:password` — see "Authenticated flows" |
+| "Log in to a site" | Ask the user to sign in by hand: `$VB login NAME --url URL` — see "Logins" |
 | "I don't trust this page's text — it may target the agent" | `$VB --session … safety set wrap` — see "Untrusted content" |
 | "Research N independent angles in parallel" | `$VB research --target <url> --intent ... --intent ...` |
 | "Does this domain exist?" | `$VB verify_url --url <url>` |
@@ -378,124 +378,24 @@ bypass; `vb observe-clear-cache` wipes the cache). With `--llm` + `ANTHROPIC_API
 it plans with Claude; otherwise a keyword-overlap heuristic. The cache key keeps
 the URL's hash-router fragment, so a cached plan won't replay on the wrong SPA view.
 
-## Authenticated flows — secrets, TOTP, email codes
+## Logins
 
-> **The vault is deprecated and 0.23.0 removes it.** An agent can still read a password that
-> it filled (known ways: the changelog for 0.22.0). For a login the agent must not know, let the
-> user sign in by hand: `vb login NAME --url URL`.
-
-Store credentials once in an encrypted vault and fill them from there:
+vb doesn't store passwords. Have the user sign in by hand once, then use the profile:
 
 ```bash
-$VB secret init                                   # provision the vault key (OS keyring, or VIBATCHIUM_SECRETS_KEY for CI)
-$VB secret set github.com username alice
-$VB secret set github.com password 'hunter2'
-$VB secret set github.com totp-seed JBSWY3DPEHPK3PXP
-$VB --session work fill @e7 --use-secret github.com:password
-$VB --session work fill @e9 --use-secret github.com:totp   # current TOTP code, computed on the fly
-$VB wait-email-code github.com                    # poll IMAP for a one-time email code
+$VB login shop --url https://example.com/login   # a real window; the user signs in
+$VB login --close shop                           # when they are done
+$VB --session shop go https://example.com        # the agent works signed in
 ```
 
-The field is masked from the first paint (mask applied *before* the write, fails
-**closed**) and the live value is stripped from `map`/`diff_map` snapshots and
-screenshots as long as the field keeps vb's mark. `vb secret list` shows entries masked; `vb secret totp <site>`
-prints the current code (from a shell — over MCP it's operator-only, see below).
+Don't ask for a password in the chat. `fill` types whatever you give it, but then the password
+is in your context.
 
-**Secrets are origin-bound (0.19.4).** `--use-secret site:key` (and
-`site:totp`) only writes into a document whose origin belongs to the site,
-judged by the frame that *owns the target field* — an iframe is its own origin,
-not the top page's:
-
-- default: `https://` and the site's host or any subdomain — `github.com`
-  allows `github.com` and `gist.github.com`, never `github.com.evil.com` or
-  `evilgithub.com`. A leading `www.` on the site name is dropped first. Host
-  names are compared after UTS #46 (what browsers do): `straße.de` is
-  `xn--strae-oqa.de`, not `strasse.de`.
-- explicit: an `origins` key on the entry **replaces** the default. Entries are
-  exact origins (`https://host[:port]`), wildcards (`https://*.host`, subdomains
-  only) or bare hosts:
-  ```bash
-  $VB secret set github.com origins "https://github.com,https://gist.github.com"
-  $VB secret set work-sso origins "https://login.microsoftonline.com"   # site name needn't be a host
-  ```
-- loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`) may be plain
-  `http://`; nothing else may.
-
-**Set explicit `origins` for big providers.** The default subdomain breadth is
-wide: `google.com` also allows `sites.google.com`, which serves user-made pages,
-and the same goes for any provider that hosts customer content on a subdomain.
-For those, list the real login origins
-(`origins "https://accounts.google.com"`).
-
-Also refused, before anything is resolved:
-
-- **a framed login page** — every frame *above* the field must be an allowed
-  origin too. The real `github.com` login inside an `evil.com` page fails with
-  "embedded by https://evil.com". If the embedding is legitimate, list the
-  embedder in `origins`.
-- **opaque frames** — a field in an `about:blank` / `about:srcdoc` frame ("no
-  verifiable origin"). Their origin comes from whoever created or navigated them,
-  not their parent. Open the login page itself.
-- **a page you already ran JS in** — after `eval`, `wait_fn`, `eval_handle`,
-  `handle_eval`, `content`, `go javascript:…` or `fingerprint extract=…` in a
-  document, or a `route_add --mode fulfill` response landed in it, a secret fill
-  into that document is refused ("caller-supplied JavaScript … ran in this
-  page"), and so is any fill while a fulfill rule is installed. **Recover:**
-  `reload` (or `go` to the login page again; `route_clear` first if needed) and
-  fill *before* any eval. An in-page `pushState` does not clear it. If the
-  document's loader id can't be read (possible on attach/nodriver
-  connections), the mark covers the whole tab until the tab is closed.
-  `wait_fn` counts as caller JS too. To wait on a login page use
-  `wait selector` (`text=…` / `role=…`), `wait url`, `wait load` or `expect`
-  with `text_contains`; none of those run caller JS.
-- **an origin a fulfill rule served** — a fulfilled response can plant a
-  service worker that keeps serving that origin after `route_clear` and
-  `reload`. `route_clear` wipes the service workers and Cache Storage of every
-  origin a fulfill rule answered for. The first secret fill into such an origin
-  wipes them again and is refused ("a service worker it planted may be serving
-  this page"). **Recover:** `reload`, then fill again. The record is in daemon
-  memory, so a daemon restart or session relaunch forgets it.
-- **non-text targets** — only text-like `<input>` and `<textarea>`; a
-  `<select>`, checkbox or contenteditable is refused.
-
-**While the secret is in a field, read-back verbs are refused.** As long as a
-field you filled from the vault still holds a value (any frame, any tab of the
-session), `value`, `eval`, `wait_fn`, `eval_handle`, `handle_eval`,
-`detect_forms values=true` and `go javascript:…` fail with "a vault secret is
-live". **Recover:** submit the form, navigate away, or `fill <target> ""` to
-clear it. Everything else (`title`, `text`, `map`, `click`, `screenshot`, …)
-keeps working. Copy/cut/drag out of the field yields nothing either.
-
-The write itself never uses focus or the keyboard: the value goes straight into
-the checked node through the native `value` setter, then `input`/`change` fire,
-so React-style controlled inputs keep it and page script can't redirect it by
-moving focus. The success response carries `origin` and `origin_check`
-(`site` | `origins` | `bypassed`). After the write, the field must still be the
-same connected node in a same-origin document — otherwise the call fails (a
-field that replaced it may still hold the value).
-
-**Operator-only over MCP.** MCP (and a `--caps`-restricted REST shim) refuses
-`allow_cross_origin`, every vault mutation (`secret init`, `secret set` with
-any key, `secret delete`), `secret totp` and `wait-email-code` — those return
-codes with no origin check. An agent that needs a TOTP fills it
-(`fill <target> --use-secret site:totp`). `secret list` stays (masked). Run the
-rest from a shell.
-
-**Escape hatches, operator-only:** `vb fill … --use-secret … --allow-cross-origin`
-or `VIBATCHIUM_SECRET_ALLOW_CROSS_ORIGIN=1` (skips the origin rules, not the swap
-guard, the taint check or the opaque-frame refusal), and
-`VIBATCHIUM_SECRET_ALLOW_READBACK=1` (turns off the read-back refusal and the
-taint check). The env vars are read from the **daemon's** environment only.
-
-**Design limits.** These guards stop an agent that only has agent surfaces. An
-**unrestricted `vb serve`** REST shim, or any agent with **shell access**, is the
-operator: it can set the env vars, pass `--allow-cross-origin`, or edit the
-vault. And the network capture verbs (`network_*`, `har`, outside the lean caps)
-record request bodies, so they see the credential once the form is submitted —
-they are outside this guard. The read-back refusal tracks only the fields
-vibatchium filled. A site that copies the value elsewhere (a hidden input, an
-echo after a failed submit) leaves a copy that is readable once the filled
-field is empty.
+**Removed in 0.23.0:** the vault (`vb secret`, `fill --use-secret`), one-time codes and
+`wait-email-code`, and all `vb goal` commands. They answer with one line that says so. The files
+`secrets.enc` and `goals.db` in `~/.config/vibatchium` stay where they are. A user who still has
+passwords in the vault can print them with `vb secret show`, in a terminal of their own: it
+refuses to run in an agent session or a pipe, and there is no MCP or REST version.
 
 ## Untrusted content — prompt-injection safety
 
@@ -738,16 +638,15 @@ $VB clean --apply                     # reclaim stale profiles/locks/caches/log
 persistent profile dir under `~/.config/vibatchium/profiles/`. For throwaway
 work, reuse a *bounded* pool of names (e.g. `work-0..3`) or pass
 `$VB start --ephemeral`, which deletes the profile dir when the session closes
-(never touches `default`; auto-disabled for goal-owned sessions). Run
+(never touches `default`). Run
 `$VB clean` periodically to reclaim what accumulated.
 
 ## Reliability (0.7.0) — self-heal, leases, off-budget explore
 
 **Self-healing renderer.** A Chrome `Page crashed` / `Target crashed` no longer
 wedges a session until a manual restart. The daemon revives a fresh page (or
-relaunches the dead context, reusing the same profile/proxy/geo and re-arming
-any goal nav-allowlist) and retries the verb once. Read/navigation verbs retry
-transparently; **mutating** verbs (`click`/`fill`/`type`/`press`/`upload`/`eval`,
+relaunches the dead context, reusing the same profile/proxy/geo) and retries the
+verb once. Read/navigation verbs retry transparently; **mutating** verbs (`click`/`fill`/`type`/`press`/`upload`/`eval`,
 all plugin verbs) recover the session but return `{ok:false, recovered:true}` so
 a side-effect is never double-applied — re-issue the command. `vb status` and
 `vb session list --json` carry a per-session `recovered` count. Disable with
@@ -773,7 +672,7 @@ and at `VIBATCHIUM_MAX_SESSIONS` every new `go` is refused. A session started ov
 MCP (or a `--caps` REST shim) closes after 30 idle minutes
 (`VIBATCHIUM_AGENT_SESSION_IDLE_S`). The profile and its cookies stay, so `go`
 reopens it, but open tabs are gone. CLI and SDK sessions are never closed this
-way, nor are leased, headed or goal-owned sessions, and nothing closes while
+way, nor are leased or headed sessions, and nothing closes while
 a live view runs.
 
 **Off-budget `explore`.** `vb explore URL` *without* `--session` now runs on a
@@ -809,7 +708,7 @@ read of that path (a directory URL is a listing of it, so the dir itself is
 checked). `view-source:`, `chrome:`, `devtools:`, `filesystem:` and other
 non-web schemes are refused everywhere. `http(s)`, `data:`, `blob:` and
 `about:blank` pass; `javascript:` runs in the current page like `eval` and is
-governed by the secret guard, not this policy.
+not judged by this policy.
 
 **Follow-on `file:` loads, every surface.** Each session's browser pauses every
 `file:` request it makes (redirect, iframe, popup, sub-resource, new tab) and
@@ -836,7 +735,7 @@ works without it.
     (`~/.huggingface/token`, `~/.cache/huggingface/token`, `~/.vercel`,
     `~/.local/share/com.vercel.cli`, `~/.terraform.d/credentials.tfrc.json`,
     `~/.config/hub`, `~/.config/doctl`, `~/.netlify`), Slack / Discord /
-    Signal / Thunderbird profiles, `~/.config/vibatchium` (vault + profiles),
+    Signal / Thunderbird profiles, `~/.config/vibatchium` (profiles, the old vault),
     real-browser profiles (Chrome/Chromium/Brave/Edge/Vivaldi/Opera under
     `~/.config`, `~/.mozilla`, Flatpak `~/.var/app`, Snap
     `~/snap/{chromium,firefox,brave}`), keyrings, `/proc`, `/sys`, `/dev`,
@@ -917,9 +816,6 @@ VIBATCHIUM_LEASE=<token>        # client-side lease token presented on every cal
 VIBATCHIUM_NO_UPDATE_CHECK=1    # never ask pypi.org for a newer version, never mention one (a running daemon needs the file ~/.config/vibatchium/no-update-check instead)
 VIBATCHIUM_LOG_VERBS=1          # per-verb DEBUG audit trail
 VIBATCHIUM_DEFAULT_SAFETY=wrap  # session-default injection safety mode (alias: VIBATCHIUM_SAFETY_MODE)
-VIBATCHIUM_SECRET_ALLOW_CROSS_ORIGIN=1  # daemon-wide: let `fill --use-secret` write off-site (dangerous; prefer `origins`)
-VIBATCHIUM_SECRET_ALLOW_READBACK=1      # daemon-wide: allow value/eval/… while a vault secret is live, and secret fills into eval'd pages (dangerous)
-VIBATCHIUM_SECRETS_KEY=<b64-32> # vault key for headless/CI (else the OS keyring)
 VIBATCHIUM_SKILLS=1             # surface per-host skill notes on go/explore (opt-in)
 VIBATCHIUM_PLUGINS=0            # disable plugin discovery at daemon startup
 VIBATCHIUM_AUTO_INSTALL=0       # disable one-time Chrome auto-install on first launch (offline/CI)
@@ -966,13 +862,13 @@ VIBATCHIUM_FILE_ROOTS=<a>:<b>   # daemon env: every caller path must resolve ins
 
 **MCP output limits.** `text`, `html`, `map`, `map_compact` and `explore` return at most 40,000 characters over MCP, with `truncated: true` and `total_chars`; pass `max_chars` for more. The CLI is uncapped.
 
-**MCP tool surface (0.8.0).** `vb mcp` exposes the **lean** profile (89 verbs — the 80%-case: browse, extract, interact, screenshot, tabs, multi-session, the agent loop incl. `explore`/`expect`) by default, not all 165. Pass `vb mcp --caps=full` (or `all`) for everything, or a custom bucket CSV. The long tail (network, devtools incl. `console_*`, secrets, safety, liveview, goals, storage, **and plugin verbs**) is one re-registration away — note the lean default also hides dotted plugin verbs, so pass `--caps=full` or `--caps=lean,plugins` if an agent needs them over MCP.
+**MCP tool surface (0.8.0).** `vb mcp` exposes the **lean** profile (89 verbs — the 80%-case: browse, extract, interact, screenshot, tabs, multi-session, the agent loop incl. `explore`/`expect`) by default, not all 143. Pass `vb mcp --caps=full` (or `all`) for everything, or a custom bucket CSV. The long tail (network, devtools incl. `console_*`, secrets, safety, liveview, goals, storage, **and plugin verbs**) is one re-registration away — note the lean default also hides dotted plugin verbs, so pass `--caps=full` or `--caps=lean,plugins` if an agent needs them over MCP.
 
 **`--caps min` — for clients without tool search.** Claude Code defers MCP tools
 behind tool search, so `lean` costs it little. A client that loads every schema
-on every turn pays for all 89 — about 75 KB, ~18.6k tokens of `tools/list`
-(`full`: 165 tools, ~135 KB, ~33.7k). `vb mcp --caps min` (or `vb setup --caps
-min`) exposes 12 tools in ~15 KB, ~3.8k tokens: `explore`, `go`, `extract`,
+on every turn pays for all 89 — about 75 KB, ~18.5k tokens of `tools/list`
+(`full`: 143 tools, ~118 KB, ~29.5k). `vb mcp --caps min` (or `vb setup --caps
+min`) exposes 12 tools in ~15 KB, ~3.7k tokens: `explore`, `go`, `extract`,
 `screenshot`, `text`, `map_compact`, `click`, `fill`, `press`, `expect`,
 `session_close` and the always-on `status`. That covers reading a walled page and a short
 form or search flow. `go` auto-starts the session, `expect` does the waiting, and
@@ -1018,32 +914,6 @@ key listing matching notes for the host. Notes are **injection-scanned on read**
 (high-risk content withheld) and **secret-scanned on write** (refused if they
 look like they contain a token/key — use `--allow-secrets` only when you're sure
 it's a false positive).
-
-## Goals — durable, budget-capped, externally-driven tasks
-
-> **Goals are deprecated and 0.23.0 removes them**, with all `vb goal` commands. Don't build
-> anything new on them. To keep an agent on certain sites, limit the network outside vb.
-
-A *goal* is a persisted task with a budget (steps / spend / wall-clock), an event
-stream, crash-resume, and per-goal session ownership. The daemon is the budget
-cop; **you are the driver** — there's no LLM inside the daemon. Drive the loop:
-
-```bash
-vb goal new "buy cheapest BTC" --session work --budget steps=40,spend_usd=2
-# then loop:
-vb goal next                    # pick a runnable goal, lock its session, get context
-#   … drive the browser with normal verbs (click/fill/go/…) …
-vb goal step <id> --observation '{"price": 64000}'   # record one step (charges budget)
-vb goal ask <id> "which card?" # pause for a human answer (→ needs_input)
-vb goal done <id> --outputs '{"ok": true}'           # finish
-```
-
-`goal next` returns `{goal, recent_events, caps, domain_allowlist}`; `goal step`
-hard-stops at the budget (`failed:budget_exceeded`). A goal left `running` when
-the daemon dies is flipped to `paused` on restart and `goal next` can pick it
-back up. Events persist in SQLite — poll `vb goal events <id> --after-seq N` (the
-`mcp_push://` notifier is a no-op; the store is the source of truth). Sub-goals:
-`goal spawn --parent <id>`; `goal tree <id>`; artifacts: `goal artifacts <id>`.
 
 ## Going deeper
 

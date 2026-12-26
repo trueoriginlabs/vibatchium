@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import contextlib
 import json as _json
 import logging
 import re
@@ -18,7 +17,6 @@ from io import BytesIO
 from pathlib import Path
 
 from . import elements, observe as _observe_mod
-from . import secret_guard as _secret_guard
 from .registry import current_session_ctx as _session_ctx
 from .settle import INPUT_TIMEOUT_S, bounded
 from .. import fspolicy
@@ -192,10 +190,6 @@ def register_extra(daemon) -> None:
         s = _session(d)
         html = args["html"]
         wait_until = args.get("wait_until", "domcontentloaded")
-        # 0.19.4: set_content rewrites the document but keeps its origin, so
-        # caller markup + script would run AS that origin — mark the document
-        # so a later secret fill into it is refused until a reload.
-        await _secret_guard.guard_caller_js(_entry(d), "content", s.page)
         await s.page.set_content(html, wait_until=wait_until)
         return {"set": True, "url": s.page.url}
 
@@ -640,15 +634,11 @@ def register_extra(daemon) -> None:
     @daemon.handler("record_start")
     async def _record_start(d, args):
         s = _session(d)
-        # A trace holds the value of every field, so it and a vault secret exclude
-        # each other (the fill checks `_recording`).
-        await _secret_guard.refuse_secret_readback(_entry(d), "record_start")
         await s.context.tracing.start(
             screenshots=bool(args.get("screenshots", True)),
             snapshots=bool(args.get("snapshots", True)),
             sources=bool(args.get("sources", False)),
         )
-        s._recording = True
         return {"recording": True}
 
     @daemon.handler("record_stop")
@@ -657,7 +647,6 @@ def register_extra(daemon) -> None:
         real = fspolicy.check_write(path, verb="record_stop")
         s = _session(d)
         await s.context.tracing.stop(path=real)
-        s._recording = False
         return {"path": path}
 
     # ─── highlight (visual debug) ─────────────────────────────────────────
@@ -729,8 +718,6 @@ def register_extra(daemon) -> None:
         host and `route_clear` it before the challenged navigation.
 
         Multi-page aware: route is registered on the context, so popups inherit it.
-        Non-terminal modes hand the request down via `route.fallback()`, so a
-        goal's navigation allowlist still applies to URLs this pattern matches.
         """
         s = _session(d)
         pattern = args["pattern"]
@@ -750,38 +737,15 @@ def register_extra(daemon) -> None:
             existing.setdefault("hits", 0)
             return {"updated": pattern, "mode": mode}
 
-        async def _proceed(route):
-            """Let the request go ahead WITHOUT swallowing the goal allowlist.
-
-            Playwright tries route handlers most-recently-registered first, so a
-            rule added after the goal's nav guard runs BEFORE it. Terminating
-            here with `continue_()` would perform the request directly and the
-            guard would never see the navigation — silently bypassing the
-            allowlist for every URL this pattern matches. `fallback()` hands the
-            request down the chain to the guard instead.
-
-            Only when a guard is actually installed: with no next handler,
-            `fallback()` does not reliably perform the request (the same reason
-            the guard itself uses `continue_()` — see browser.py).
-            """
-            if getattr(s, "_nav_guard_installed", False):
-                await route.fallback()
-            else:
-                await route.continue_()
-
         async def handler(route, request):
             rule = next((r for r in s._routes if r["pattern"] == pattern), None)
             if rule is None:
-                await _proceed(route)
+                await route.continue_()
                 return
             rule["hits"] = rule.get("hits", 0) + 1
             if rule["mode"] == "abort":
                 await route.abort()
             elif rule["mode"] == "fulfill":
-                # 0.19.4: caller bytes served AS the requested origin — mark
-                # the document they land in, like caller JS (secret_guard).
-                with contextlib.suppress(Exception):
-                    await _secret_guard.record_fulfilled(request, s.context)
                 await route.fulfill(
                     status=rule["status"],
                     body=rule["body"],
@@ -789,7 +753,7 @@ def register_extra(daemon) -> None:
                     headers=rule.get("headers") or {},
                 )
             else:
-                await _proceed(route)
+                await route.continue_()
 
         await s.context.route(pattern, handler)
         s._routes.append({
@@ -837,12 +801,6 @@ def register_extra(daemon) -> None:
                     pass
             s._routes = []
             out = {"cleared": n}
-        # 0.19.4: a fulfilled response may have planted a service worker (or
-        # Cache Storage entries) that keeps serving its origin after the rule
-        # is gone. Wipe them for every origin a fulfill rule ever answered.
-        wiped = await _secret_guard.clear_fulfilled_origins(s.context, s.page)
-        if wiped:
-            out["service_workers_cleared"] = wiped
         return out
 
     @daemon.handler("wait_response")
@@ -1852,7 +1810,6 @@ def register_extra(daemon) -> None:
         # Bounded for the same reason as `eval` — a wedged main thread would
         # otherwise hold entry.lock for the daemon's life.
         timeout_ms = int(args.get("timeout_ms") or 30_000)
-        await _secret_guard.guard_caller_js(_entry(d), "eval_handle", s.page)
         handle = await asyncio.wait_for(s.page.evaluate_handle(expr),
                                         timeout_ms / 1000)
         d._handle_counter += 1
@@ -1879,14 +1836,6 @@ def register_extra(daemon) -> None:
             raise KeyError(f"unknown handle: {hid} (use eval_handle first)")
         expr = args["expr"]
         timeout_ms = int(args.get("timeout_ms") or 30_000)
-        # The handle's page, not necessarily the current one.
-        page = None
-        with contextlib.suppress(Exception):
-            el = d._handles[hid].as_element()
-            frame = await el.owner_frame() if el is not None else None
-            page = frame.page if frame is not None else None
-        await _secret_guard.guard_caller_js(_entry(d), "handle_eval",
-                                            page or _session(d).page)
         return {"value": await asyncio.wait_for(d._handles[hid].evaluate(expr),
                                                 timeout_ms / 1000)}
 
@@ -2442,14 +2391,9 @@ def register_extra(daemon) -> None:
             url = spec["url"]
             extract_js = custom_extract or spec["extract"]
 
-        if _secret_guard.is_javascript_url(url):
-            await _secret_guard.guard_caller_js(_entry(d), "fingerprint", s.page)
         await s.page.goto(url, wait_until="networkidle", timeout=60_000)
         # Let JS detection scripts settle
         await asyncio.sleep(settle_ms / 1000)
-        if custom_extract:
-            # 0.19.4: caller-supplied JS, same guard as `eval`.
-            await _secret_guard.guard_caller_js(_entry(d), "fingerprint", s.page)
         signals = await bounded(s.page.evaluate(extract_js), "fingerprint", 60)
 
         # Backend tag from session entry (set by registry.create)
@@ -2555,10 +2499,6 @@ def register_extra(daemon) -> None:
             "maxChars": int(args.get("max_chars", 200)),
         }
         target = args.get("target") or args.get("selector")
-        if jarg["values"]:
-            # 0.19.4: values=true returns live input values — refused while a
-            # vault secret is live (the sensitive-field heuristic is no guard).
-            await _secret_guard.refuse_secret_readback(_entry(d), "detect_forms values=true")
         # wait_for so a wedged renderer frees the session lock (mirrors extract_fields).
         if target:
             loc = _guarded_locator(d, s.target, target)

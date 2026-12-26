@@ -25,6 +25,7 @@ from mcp.server.models import InitializationOptions
 from mcp.server.stdio import stdio_server
 
 from . import __version__, updates
+from .gone import GONE
 from .client import call as daemon_call, daemon_is_running, spawn_daemon
 from .setup_cmd import SAY_IT_ONCE
 
@@ -309,17 +310,13 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
                      "index": _int("Zero-based option index.")},
       "required": ["target"]},
      "select", None),
-    ("fill", "Clear an input and fill it with text. With use_secret, value comes from the "
-             "encrypted vault — and is only written into a page on the secret's own site "
-             "(https, same host or a subdomain, or the entry's `origins`); otherwise refused.",
+    ("fill", "Clear an input and fill it with text.",
      {"type": "object",
       "properties": {"target": _str("@eN ref or selector."),
-                     "text": _str("Text to fill (or use use_secret)."),
-                     "use_secret": _str("Vault reference 'site:key' (or 'site:totp'). Origin-bound: "
-                                        "the target must be on that site."),
+                     "text": _str("Text to fill."),
                      "index": _int("Fill the Nth match (0-based, document order) when the target matches several elements."),
                      "timeout_ms": _int("Timeout in ms.", 30_000)},
-      "required": ["target"]},
+      "required": ["target", "text"]},
      "fill", None),
     ("type", "Type text key by key into an element. Use this rather than fill when the "
              "field offers suggestions as you type, such as an address box.",
@@ -809,46 +806,6 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
          "scroll": _bool("Allow idle reading scrolls (default true).", True),
      }},
      "humanize_ambient", None),
-    # ─── Wave 6.3a: credential vault + TOTP ──────────────────────────
-    ("secret_init",
-     "Provision the vault key in the OS keyring (or print for env-var setups).",
-     {"type": "object", "properties": {
-         "prefer": _str("'keyring' (default) | 'env'."),
-         "print_key": _bool("Echo the key (env-var setup).", False),
-     }},
-     "secret_init", None),
-    ("secret_set",
-     "Store a secret. NEVER returns the value.",
-     {"type": "object", "properties": {
-         "site": _str("Site identifier."),
-         "key": _str("Key within site (e.g. 'username', 'password', 'totp-seed')."),
-         "value": _str("Secret value."),
-     }, "required": ["site", "key", "value"]},
-     "secret_set", None),
-    ("secret_list",
-     "List secrets in MASKED form. Never returns actual values.",
-     {"type": "object", "properties": {"site": _str("Filter by site.")}},
-     "secret_list", None),
-    ("secret_delete",
-     "Delete a key (or the whole site entry if key omitted).",
-     {"type": "object", "properties": {
-         "site": _str("Site."), "key": _str("Specific key (omit to drop the site).")},
-      "required": ["site"]},
-     "secret_delete", None),
-    ("secret_totp",
-     "Compute the current TOTP code for SITE's stored totp-seed.",
-     {"type": "object", "properties": {"site": _str("Site.")},
-      "required": ["site"]},
-     "secret_totp", None),
-    ("wait_email_code",
-     "Poll IMAP mailbox for an email matching SITE's email-poll filter; return the code.",
-     {"type": "object", "properties": {
-         "site": _str("Site whose email-poll secret to use."),
-         "timeout": _int("Total seconds to poll.", 60),
-         "max_age": _int("Skip emails older than this many seconds.", 300),
-         "mark_read": _bool("Mark source email as read after match.", False),
-     }, "required": ["site"]},
-     "wait_email_code", None),
     # ─── Wave 6.2a: per-session proxy ────────────────────────────────
     ("proxy_set",
      "Persist a proxy URL for the current session. Takes effect on next start. "
@@ -1083,109 +1040,6 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
          "source": _str("git+https://...#subpath or a local directory path.")},
       "required": ["source"]},
      "skill_import", None),
-    # ─── Goals: durable long-running operations (external-driver flow) ───
-    ("goal_new",
-     "Create a durable goal. The daemon persists its state + event stream; you "
-     "drive it via goal_next → (browser verbs) → goal_step in a loop. Goals "
-     "survive daemon restarts and enforce a budget.",
-     {"type": "object", "properties": {
-         "description": _str("What the goal is."),
-         "session": _str("Session the goal drives (default: active)."),
-         "notifier": _str("stdout:// | webhook://URL | mcp_push://"),
-         "budget": _str("Shorthand e.g. 'steps=30,minutes=20,spend_usd=2'."),
-         "caps": _str("Restrict caps for this goal (CSV)."),
-         "allow_domains": _str("CSV of allowed origins.")},
-      "required": ["description"]},
-     "goal_new", None),
-    ("goal_list", "List goals, optionally filtered by status.",
-     {"type": "object", "properties": {"status": _str("Filter by state.")}},
-     "goal_list", None),
-    ("goal_show", "Show a goal + its event stream (use after_seq to page).",
-     {"type": "object", "properties": {
-         "goal_id": _str("Goal id."),
-         "after_seq": _int("Only events after this seq.", 0)},
-      "required": ["goal_id"]},
-     "goal_show", None),
-    ("goal_events", "Fetch a goal's events after a sequence number (for tailing).",
-     {"type": "object", "properties": {
-         "goal_id": _str("Goal id."), "after_seq": _int("After seq.", 0)},
-      "required": ["goal_id"]},
-     "goal_events", None),
-    ("goal_next",
-     "Pick the next runnable goal, lock its session, and return driver context "
-     "(the goal, recent events, caps). Returns goal=null if none runnable.",
-     {"type": "object", "properties": {}}, "goal_next", None),
-    ("goal_step",
-     "Record one step of work on a goal: the action you took + the observation "
-     "you got. Charges the budget and hard-stops on exceed. Pass client_token "
-     "to make a retried step idempotent (no double-charge).",
-     {"type": "object", "properties": {
-         "goal_id": _str("Goal id."),
-         "action": {"type": "object", "description": "The action taken."},
-         "observation": {"type": "object", "description": "What you observed."},
-         "model_call": {"type": "object",
-                        "description": "{model,input_tokens,output_tokens} or {cost_usd}."},
-         "client_token": _str("Idempotency token.")},
-      "required": ["goal_id"]},
-     "goal_step", None),
-    ("goal_ask",
-     "Pause the goal awaiting a human answer (status → needs_input).",
-     {"type": "object", "properties": {
-         "goal_id": _str("Goal id."), "question": _str("The question.")},
-      "required": ["goal_id", "question"]},
-     "goal_ask", None),
-    ("goal_answer", "Supply the awaited answer; goal becomes runnable again.",
-     {"type": "object", "properties": {
-         "goal_id": _str("Goal id."), "text": _str("The answer.")},
-      "required": ["goal_id", "text"]},
-     "goal_answer", None),
-    ("goal_done", "Mark the goal complete with optional outputs.",
-     {"type": "object", "properties": {
-         "goal_id": _str("Goal id."),
-         "outputs": {"type": "object", "description": "Result payload."}},
-      "required": ["goal_id"]},
-     "goal_done", None),
-    ("goal_pause", "Pause a running goal (releases its session).",
-     {"type": "object", "properties": {"goal_id": _str("Goal id.")},
-      "required": ["goal_id"]},
-     "goal_pause", None),
-    ("goal_resume", "Resume a paused goal and start it immediately.",
-     {"type": "object", "properties": {"goal_id": _str("Goal id.")},
-      "required": ["goal_id"]},
-     "goal_resume", None),
-    ("goal_cancel", "Cancel a goal (terminal).",
-     {"type": "object", "properties": {"goal_id": _str("Goal id.")},
-      "required": ["goal_id"]},
-     "goal_cancel", None),
-    ("goal_fail", "Mark a goal failed (terminal).",
-     {"type": "object", "properties": {
-         "goal_id": _str("Goal id."), "reason": _str("Failure reason.")},
-      "required": ["goal_id"]},
-     "goal_fail", None),
-    ("goal_spawn",
-     "Create a child goal under a parent (inherits the parent's "
-     "session/budget/caps unless overridden).",
-     {"type": "object", "properties": {
-         "parent_id": _str("Parent goal id."),
-         "description": _str("What the child goal is."),
-         "session": _str("Session for the child (default: parent's)."),
-         "budget": _str("Child budget (default: parent's)."),
-         "caps": _str("Caps for the child (default: parent's).")},
-      "required": ["parent_id", "description"]},
-     "goal_spawn", None),
-    ("goal_tree", "Return the goal hierarchy rooted at a goal id.",
-     {"type": "object", "properties": {"goal_id": _str("Root goal id.")},
-      "required": ["goal_id"]},
-     "goal_tree", None),
-    ("goal_artifacts",
-     "List a goal's artifacts, or record one with name + path.",
-     {"type": "object", "properties": {
-         "goal_id": _str("Goal id."),
-         "name": _str("Artifact name (with `path`, records it)."),
-         "path": _str("Artifact path (with `name`, records it)."),
-         "mime": _str("Artifact MIME type.")},
-      "required": ["goal_id"]},
-     "goal_artifacts", None),
 ]
 
 
@@ -1416,13 +1270,13 @@ _OPEN_WORLD = frozenset({
 _READ_ONLY = frozenset({
     "find", "count", "status", "url", "text", "html", "map", "map_compact",
     "attr", "links", "candidates", "detect_forms", "extract", "extract_fields",
-    "console_dump", "network_dump", "secret_list", "session_list", "geo_get",
+    "console_dump", "network_dump", "session_list", "geo_get",
     "liveview_url", "vision_find",
 })
 
 # Irreversible from the caller's point of view — data or state is destroyed.
 _DESTRUCTIVE = frozenset({
-    "stop", "shutdown", "secret_delete", "storage_restore", "session_delete",
+    "stop", "shutdown", "storage_restore", "session_delete",
     "clean", "cache_clear", "vision_cache_clear", "close",
 })
 
@@ -1539,6 +1393,8 @@ def _attach_fs_scope(args: dict) -> dict:
 
 @server.call_tool()
 async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.Content] | types.CallToolResult:
+    if name in GONE:
+        return _err(GONE[name])
     entry = _TOOL_BY_NAME.get(name)
     is_plugin_verb = entry is None and "." in name
     # If caps are active, refuse calls to tools outside the filter — protects
@@ -1565,15 +1421,6 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.Content]
     else:
         _name, _desc, _schema, cmd, mapper = entry
     args = mapper(arguments) if mapper else dict(arguments or {})
-
-    # 0.19.4: operator-only knobs are refused here, not just left out of the
-    # schema — the arguments dict is forwarded verbatim, so an injected agent
-    # could pass `allow_cross_origin` (or rewrite a vault entry's `origins`)
-    # and defeat secret origin binding. The CLI still accepts them.
-    from .secrets import agent_surface_violation
-    violation = agent_surface_violation(cmd, args)
-    if violation:
-        return _err(violation)
 
     args = _apply_mcp_start_posture(cmd, args)
     args = _attach_fs_scope(args)

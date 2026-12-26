@@ -334,7 +334,7 @@ def test_the_agent_text_reaches_every_channel():
 
 def test_websites_never_see_the_name():
     """Code that runs in a page, or is sent to a site, must not carry the name."""
-    for name in ("handlers", "secret_guard", "elements"):
+    for name in ("handlers", "elements"):
         src = (ROOT / "vibatchium/daemon" / f"{name}.py").read_text()
         assert not re.search(r"setAttribute\('data-(vb|vibatchium)|Mozilla[^\n]*vibatchium", src)
 

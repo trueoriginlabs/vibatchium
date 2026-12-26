@@ -19,9 +19,7 @@ from pathlib import Path
 import pytest
 
 import vibatchium
-from vibatchium.daemon import elements as _el
 from vibatchium.daemon import handlers as _h
-from vibatchium.daemon import secret_guard as _g
 from vibatchium.daemon.registry import current_session_ctx
 from vibatchium.daemon.settle import bounded, wait_settled
 
@@ -288,135 +286,6 @@ def test_settle_ends_when_playwright_overruns_its_own_timeout():
         return await asyncio.wait_for(wait_settled(page, cap_ms=200), 5)
 
     assert asyncio.run(run()) is False
-
-
-class _Frame:
-    """A frame, or a page when it has `frames`. `values` are its filled secrets."""
-
-    def __init__(self, *values, shows="", fail=None, frames=None, children=()):
-        self.values, self.shows, self.fail = values, shows, fail
-        self.page, self.child_frames, self.url = self, list(children), "https://x.test/"
-        if frames is not None:
-            self.frames = frames
-
-    async def evaluate(self, js):
-        if self.fail:
-            raise RuntimeError(self.fail)
-        return list(self.values)
-
-    async def aria_snapshot(self, **kw):
-        return self.shows
-
-
-def _snap(page, **kw):
-    return asyncio.run(_el.take_snapshot(page, **kw)).raw_yaml
-
-
-def test_a_secret_is_redacted_with_no_record_of_the_fill():
-    # Close a session on an attached Chrome and attach again: the record is gone,
-    # the filled page is not.
-    assert _snap(_Frame("hunter2", shows="pass: hunter2")) == "pass: «secret»"
-
-
-def test_secrets_in_nested_frames_are_redacted_longest_first():
-    shows, inner = "hunter2-long hunter2", _Frame("hunter2-long")
-    for page in (_Frame(shows=shows, frames=[_Frame("hunter2"), inner]),
-                 _Frame("hunter2", shows=shows, children=[_Frame(children=[inner])])):
-        assert _snap(page) == "«secret» «secret»"
-
-
-@pytest.mark.parametrize("value, shown", [
-    ('pQ"zz\\Kx: #9!', r'pQ\"zz\\Kx: #9!'), ("two  spaces77", "two spaces77"),
-    ("trail77 ", "trail77"), ('a"  b', r'a\" b'), ("a\u200bb77", "ab77"),
-    ("x\x01y\x7f", r"x\x01y\x7f"), ("nb\u00a0sp", "nb sp")])
-def test_secrets_are_found_the_way_a_snapshot_prints_them(value, shown):
-    assert _snap(_Frame(value, shows=f'textbox "P": "{shown}"')) == 'textbox "P": "«secret»"'
-
-
-def test_a_page_too_busy_for_the_first_look_is_asked_again():
-    # Busy for a moment: the lookup gave up, the snapshot waited and got the text.
-    for marked in (False, True):
-        page = _Frame("hunter2", shows="pass: hunter2", fail="busy")
-        if marked:
-            _g.mark_frame(page, page)
-
-        async def recovers(page=page, **kw):
-            page.fail = None
-            return page.shows
-
-        page.aria_snapshot = recovers
-        assert _snap(page, strict=marked) == "pass: «secret»"
-
-
-def test_a_page_that_answers_is_asked_once():
-    page, asked = _Frame("hunter2", shows="pass: hunter2"), []
-    real = page.evaluate
-    page.evaluate = lambda js: asked.append(1) or real(js)
-    assert _snap(page) == "pass: «secret»" and asked == [1]
-
-
-def test_a_reload_after_the_snapshot_does_not_lose_the_secret():
-    page = _Frame("hunter2")
-
-    async def then_reloads(**kw):
-        page.values = ()
-        return "pass: hunter2"
-
-    page.aria_snapshot = then_reloads
-    assert _snap(page) == "pass: «secret»"
-
-
-def test_an_iframe_already_gone_does_not_stop_the_model():
-    ad = _Frame(fail="Frame was detached")
-    ad.is_detached = lambda: True
-    assert _snap(_Frame(shows="news", frames=[_Frame(), ad]), strict=True) == "news"
-
-
-def test_a_short_secret_does_not_break_the_refs():
-    assert _snap(_Frame("1", shows='textbox "P" [ref=f1e1]: "1"')) \
-        == 'textbox "P" [ref=f1e1]: "«secret»"'
-
-
-def test_only_a_frame_that_held_a_secret_can_withhold_the_text():
-    # A hung ad iframe, long after the login, must not cost `map` its answer.
-    login, ad = _Frame(), _Frame(fail="no answer")
-    page = _Frame(shows="news", frames=[login, ad])
-    _g.mark_frame(page, login)
-    assert _snap(page) == "news"
-    with pytest.raises(_el.SecretsUnchecked):       # but it does for a model
-        _snap(page, strict=True)
-    _g.mark_frame(page, ad)
-    with pytest.raises(RuntimeError, match="withheld") as err:
-        _snap(page)
-    assert "news" not in str(err.value)
-
-
-@pytest.mark.parametrize("fail, sent", [(None, ["pass: «secret»"]), ("no answer", [])])
-def test_observe_never_sends_a_secret_to_the_model(monkeypatch, fail, sent):
-    from vibatchium.daemon import observe
-    got, cached = [], []
-
-    async def llm(intent, url, text, **kw):
-        got.append(text)
-
-    monkeypatch.setattr(observe, "llm_plan", llm)
-    monkeypatch.setattr(observe, "cache_put", lambda *a: cached.append(a))
-    page = _Frame("hunter2", shows="pass: hunter2", fail=fail)      # never marked
-    out = asyncio.run(observe.observe(page, "log in", use_llm=True, force_refresh=True))
-    assert got == sent
-    # A plan made without the model must not be served to the next --llm call.
-    assert bool(cached) is not bool(out.get("llm_skipped")) and bool(cached) is bool(sent)
-
-
-def test_an_unanswered_mask_is_not_reported_as_masked(monkeypatch):
-    async def timed_out(call, what, timeout_s=0, **kw):
-        call.close()
-        raise TimeoutError(what)
-
-    monkeypatch.setattr(_h, "bounded", timed_out)
-    handle = types.SimpleNamespace(evaluate=lambda js: _hang())
-    # _fill_secret refuses to write unless this is "masked" or "password".
-    assert asyncio.run(_h._mask_secret_render(handle)) == "error"
 
 
 def _quick(monkeypatch, module):

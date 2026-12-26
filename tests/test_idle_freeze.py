@@ -52,7 +52,7 @@ def _entry(mode="launch", headless=True, backend="patchright"):
     sess = types.SimpleNamespace(
         context=types.SimpleNamespace(pages=[]),
         page=types.SimpleNamespace(url="about:blank"),
-        frame_ref=None, mode=mode, headless=headless, nav_allowlist=None)
+        frame_ref=None, mode=mode, headless=headless)
     e = SessionEntry(name="t", profile_dir=Path("/tmp/vbtest-freeze"),
                      session=sess)
     e.flags["backend"] = backend
@@ -339,14 +339,14 @@ def test_eval_verb_thaws_before_probing_the_page(monkeypatch):
 
 
 def test_non_page_wait_verbs_are_excluded_from_the_thaw_set():
-    # Guard the boundary: sleep/wait_email_code/wait_response don't touch the
+    # Guard the boundary: sleep/wait_response don't touch the
     # renderer (so freezing during them is fine), status must report truthfully
     # without thawing, and the page-driving waits ARE covered.
     from vibatchium.daemon.server import Daemon
     for v in ("wait_selector", "wait_ref", "wait_url", "wait_load",
               "wait_fn", "explore"):
         assert v in Daemon.PAGE_WAIT_VERBS
-    for v in ("sleep", "wait_email_code", "wait_response", "status", "ping",
+    for v in ("sleep", "wait_response", "status", "ping",
               "verify_url", "set_log_verbs"):
         assert v in Daemon.UNLOCKED_VERBS and v not in Daemon.PAGE_WAIT_VERBS
 

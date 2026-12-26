@@ -11,7 +11,7 @@ services:
     build:
       context: .
       args:
-        EXTRAS: annotate,llm,liveview,secrets,rest
+        EXTRAS: annotate,llm,liveview,rest
     image: vibatchium:0.3.0
     container_name: vibatchium
     restart: unless-stopped
@@ -19,9 +19,6 @@ services:
       - "127.0.0.1:8000:8000"   # REST shim
       - "127.0.0.1:9223:9223"   # live-view
     environment:
-      # Per-session vault key for headless containers (avoids OS keyring).
-      # GENERATE YOUR OWN: openssl rand -base64 32 > .secrets-key
-      VIBATCHIUM_SECRETS_KEY: "${VIBATCHIUM_SECRETS_KEY:-}"
       # Anthropic API key for vision-first / LLM observe (optional)
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
       # Max concurrent browser sessions

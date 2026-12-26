@@ -69,19 +69,8 @@ os.environ.setdefault("VIBATCHIUM_TEST_PROFILE",
 os.environ["VIBATCHIUM_GESTURES"] = os.path.join(
     _run_dir("gest"), "gestures.json")
 
-# Vault isolation MUST run BEFORE any vibatchium import (same as SOCK_PATH above):
-# secrets.py freezes VAULT_PATH from this env at import time, and the fixed test key
-# re-keys the WHOLE vault file on every save. If VAULT_PATH froze to the real
-# ~/.config/vibatchium/secrets.enc (because the env was set later, in a fixture body),
-# an in-process test that imports secrets and calls set_secret would re-encrypt the
-# user's real vault under the test key and make every existing entry permanently
-# undecryptable. Setting it here — before pytest collects any test module — makes that
-# impossible in the test PROCESS, not just the daemon subprocess.
-import base64 as _b64
-os.environ["VIBATCHIUM_SECRETS_KEY"] = _b64.b64encode(b"\x02" * 32).decode()
-os.environ["VIBATCHIUM_VAULT_PATH"] = str(
-    Path(_run_dir("vault")) / "secrets.enc"
-)
+# No test may look at the user's old vault (read by `vb secret show`).
+os.environ["VIBATCHIUM_VAULT_PATH"] = os.path.join(_run_dir("vault"), "secrets.enc")
 
 import pytest
 
@@ -98,9 +87,6 @@ def _daemon_lifecycle():
     # extra Chromes and confuse process-counting assertions. Tests that need
     # warm behavior set the env explicitly inside the test.
     os.environ["VIBATCHIUM_WARM"] = "off"
-    # The fixed test vault key + disposable vault path are set at MODULE TOP (before
-    # any vibatchium import) so secrets.VAULT_PATH can't freeze to the real vault in
-    # the test process. See the block above the `import pytest` line.
     # ensure no prior daemon is around
     if daemon_is_running():
         try:

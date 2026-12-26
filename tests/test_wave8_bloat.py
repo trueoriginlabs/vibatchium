@@ -136,22 +136,6 @@ async def test_ephemeral_refuses_out_of_tree_profile(tmp_path, monkeypatch):
     assert pdir.exists(), "out-of-tree profile must NOT be deleted"
 
 
-async def test_goal_ownership_clears_ephemeral_flag(tmp_path):
-    """A session flagged ephemeral that becomes goal-owned must have the flag
-    cleared — its checkpoints live in the profile dir, so a goal needs it to
-    survive close/resume rather than be deleted."""
-    from vibatchium.daemon.server import Daemon
-    from vibatchium.daemon.registry import SessionEntry
-    from vibatchium.goals.handlers import _make_caps_cb
-    d = Daemon()
-    entry = SessionEntry(name="goalsess", profile_dir=tmp_path / "goalsess",
-                         session=object(), ephemeral=True)
-    d.registry._entries["goalsess"] = entry
-    caps_cb = _make_caps_cb(d)
-    caps_cb("goalsess", None)  # goal claims the session (no caps pinned)
-    assert entry.ephemeral is False, "goal ownership must clear the ephemeral flag"
-
-
 async def test_warming_names_includes_parked_and_inflight():
     """clean must treat pre-warming Chromes as in-use (they hold a live lock)
     even though they're not in the registry's _entries."""
@@ -389,8 +373,8 @@ def test_clean_apply_json_requires_yes(local_server):
 
 
 def test_clean_is_in_session_cap_bucket():
-    """`clean` must be reachable under the `session` cap (so cap-gated REST /
-    Goals can use it) and denied otherwise."""
+    """`clean` must be reachable under the `session` cap (so cap-gated REST
+    can use it) and denied otherwise."""
     from vibatchium.caps import verb_in_caps, resolve_caps
     assert verb_in_caps("clean", resolve_caps("session"))
     assert not verb_in_caps("clean", resolve_caps("nav"))

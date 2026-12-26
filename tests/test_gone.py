@@ -1,0 +1,158 @@
+"""The vault, one-time codes and goals are gone. Old calls say so in one line, on every
+surface, and do nothing; the old files stay; `vb secret show` reads them for a person."""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import pty
+import subprocess
+import sys
+
+import pytest
+from click.testing import CliRunner
+
+from vibatchium import caps
+from vibatchium.cli import cli
+from vibatchium.gone import GONE
+
+SIGN_IN = ("secret_init", "secret_set", "secret_list", "secret_delete", "secret_totp",
+           "wait_email_code")
+KEY = base64.b64encode(b"\x07" * 32).decode()
+
+
+def _daemon(monkeypatch):
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    from vibatchium.daemon.server import Daemon
+    return Daemon()
+
+
+async def test_the_daemon_says_the_command_is_gone(monkeypatch):
+    d = _daemon(monkeypatch)
+    assert len(GONE) == 22
+    for cmd in GONE:
+        out = await d.dispatch({"cmd": cmd, "args": {"site": "x", "value": "hunter2"}, "id": "1"})
+        assert out["ok"] is False and "removed in 0.23.0" in out["error"]
+        assert "\n" not in out["error"] and "hunter2" not in out["error"]
+        assert ("vb login" in out["error"]) is (cmd in SIGN_IN)
+    assert not set(GONE) & set(d._handlers)
+
+
+async def test_fill_with_a_vault_reference_touches_nothing(monkeypatch):
+    # Ignoring it would clear the field and report success.
+    d = _daemon(monkeypatch)
+    with pytest.raises(ValueError, match="Nothing was filled.*vb login"):
+        await d._handlers["fill"](d, {"target": "#p", "use_secret": "x.test:password"})
+
+
+async def test_mcp_and_rest_say_so_under_any_caps(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from vibatchium import mcp_server
+    from vibatchium.rest import build_app
+    for active in (None, {"nav"}):
+        monkeypatch.setattr(mcp_server, "_ACTIVE_CAPS", active)
+        out = await mcp_server.call_tool("secret_set", {"site": "x", "key": "y", "value": "z"})
+        assert out.isError and "vb login" in out.content[0].text
+    for spec in (None, "nav"):
+        r = TestClient(build_app(require_auth=False, caps=spec)).post("/v1/goal_new", json={})
+        assert r.status_code == 410 and "removed in 0.23.0" in r.json()["detail"]
+    assert not set(GONE) & {t[0] for t in mcp_server.TOOLS}
+
+
+@pytest.mark.parametrize("args", [
+    ["secret"], ["secret", "set", "x.test", "password", "hunter2"],
+    ["secret", "set", "x.test", "password", "--stdin"], ["wait-email-code", "x.test", "--timeout", "5"],
+    ["goal", "new", "buy it", "--budget", "steps=3"], ["goal"],
+    ["fill", "#p", "--use-secret", "x.test:password"],
+    ["fill", "#p", "--use-secret", "x.test:password", "--allow-cross-origin"]])
+def test_the_cli_says_so_without_calling_the_daemon(monkeypatch, args):
+    monkeypatch.setattr("vibatchium.cli.call", lambda *a, **k: pytest.fail("called the daemon"))
+    r = CliRunner().invoke(cli, args)
+    assert r.exit_code == 2 and "removed in 0.23.0" in r.output and "hunter2" not in r.output
+    assert r.output.count("\n") == 1
+
+
+def test_old_caps_in_an_agents_config_still_start_the_server():
+    assert caps.verb_in_caps("go", caps.resolve_caps("lean,secrets,goals"))
+    only = caps.resolve_caps("secrets")          # must not turn into "no filter"
+    assert only is not None and not caps.verb_in_caps("go", only)
+    with pytest.raises(caps.CapsError):
+        caps.resolve_caps("secretz")
+
+
+# ─── vb secret show ─────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def vault(tmp_path):
+    """A home with an old vault file in it, and the environment of a person's terminal."""
+    secret = pytest.importorskip("nacl.secret")
+    path = tmp_path / ".config" / "vibatchium" / "secrets.enc"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(secret.SecretBox(base64.b64decode(KEY)).encrypt(json.dumps(
+        {"version": 1, "sites": {"x.test": {"username": "al", "password": "hun\x1bter 2ü"}}}).encode()))
+    (path.parent / "goals.db").write_bytes(b"old goals")
+    (tmp_path / "run").mkdir()
+    env = {"HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(tmp_path / "run"), "LANG": "C.UTF-8",
+           "PATH": os.environ["PATH"], "TERM": "dumb", "VIBATCHIUM_NO_UPDATE_CHECK": "1",
+           "VIBATCHIUM_SECRETS_KEY": KEY}
+    return path, env
+
+
+def _at_a_terminal(env, typed="y\n", *args):
+    """Run `vb secret show` with a real pseudo-terminal on stdin, stdout and stderr."""
+    ours, theirs = pty.openpty()
+    p = subprocess.Popen([sys.executable, "-m", "vibatchium.cli", *(args or ("secret", "show"))],
+                         stdin=theirs, stdout=theirs, stderr=theirs, env=env)
+    os.close(theirs)
+    os.write(ours, typed.encode())
+    out = b""
+    while True:
+        try:
+            chunk = os.read(ours, 4096)
+        except OSError:                     # Linux: EIO once the other side is closed
+            break
+        if not chunk:
+            break
+        out += chunk
+    os.close(ours)
+    return p.wait(timeout=30), out.decode()
+
+
+def test_secret_show_prints_the_vault_and_changes_nothing(vault):
+    path, env = vault
+    before = {f: f.read_bytes() for f in path.parent.iterdir()}         # vault and goals.db
+    code, out = _at_a_terminal(env)
+    assert code == 0 and "x.test" in out and "username: al" in out
+    assert r"password: hun\x1bter 2ü" in out        # an escape code must not run
+    # Nothing else in that home either: no daemon was started and no log written.
+    assert {f: f.read_bytes() for f in path.parents[2].rglob("*") if not f.is_dir()} == before
+
+
+def test_secret_show_prints_nothing_after_a_no(vault):
+    code, out = _at_a_terminal(vault[1], "n\n")
+    assert code == 1 and "hun" not in out
+
+
+@pytest.mark.parametrize("extra", [
+    {"CLAUDE_CODE_SESSION_ID": "1"}, {"CODEX_THREAD_ID": "1"}, {"CURSOR_AGENT": "1"},
+    {"GEMINI_CLI": "1"}, {"CLAUDE_CODE_SESSION_ATTENDED": "0"}])
+def test_secret_show_refuses_an_agent_even_at_a_terminal(vault, extra):
+    code, out = _at_a_terminal({**vault[1], **extra})
+    assert code == 2 and "agent session" in out and "hun" not in out
+
+
+def test_secret_show_refuses_a_pipe(vault):
+    r = subprocess.run([sys.executable, "-m", "vibatchium.cli", "secret", "show"], input="y\n",
+                       env=vault[1], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 2 and "real terminal" in r.stderr and "hun" not in r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("change, says", [
+    ({"VIBATCHIUM_SECRETS_KEY": base64.b64encode(b"\x08" * 32).decode()}, "could not be read"),
+    ({"VIBATCHIUM_SECRETS_KEY": "short"}, "not valid base64"),
+    ({"VIBATCHIUM_VAULT_PATH": "/nonexistent/secrets.enc"}, "no vault file")])
+def test_secret_show_explains_what_is_wrong(vault, change, says):
+    code, out = _at_a_terminal({**vault[1], **change})
+    assert code == 1 and says in out.replace("\r\n", " ") and "Traceback" not in out

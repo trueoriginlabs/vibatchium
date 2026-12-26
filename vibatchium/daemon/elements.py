@@ -13,13 +13,10 @@ Public API:
 """
 from __future__ import annotations
 
-import asyncio
 import difflib
 import re
 from dataclasses import dataclass, field
 
-from . import secret_guard as _guard
-from .settle import bounded
 
 
 REF_RE = re.compile(r"\[ref=((?:f\d+)?e\d+)\]")  # f1e5 = element e5 in the page's frame 1
@@ -62,100 +59,10 @@ class Snapshot:
         return {"url": self.url, "yaml": self.text(indent=True), "refs": self.refs}
 
 
-# ─── vault secrets ────────────────────────────────────────────────────────
-#
-# The pixel mask hides a filled secret from screenshots, but an ARIA snapshot
-# prints a field's value inline. It is stripped here, where snapshots are made:
-# they are also kept (`diff_map` prints the old one after the page has moved on)
-# and sent to a model (`observe --llm`).
-
-# The old attribute stays here: vb before 0.22.0 may have filled a field in an attached Chrome.
-_SECRET_VALUES_JS = """() => {
-  const out = [];
-  const walk = (root) => {
-    for (const el of root.querySelectorAll('*')) {
-      if (el.value && (el.__vbSecret || el.getAttribute('data-masked') === 'filled' || el.hasAttribute('data-vb-secret'))) out.push(el.value);
-      if (el.shadowRoot) walk(el.shadowRoot);
-    }
-  };
-  walk(document);
-  return out;
-}"""
-_REF_MARK_RE = re.compile(r"(\[ref=[^\]]*\])")
-_JS_SPACE_RE = re.compile("[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+")
-_YAML_ESCAPES = {"\\": "\\\\", '"': '\\"', "\b": "\\b", "\f": "\\f",
-                 "\n": "\\n", "\r": "\\r", "\t": "\\t"}
-
-
-class SecretsUnchecked(RuntimeError):
-    """A frame that may hold a vault secret did not say which values to strip."""
-
-
-def _frames_under(surface) -> list:
-    """Every frame a snapshot of `surface` (a page or a frame) can include."""
-    if hasattr(surface, "frames"):
-        return list(surface.frames)
-    out = [surface]
-    for child in getattr(surface, "child_frames", []):
-        out += _frames_under(child)
-    return out
-
-
-def _as_shown(value: str) -> set[str]:
-    """The forms `value` can take in a snapshot. Playwright drops zero-width spaces and
-    soft hyphens, collapses whitespace, then escapes (yamlEscapeValueIfNeeded)."""
-    bare = value.replace("\u200b", "").replace("\u00ad", "")
-    forms = {value, _JS_SPACE_RE.sub(" ", bare).strip()}
-    return forms | {re.sub(r'[\\"\x00-\x1f\x7f-\x9f]', lambda m: _YAML_ESCAPES.get(
-        m[0], f"\\x{ord(m[0]):02x}"), f) for f in forms}
-
-
-async def _ask_frames(frames, timeout_s: float) -> tuple[set[str], dict]:
-    """The secrets in `frames`, and the frames that did not answer, with why."""
-    found = await asyncio.gather(
-        *(bounded(f.evaluate(_SECRET_VALUES_JS), "secret lookup", timeout_s) for f in frames),
-        return_exceptions=True)
-    values = {v for res in found if isinstance(res, list) for v in res}
-    return values, {f: r for f, r in zip(frames, found, strict=True) if isinstance(r, Exception)}
-
-
-def _gone(frame) -> bool:
-    return bool(getattr(frame, "is_detached", lambda: False)())
-
-
-async def take_snapshot(page, depth: int | None = None, *, strict: bool = False) -> Snapshot:
-    """`strict`: raise SecretsUnchecked if any frame at all could not be checked, not
-    only one we know we filled. For text that leaves this machine."""
-    # Every frame is asked, because what we remember of a fill dies with the session
-    # while an attached Chrome keeps the filled field. Asked first, since a reload after
-    # the snapshot would take the answer with it; and again if one was too busy to
-    # answer, since the snapshot waits far longer for the page than we do.
-    values, silent = await _ask_frames(_frames_under(page), 1)
-    silent = [f for f in silent if not _gone(f)]    # gone: not in the snapshot either
+async def take_snapshot(page, depth: int | None = None) -> Snapshot:
     # A Frame has no aria_snapshot of its own; its <body> locator does.
     surface = page if hasattr(page, "aria_snapshot") else page.locator("body")
     raw = await surface.aria_snapshot(mode="ai", depth=depth)
-    if silent:
-        owner = getattr(page, "page", page)
-        known = [f for f in silent if _guard.may_hold_secret(owner, f)]
-        rest = [f for f in silent if f not in known]
-        (more, failed), (others, unknown) = await asyncio.gather(
-            _ask_frames(known, 10), _ask_frames(rest, 1))
-        values |= more | others
-        if strict:
-            failed = {**failed, **unknown}
-        for exc in failed.values():
-            raise SecretsUnchecked(
-                f"this page could not be checked for vault secrets, so its text is "
-                f"withheld; try again ({exc})") from exc
-    if values:
-        # longest first: one may contain another
-        forms = sorted({f for v in values for f in _as_shown(v) if f}, key=len, reverse=True)
-        parts = _REF_MARK_RE.split(raw)         # a short secret must not break a ref
-        for n in range(0, len(parts), 2):
-            for form in forms:
-                parts[n] = parts[n].replace(form, "«secret»")
-        raw = "".join(parts)
     refs = REF_RE.findall(raw)
     return Snapshot(url=page.url, raw_yaml=raw, refs=refs)
 

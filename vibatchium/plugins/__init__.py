@@ -8,7 +8,7 @@ CLI (``vb x.search``), MCP, and REST exactly like the built-in verbs.
 Trust model: a plugin is Python running as your user. ``caps_required`` /
 ``secrets_required`` on a verb are *descriptive metadata* — the daemon reports
 them to operators but cannot enforce them against in-process plugin code (which
-can read the vault DB, query the keyring, or read /proc/<pid>/environ directly).
+can read vibatchium's profiles, query the keyring, or read /proc/<pid>/environ directly).
 Trust posture is exactly pip-package trust. Caps gating still applies to
 *external* callers over the socket; it does not sandbox plugin code itself.
 

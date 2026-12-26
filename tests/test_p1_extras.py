@@ -5,12 +5,8 @@ from vibatchium.client import call
 
 def _mock_host(local_server: str) -> str:
     """The fixture server under `mock.localhost` (Chrome resolves *.localhost
-    to loopback) rather than 127.0.0.1 / localhost. Since
-    0.19.4 every origin a fulfill rule answered for is remembered for the
-    session, and the next vault fill into it is refused once (a fulfilled
-    response could have planted a service worker). The vault tests fill into
-    127.0.0.1 and localhost, so the mocking tests use a third origin on the
-    same server."""
+    to loopback) rather than 127.0.0.1 / localhost, so a mocked answer can't
+    reach the pages other tests use."""
     return local_server.replace("127.0.0.1", "mock.localhost")
 
 

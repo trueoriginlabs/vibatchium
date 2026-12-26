@@ -31,11 +31,11 @@ jobs:
       - name: Install vibatchium + extras
         run: |
           python -m pip install -U pip
-          # [all] = annotate + llm + liveview + secrets + rest. Required so
-          # the vault, live-view, and REST tests can actually run rather than
+          # [all] = annotate + llm + liveview + rest; [secrets] reads an old vault.
+          # Required so those tests can actually run rather than
           # crashing on ModuleNotFoundError. GPL/AGPL extras (stealth-mouse,
           # nodriver) remain opt-in and are not exercised by the CI suite.
-          pip install -e ".[all]"
+          pip install -e ".[all,secrets]"
           pip install pytest pytest-asyncio pytest-timeout
 
       - name: Install patchright Chrome

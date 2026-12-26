@@ -340,7 +340,7 @@ def test_dispatch_keeps_the_mode_of_a_session_the_verb_closed(monkeypatch):
     d = _daemon(monkeypatch)
     sess = types.SimpleNamespace(context=types.SimpleNamespace(pages=[]),
                                  page=types.SimpleNamespace(url="about:blank"),
-                                 frame_ref=None, mode="launch", headless=True, nav_allowlist=None)
+                                 frame_ref=None, mode="launch", headless=True)
     e = SessionEntry(name="vbtest-wrap", profile_dir=Path("/tmp/vbtest-wrap"), session=sess)
     e.flags["safety_mode"] = "wrap"
     d.registry._entries["vbtest-wrap"] = e
@@ -448,7 +448,7 @@ def _entry(d, name, mode):
     from vibatchium.daemon.registry import SessionEntry
     sess = types.SimpleNamespace(context=types.SimpleNamespace(pages=[]),
                                  page=types.SimpleNamespace(url="about:blank"),
-                                 frame_ref=None, mode="launch", headless=True, nav_allowlist=None)
+                                 frame_ref=None, mode="launch", headless=True)
     e = SessionEntry(name=name, profile_dir=Path(f"/tmp/{name}"), session=sess)
     e.flags["safety_mode"] = mode
     d.registry._entries[name] = e

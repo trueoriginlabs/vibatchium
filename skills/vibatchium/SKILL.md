@@ -223,7 +223,7 @@ because backend and headedness are fixed at launch:
 
 Core install covers all browsing. Some lanes are opt-in extras:
 `[fetch]` (curl_cffi — powers **both** `vb fetch` and `vb search`),
-`[nodriver]`, `[llm]` (the `vision` lane), `[secrets]`. **Check, don't guess:**
+`[nodriver]`, `[llm]` (the `vision` lane). **Check, don't guess:**
 
     vb install      # prints every lane as available / missing
 

@@ -84,7 +84,7 @@ def test_tools_list(client_auth):
     names = {t["name"] for t in tools}
     # Sanity-check key verbs are present
     for need in ("start", "go", "click", "session_new", "fingerprint",
-                 "secret_set", "vision_click", "safety_set", "liveview_start"):
+                 "vision_click", "safety_set", "liveview_start"):
         assert need in names, f"{need!r} missing from /v1/tools"
 
 
@@ -222,7 +222,7 @@ def test_stream_no_auth_mode_no_token_required(client_noauth, local_server):
 
 @pytest.fixture
 def client_caps_minimal():
-    """REST with only `core,nav` — should refuse eval, secret_*, etc."""
+    """REST with only `core,nav` — should refuse eval etc."""
     app = build_app(require_auth=True, token="test-token-1234",
                     caps="core,nav")
     return TestClient(app)
@@ -244,15 +244,6 @@ def test_caps_blocks_eval(client_caps_minimal):
     )
     assert r.status_code == 403
     assert "not in allowed caps" in r.json()["detail"]
-
-
-def test_caps_blocks_secret_set(client_caps_minimal):
-    """`secret_set` is in `secrets` bucket — blocked under core,nav."""
-    r = client_caps_minimal.post(
-        "/v1/secret_set", json={"site": "x", "key": "y", "value": "z"},
-        headers={"Authorization": "Bearer test-token-1234"},
-    )
-    assert r.status_code == 403
 
 
 def test_caps_allows_in_bucket(client_caps_minimal, local_server):
@@ -283,7 +274,6 @@ def test_caps_tools_endpoint_filters(client_caps_minimal):
     body = r.json()
     names = {t["name"] for t in body["tools"]}
     assert "eval" not in names
-    assert "secret_set" not in names
     assert "go" in names
     assert "status" in names
     assert body["caps"] == "core,nav"

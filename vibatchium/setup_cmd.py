@@ -69,11 +69,11 @@ def _doc_block(binary: str) -> str:
 
 # ─── on-system discoverability: lean MCP surface + host-discoverable skill ──
 #
-# The MCP server exposes ~145 verbs. Registering the full surface buries the
+# The MCP server exposes ~140 verbs. Registering the full surface buries the
 # ~10 an agent actually reaches for and taxes the host's tool-selection. We
 # register a curated working set by default — enough to browse, extract,
 # interact, screenshot, switch tabs (OAuth/popup login), and run parallel
-# sessions — and leave the long tail (network, devtools, secrets, goals,
+# sessions — and leave the long tail (network, devtools,
 # storage, dialogs…) one re-registration away via `--caps=all`. Keep every name
 # here a real bucket in `caps.py` (test_setup_lean_caps_are_valid_buckets guards
 # against typos that would make `vb mcp --caps=…` fail at registration time).
@@ -313,7 +313,7 @@ because backend and headedness are fixed at launch:
 
 Core install covers all browsing. Some lanes are opt-in extras:
 `[fetch]` (curl_cffi — powers **both** `vb fetch` and `vb search`),
-`[nodriver]`, `[llm]` (the `vision` lane), `[secrets]`. **Check, don't guess:**
+`[nodriver]`, `[llm]` (the `vision` lane). **Check, don't guess:**
 
     vb install      # prints every lane as available / missing
 

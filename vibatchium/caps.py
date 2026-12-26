@@ -1,16 +1,16 @@
 """Capability buckets — the single source of truth for verb grouping.
 
 Buckets let an MCP client (or REST surface) opt into a subset of the verb
-surface, and let a running Goal pin its owned session to a restricted set of
-verbs (per-goal caps enforcement). This module is dependency-free (no ``mcp``,
-no daemon import) so it can be imported from the dispatcher, the MCP server, and
-the REST shim alike.
+surface. This module is dependency-free (no ``mcp``, no daemon import) so the MCP
+server and the REST shim can both import it.
 
 A verb can belong to multiple buckets; it's permitted if *any* selected bucket
 contains it. Dotted plugin verbs (``x.search``) are gated by the ``plugins``
 bucket. ``status`` is always permitted.
 """
 from __future__ import annotations
+
+from .gone import GONE_BUCKETS
 
 CAP_BUCKETS: dict[str, set[str]] = {
     "core":     {"start", "attach", "stop", "status", "set_log_verbs",
@@ -80,15 +80,9 @@ CAP_BUCKETS: dict[str, set[str]] = {
     # of this comment claimed.
     "search":   {"search"},
     "liveview": {"liveview_start", "liveview_stop", "liveview_url"},
-    "secrets":  {"secret_init", "secret_set", "secret_list", "secret_delete",
-                 "secret_totp", "wait_email_code"},
     "safety":   {"safety_set", "safety_status", "safety_scan", "safety_scan_html"},
     "skills":   {"skill_list", "skill_show", "skill_write", "skill_rm",
                  "skill_import"},
-    "goals":    {"goal_new", "goal_list", "goal_show", "goal_events",
-                 "goal_next", "goal_step", "goal_ask", "goal_answer",
-                 "goal_done", "goal_fail", "goal_pause", "goal_resume",
-                 "goal_cancel", "goal_spawn", "goal_tree", "goal_artifacts"},
     # Plugin verbs are discovered dynamically (not in the static TOOLS list).
     # The bucket holds no static names; it's a switch — when caps are active,
     # dotted plugin verbs are permitted only if `plugins` is in the cap set.
@@ -111,7 +105,7 @@ CAP_BUCKETS: dict[str, set[str]] = {
 #                  the step after every click, in place of eval with a sleep.
 #   map_compact    @eN refs, one line per element.
 #   click, fill    driven by those refs or @label:/@text: locators. fill (not
-#                  type): it clears first and is the vault-safe path.
+#                  type): it clears first.
 #   press          submit a search box / form with Enter.
 #   expect         one-call post-action check (element state / text / URL /
 #                  challenge wall) — stands in for wait_* + url.
@@ -128,7 +122,7 @@ MIN_VERBS: frozenset[str] = frozenset({
     "fill", "press", "expect", "session_close",
 })
 # A bucket as well as a profile, so it composes with the others like any
-# bucket does (`--caps min,search`) and the per-goal caps check can use it.
+# bucket does (`--caps min,search`).
 CAP_BUCKETS["min"] = set(MIN_VERBS)
 
 # Permitted regardless of the cap filter — necessities for an agent that needs
@@ -174,7 +168,7 @@ def resolve_caps(caps_spec: str | None) -> set[str] | None:
             expanded |= prof
         else:
             expanded.add(p)
-    bad = expanded - set(CAP_BUCKETS.keys())
+    bad = expanded - set(CAP_BUCKETS.keys()) - GONE_BUCKETS
     if bad:
         raise CapsError(
             f"unknown capability bucket(s): {sorted(bad)}. "

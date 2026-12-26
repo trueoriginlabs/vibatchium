@@ -106,7 +106,7 @@ def _make_daemon_entry():
     ctx = _FakeContext()
     sess = types.SimpleNamespace(
         context=ctx, page=types.SimpleNamespace(url="about:blank"),
-        frame_ref=None, mode="launch", headless=True, nav_allowlist=None,
+        frame_ref=None, mode="launch", headless=True,
         flags={"backend": "patchright"})
     entry = SessionEntry(name="t", profile_dir=Path("/tmp/vbtest-t"), session=sess)
     d.registry._entries["t"] = entry
@@ -208,8 +208,8 @@ def test_attach_relaunch_refuses():
         asyncio.run(reg.relaunch("att"))
 
 
-# ─── LIVE: real relaunch preserves entry identity + flags + nav guard ────
-def test_relaunch_preserves_flags_and_navguard():
+# ─── LIVE: real relaunch preserves entry identity + flags ────
+def test_relaunch_preserves_flags():
     from vibatchium.daemon.registry import SessionRegistry
 
     async def go():
@@ -217,15 +217,12 @@ def test_relaunch_preserves_flags_and_navguard():
         try:
             entry = await reg.create("vbtest-relaunch", headless=True,
                                      ephemeral=True)
-            entry.flags["goal_caps"] = "read"
-            entry.session.nav_allowlist = {"example.com"}
+            entry.flags["safety_mode"] = "wrap"
             old_session = entry.session
             e2 = await reg.relaunch("vbtest-relaunch")
             assert e2 is entry                       # SAME entry object
             assert e2.session is not old_session     # NEW browser session
-            assert e2.flags.get("goal_caps") == "read"   # flags preserved
-            assert e2.session.nav_allowlist == {"example.com"}  # wall carried fwd
-            assert e2.session._nav_guard_installed is True       # guard re-armed
+            assert e2.flags.get("safety_mode") == "wrap"   # flags preserved
             assert e2.snapshot is None and e2.handles == {}
             assert e2.recovered == 1
             await e2.session.page.goto("about:blank")  # fresh page is usable

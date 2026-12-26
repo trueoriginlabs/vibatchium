@@ -10,7 +10,7 @@
 # Variants: --build-arg EXTRAS=all,nodriver for the optional stealth backend.
 
 ARG PYTHON_VERSION=3.13
-ARG EXTRAS=annotate,llm,liveview,secrets,rest
+ARG EXTRAS=annotate,llm,liveview,rest
 
 # ─── builder ────────────────────────────────────────────────────────────
 FROM python:${PYTHON_VERSION}-slim AS builder

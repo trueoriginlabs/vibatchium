@@ -134,7 +134,7 @@ def test_review_size_follows_the_files(files, size):
 
 
 def test_a_deleted_test_gets_a_reviewer():
-    gone = ["tests/test_goals.py"]
+    gone = ["tests/test_proxy_egress_guard.py"]
     assert check.review(gone, deleted=gone).startswith("one reviewer")
 
 

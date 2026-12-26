@@ -378,7 +378,7 @@ def _deny_entries(write: bool) -> list[tuple[str, str, tuple[str, ...]]]:
     if xdg_d and os.path.isabs(xdg_d):
         for r in _XDG_DATA_DENY_RW + (_XDG_DATA_DENY_W if write else ()):
             add(os.path.join(xdg_d, r), f"$XDG_DATA_HOME/{r}")
-    # The vault can be relocated by env; never let a caller read/clobber it.
+    # The old vault file (gone in 0.23.0, but still on disk) can be relocated by env.
     vault = os.environ.get("VIBATCHIUM_VAULT_PATH")
     if vault:
         add(os.path.abspath(os.path.expanduser(vault)), "VIBATCHIUM_VAULT_PATH")
@@ -675,8 +675,7 @@ def check_nav_url(url, *, verb: str = "go") -> None:
     (``daemon/file_guard.py``) then judges every follow-on ``file:`` load the
     same way. Everything else that names a scheme (``view-source:``,
     ``chrome:``, ``devtools:``, ``filesystem:``, ``chrome-extension:`` …) is
-    refused. ``javascript:`` is left to the secret guard, which handles it as
-    ``eval``. A string with no scheme is left to the browser, which rejects
+    refused. ``javascript:`` is allowed: it does what ``eval`` does. A string with no scheme is left to the browser, which rejects
     it."""
     if not isinstance(url, str):
         return
@@ -705,9 +704,7 @@ def check_nav_url(url, *, verb: str = "go") -> None:
         return
     if scheme == "javascript":
         # Runs in the CURRENT page's origin — it can't reach the disk or
-        # browser internals, only what `eval` already could. The secret guard
-        # (daemon/secret_guard.py) treats it exactly like `eval`: refused while
-        # a vault secret is live, and it taints the document otherwise.
+        # browser internals, only what `eval` already could.
         return
     raise FileAccessDenied(
         f"navigation refused: {verb} to a {scheme!r} URL. vibatchium navigates "

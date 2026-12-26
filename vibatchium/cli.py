@@ -15,6 +15,7 @@ from pathlib import Path
 import click
 
 from . import __version__, updates
+from .gone import GONE, USE_SECRET
 from .client import call, daemon_is_running, DaemonError, DaemonNotRunning
 
 
@@ -461,7 +462,6 @@ def install(ctx, skip_chrome):
     _lane("PIL", "annotate", "annotated screenshots (`screenshot --annotate`)", "pillow")
     _lane("anthropic", "vision", "VLM read/locate (`visual-extract`, vision click)", "anthropic")
     _lane("aiohttp", "liveview", "live-view stream (`vb liveview`)", "aiohttp")
-    _lane("nacl", "secrets", "encrypted credential vault (`secret_*`)", "pynacl")
     _lane("fastapi", "rest", "REST shim (`vb serve`)", "fastapi")
 
     # The verdict reflects ONLY core checks (browse / daemon / MCP). A missing
@@ -2130,41 +2130,20 @@ def click_cmd(ctx, target, timeout_ms, index, auto_dismiss_banners):
 @click.option("--timeout", "timeout_ms", default=30_000, type=int)
 @click.option("--index", type=int, default=None,
               help="Fill the Nth match (0-based, from `vb candidates`) when TARGET is ambiguous.")
-@click.option("--use-secret", "use_secret", default=None,
-              help="Resolve value from vault: 'site:key' (or 'site:totp' for TOTP).")
-@click.option("--allow-cross-origin", "allow_cross_origin", is_flag=True,
-              help="With --use-secret: skip the origin check and write the secret "
-                   "into a page that is NOT on the secret's site. Operator-only "
-                   "(refused over MCP); prefer `vb secret set SITE origins ...`.")
+@click.option("--use-secret", "use_secret", hidden=True)      # gone; says so
+@click.option("--allow-cross-origin", is_flag=True, hidden=True, expose_value=False)
 @click.pass_context
-def fill(ctx, target, text_arg, timeout_ms, index, use_secret, allow_cross_origin):
-    """Clear an input and fill it with text (React-input-safe via Locator.fill).
-
-    With --use-secret site:key, value comes from the encrypted vault — never
-    appears in command line, response, or logs. It is ORIGIN-BOUND: written
-    only into a document on that site (https, the site's host or a subdomain
-    of it, or one of the entry's `origins`; loopback may be http), with every
-    enclosing frame allowed too, and never into about:blank frames or a page
-    you already ran `eval` in (reload first). Anything else is refused before
-    the secret is even resolved. While the value is in the field, `value` /
-    `eval` are refused; submit, navigate, or `fill TARGET ""` to clear it.
-    """
+def fill(ctx, target, text_arg, timeout_ms, index, use_secret):
+    """Clear an input and fill it with text (React-input-safe via Locator.fill)."""
+    if use_secret is not None:
+        _gone(USE_SECRET)
+    if text_arg is None:    # "" clears the field
+        click.echo("error: TEXT required", err=True)
+        sys.exit(2)
     args = {"target": target, "timeout_ms": timeout_ms}
     if index is not None:
         args["index"] = index
-    if allow_cross_origin and not use_secret:
-        click.echo("error: --allow-cross-origin only applies with --use-secret",
-                   err=True)
-        sys.exit(2)
-    if use_secret:
-        args["use_secret"] = use_secret
-        if allow_cross_origin:
-            args["allow_cross_origin"] = True
-    else:
-        if text_arg is None:    # "" clears the field
-            click.echo("error: TEXT or --use-secret required", err=True)
-            sys.exit(2)
-        args["text"] = text_arg
+    args["text"] = text_arg
     _emit(call("fill", args), ctx.obj["json"], "filled")
 
 
@@ -2983,118 +2962,67 @@ def safety_scan(ctx, text):
     _emit(call("safety_scan", {"text": text}), ctx.obj["json"])
 
 
-# ─── Wave 6.3a: credential vault + TOTP ──────────────────────────────────
+# ─── the vault and goals are gone (0.23.0) ───────────────────────────────
 
-@cli.group()
-def secret():
-    """Encrypted vault for per-site credentials + TOTP.
+_GONE = {"context_settings": {"ignore_unknown_options": True, "help_option_names": []},
+         "hidden": True}
 
-    Vault key is sourced from OS keyring (preferred) or VIBATCHIUM_SECRETS_KEY
-    env (base64-32-bytes; CI/headless). Run `vb secret init` once to
-    provision the key.
 
-        vb secret init
-        vb secret set github.com username alice
-        vb secret set github.com password 'hunter2'
-        vb secret set github.com totp-seed JBSWY3DPEHPK3PXP
-        vb secret list
-        vb fill @e7 --use-secret github.com:totp
+def _gone(message: str):
+    click.echo(f"error: {message}", err=True)
+    sys.exit(2)
 
-    `fill --use-secret` only writes into pages on the entry's site (https,
-    the site or a subdomain). If the login lives on another domain, list it:
 
-        vb secret set github.com origins "https://github.com,https://gist.github.com"
+@cli.command("goal", **_GONE)
+@click.argument("_args", nargs=-1, type=click.UNPROCESSED)
+def goal(_args):
+    """Removed in 0.23.0."""
+    _gone(GONE["goal_new"])
+
+
+@cli.command("wait-email-code", **_GONE)
+@click.argument("_args", nargs=-1, type=click.UNPROCESSED)
+def wait_email_code(_args):
+    """Removed in 0.23.0."""
+    _gone(GONE["wait_email_code"])
+
+
+@cli.command("secret", context_settings={"ignore_unknown_options": True})
+@click.argument("args", nargs=-1, type=click.UNPROCESSED)
+def secret(args):
+    """`vb secret show` prints what the old vault holds, so you can move it.
+
+    The vault itself was removed in 0.23.0; sign in by hand with `vb login`. The vault
+    file stays where it is. This command goes away in a later version.
+
+    It prints passwords, so it works only for a person at a real terminal: not in a
+    pipe, not from an agent. Clear the screen afterwards.
     """
+    if args != ("show",):
+        _gone(f"{GONE['secret_set']} `vb secret show` prints what the old vault holds.")
+    from . import updates
+    from .old_vault import VaultUnreadable, read
+    if updates.unattended() or updates.agent_session():
+        _gone("`vb secret show` prints passwords, so it does not run in an agent session. "
+              "Open a terminal of your own and run it there.")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        _gone("`vb secret show` prints passwords, so it runs only at a real terminal, "
+              "not in a pipe or a script.")
+    click.confirm("Print the stored passwords on this screen?", abort=True)
+    try:
+        sites = read()
+    except VaultUnreadable as exc:
+        click.echo(f"error: {exc}", err=True)
+        sys.exit(1)
+    def shown(text) -> str:     # an escape code must not reach the terminal
+        return "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(text))
 
-
-@secret.command("init")
-@click.option("--prefer", default="keyring",
-              type=click.Choice(["keyring", "env"]),
-              help="Where to store the generated key.")
-@click.option("--print-key", is_flag=True,
-              help="Echo the key (for env-var setups).")
-@click.option("--force", is_flag=True,
-              help="Overwrite an existing vault key. WITHOUT this flag, "
-                   "init refuses to run if ~/.config/vibatchium/secrets.enc "
-                   "exists — a new key would render the existing ciphertext "
-                   "permanently undecryptable.")
-@click.pass_context
-def secret_init(ctx, prefer, print_key, force):
-    """Generate and provision a vault key."""
-    args = {"prefer": prefer}
-    if print_key:
-        args["print_key"] = True
-    if force:
-        args["force"] = True
-    _emit(call("secret_init", args), ctx.obj["json"])
-
-
-@secret.command("set")
-@click.argument("site")
-@click.argument("key")
-@click.argument("value", required=False)
-@click.option("--stdin", is_flag=True, help="Read value from stdin (recommended for passwords).")
-@click.pass_context
-def secret_set(ctx, site, key, value, stdin):
-    """Store a secret. Use --stdin to avoid shell history."""
-    if stdin:
-        value = sys.stdin.read().strip()
-    if not value:
-        click.echo("error: value required (use VALUE arg or --stdin)", err=True)
-        sys.exit(2)
-    _emit(call("secret_set", {"site": site, "key": key, "value": value}),
-          ctx.obj["json"])
-
-
-@secret.command("list")
-@click.argument("site", required=False)
-@click.pass_context
-def secret_list(ctx, site):
-    """List secrets in masked form."""
-    args = {"site": site} if site else {}
-    _emit(call("secret_list", args), ctx.obj["json"])
-
-
-@secret.command("delete")
-@click.argument("site")
-@click.argument("key", required=False)
-@click.confirmation_option(prompt="really delete this secret?")
-@click.pass_context
-def secret_delete(ctx, site, key):
-    """Delete a single key, or all keys for the site if KEY omitted."""
-    args = {"site": site}
-    if key:
-        args["key"] = key
-    _emit(call("secret_delete", args), ctx.obj["json"])
-
-
-@secret.command("totp")
-@click.argument("site")
-@click.pass_context
-def secret_totp(ctx, site):
-    """Print the current TOTP code for SITE's stored totp-seed."""
-    _emit(call("secret_totp", {"site": site}), ctx.obj["json"], "code")
-
-
-@cli.command("wait-email-code")
-@click.argument("site")
-@click.option("--timeout", default=60, type=int)
-@click.option("--max-age", default=300, type=int,
-              help="Skip emails older than this many seconds.")
-@click.option("--mark-read", is_flag=True, help="Mark the source email as read.")
-@click.pass_context
-def wait_email_code(ctx, site, timeout, max_age, mark_read):
-    """Poll IMAP for an email matching SITE's stored email-poll filter,
-    return the extracted code.
-
-    Set the poll URL once via:
-        vb secret set example.com email-poll \\
-          'imaps://user:pass@imap.gmail.com:993?regex=\\d{6}&from=*@example.com'
-    """
-    args = {"site": site, "timeout": timeout, "max_age": max_age,
-            "mark_read": mark_read}
-    _emit(call("wait_email_code", args, timeout=timeout + 10),
-          ctx.obj["json"], "code")
+    for site, entries in sites.items():
+        click.echo(shown(site))
+        for name, value in entries.items():
+            click.echo(f"  {shown(name)}: {shown(value)}")
+    if not sites:
+        click.echo("the vault is empty")
 
 
 # ─── Wave 6.2c: evals benchmark suite ────────────────────────────────────
@@ -4174,7 +4102,7 @@ def mcp(caps, isolated, home, idle_timeout):
               help="Restrict the REST surface to these capability buckets "
                    "(comma-separated, same names as `mcp --caps`). Without "
                    "this flag, any authenticated client can invoke every verb "
-                   "including `eval`, `secret_*`, and file-writing verbs "
+                   "including `eval` and file-writing verbs "
                    "(local-code-equivalent access). Example: "
                    "--caps=core,nav,input,vision")
 def serve(host, port, insecure_no_auth, caps):
@@ -5235,294 +5163,6 @@ def skill_import(ctx, source):
     for s in res.get("skipped", []):
         click.echo(f"  skip {s.get('host')}/{s.get('file','')}: {s.get('reason')}",
                    err=True)
-
-
-@cli.group()
-def goal():
-    """Durable, resumable, budget-enforced long-running operations.
-
-    External-driver model: the daemon persists goal state + events; an agent
-    (you) calls `goal next` → drives the browser → `goal step` in a loop. Goals
-    survive daemon restarts (running→paused) and double-submits (--client-token).
-    """
-
-
-@goal.command("new")
-@click.argument("description_arg", required=False)
-@click.option("--description", "-d", "description_opt", default=None,
-              help="What the goal is (alias for the positional DESCRIPTION).")
-@click.option("--session", "session_name", default=None,
-              help="Session the goal drives (default: active session).")
-@click.option("--notifier", default=None,
-              help="stdout:// (default) | webhook://URL | mcp_push://")
-@click.option("--budget", default=None,
-              help="Shorthand, e.g. steps=30,minutes=20,spend_usd=2")
-@click.option("--driver", default="external",
-              type=click.Choice(["external", "builtin"]))
-@click.option("--caps", default=None, help="Restrict caps for this goal (CSV).")
-@click.option("--allow-domains", "allow_domains", default=None,
-              help="CSV of allowed origins.")
-@click.pass_context
-def goal_new(ctx, description_arg, description_opt, session_name, notifier,
-             budget, driver, caps, allow_domains):
-    """Create a goal (status: pending).
-
-    \b
-    vb goal new "buy the cheapest flight" --budget steps=40
-    vb goal new -d "buy the cheapest flight"   # -d alias also works
-    """
-    description = description_arg or description_opt
-    if not description:
-        raise click.UsageError(
-            "provide a goal description (positional, or -d/--description)")
-    args = {"description": description, "driver": driver}
-    if session_name:
-        args["session"] = session_name
-    if notifier:
-        args["notifier"] = notifier
-    if budget:
-        args["budget"] = budget
-    if caps:
-        args["caps"] = caps
-    if allow_domains:
-        args["allow_domains"] = allow_domains
-    res = call("goal_new", args)
-    if ctx.obj["json"]:
-        _emit(res, True)
-        return
-    click.echo(f"{res['id']}  [{res['status']}]  {res['description']}")
-
-
-@goal.command("list")
-@click.option("--status", default=None, help="Filter by state.")
-@click.pass_context
-def goal_list(ctx, status):
-    """List goals (optionally by status)."""
-    res = call("goal_list", {"status": status} if status else {})
-    if ctx.obj["json"]:
-        _emit(res, True)
-        return
-    goals = res.get("goals", [])
-    if not goals:
-        click.echo("no goals")
-        return
-    for g in goals:
-        c = g.get("consumed", {})
-        click.echo(f"{g['id']}  {g['status']:<11}  steps={c.get('steps',0)}  "
-                   f"{g['description'][:60]}")
-
-
-@goal.command("show")
-@click.argument("goal_id")
-@click.option("--after-seq", default=0, type=int, help="Only events after seq.")
-@click.pass_context
-def goal_show(ctx, goal_id, after_seq):
-    """Show a goal + its event stream."""
-    _emit(call("goal_show", {"goal_id": goal_id, "after_seq": after_seq}),
-          ctx.obj["json"])
-
-
-_GOAL_TERMINAL_KINDS = {"done", "failed", "cancelled"}
-
-
-def _print_goal_events(events):
-    for e in events:
-        payload = json.dumps(e.get("payload", {}))
-        if len(payload) > 200:
-            payload = payload[:197] + "..."
-        click.echo(f"#{e['seq']} {e['kind']}  {payload}")
-
-
-@goal.command("events")
-@click.argument("goal_id")
-@click.option("--after-seq", "after_seq", default=0, type=int,
-              help="Only events after this sequence number (poll to tail).")
-@click.option("--follow", "-f", is_flag=True,
-              help="Poll and print new events live until the goal ends "
-                   "(Ctrl-C to stop).")
-@click.pass_context
-def goal_events(ctx, goal_id, after_seq, follow):
-    """Print a goal's event stream (use --after-seq to page, -f to tail live)."""
-    res = call("goal_events", {"goal_id": goal_id, "after_seq": after_seq})
-    if ctx.obj["json"] and not follow:
-        _emit(res, True)
-        return
-    events = res.get("events", [])
-    if not follow:
-        if not events:
-            click.echo("no events" if after_seq == 0
-                       else f"no events after seq {after_seq}")
-            return
-        _print_goal_events(events)
-        return
-    # follow mode: human stream, poll until a terminal event or Ctrl-C
-    import time as _t
-    last = after_seq
-    if events:
-        _print_goal_events(events)
-        last = events[-1]["seq"]
-        if any(e["kind"] in _GOAL_TERMINAL_KINDS for e in events):
-            return
-    try:
-        while True:
-            _t.sleep(1.0)
-            res = call("goal_events", {"goal_id": goal_id, "after_seq": last})
-            evs = res.get("events", [])
-            if evs:
-                _print_goal_events(evs)
-                last = evs[-1]["seq"]
-                if any(e["kind"] in _GOAL_TERMINAL_KINDS for e in evs):
-                    break
-    except KeyboardInterrupt:
-        click.echo("(stopped)", err=True)
-
-
-@goal.command("next")
-@click.pass_context
-def goal_next(ctx):
-    """Pick the next runnable goal, lock its session, return driver context."""
-    _emit(call("goal_next"), ctx.obj["json"])
-
-
-@goal.command("step")
-@click.argument("goal_id")
-@click.option("--action", default=None, help="JSON of the action taken.")
-@click.option("--observation", default=None, help="JSON of the observation.")
-@click.option("--model-call", "model_call", default=None,
-              help="JSON: {model, input_tokens, output_tokens} or {cost_usd}.")
-@click.option("--client-token", "client_token", default=None,
-              help="Idempotency token — replays are no-ops.")
-@click.pass_context
-def goal_step(ctx, goal_id, action, observation, model_call, client_token):
-    """Record one step (charges budget, may hard-stop on exceed)."""
-    def _j(s):
-        if s is None:
-            return None
-        try:
-            return json.loads(s)
-        except json.JSONDecodeError:
-            raise click.UsageError(f"not valid JSON: {s!r}") from None
-    args = {"goal_id": goal_id}
-    if action is not None:
-        args["action"] = _j(action)
-    if observation is not None:
-        args["observation"] = _j(observation)
-    if model_call is not None:
-        args["model_call"] = _j(model_call)
-    if client_token:
-        args["client_token"] = client_token
-    _emit(call("goal_step", args), ctx.obj["json"])
-
-
-@goal.command("ask")
-@click.argument("goal_id")
-@click.argument("question")
-@click.pass_context
-def goal_ask(ctx, goal_id, question):
-    """Pause the goal awaiting a human answer (status: needs_input)."""
-    _emit(call("goal_ask", {"goal_id": goal_id, "question": question}),
-          ctx.obj["json"])
-
-
-@goal.command("answer")
-@click.argument("goal_id")
-@click.argument("text")
-@click.pass_context
-def goal_answer(ctx, goal_id, text):
-    """Supply the awaited answer; goal becomes runnable again."""
-    _emit(call("goal_answer", {"goal_id": goal_id, "text": text}),
-          ctx.obj["json"])
-
-
-@goal.command("done")
-@click.argument("goal_id")
-@click.option("--outputs", default=None, help="JSON outputs.")
-@click.pass_context
-def goal_done(ctx, goal_id, outputs):
-    """Mark the goal complete."""
-    args = {"goal_id": goal_id}
-    if outputs:
-        try:
-            args["outputs"] = json.loads(outputs)
-        except json.JSONDecodeError:
-            raise click.UsageError(f"--outputs not valid JSON: {outputs!r}") from None
-    _emit(call("goal_done", args), ctx.obj["json"])
-
-
-@goal.command("pause")
-@click.argument("goal_id")
-@click.pass_context
-def goal_pause(ctx, goal_id):
-    """Pause a running goal (releases its session, snapshots state)."""
-    _emit(call("goal_pause", {"goal_id": goal_id}), ctx.obj["json"])
-
-
-@goal.command("resume")
-@click.argument("goal_id")
-@click.pass_context
-def goal_resume(ctx, goal_id):
-    """Resume a paused goal and start it immediately."""
-    _emit(call("goal_resume", {"goal_id": goal_id}), ctx.obj["json"])
-
-
-@goal.command("cancel")
-@click.argument("goal_id")
-@click.pass_context
-def goal_cancel(ctx, goal_id):
-    """Cancel a goal (terminal)."""
-    _emit(call("goal_cancel", {"goal_id": goal_id}), ctx.obj["json"])
-
-
-@goal.command("fail")
-@click.argument("goal_id")
-@click.option("--reason", default="agent_failed", help="Failure reason.")
-@click.pass_context
-def goal_fail(ctx, goal_id, reason):
-    """Mark a goal failed (terminal)."""
-    _emit(call("goal_fail", {"goal_id": goal_id, "reason": reason}), ctx.obj["json"])
-
-
-@goal.command("spawn")
-@click.argument("description")
-@click.option("--parent", "parent_id", required=True, help="Parent goal id.")
-@click.option("--session", "session_name", default=None,
-              help="Session for the child (defaults to the parent's).")
-@click.option("--budget", default=None,
-              help="Child budget, e.g. steps=20,spend_usd=1 (defaults to parent's).")
-@click.option("--caps", default=None, help="Caps for the child (defaults to parent's).")
-@click.pass_context
-def goal_spawn(ctx, description, parent_id, session_name, budget, caps):
-    """Create a child goal under PARENT (inherits session/budget/caps)."""
-    args = {"parent_id": parent_id, "description": description}
-    if session_name:
-        args["session"] = session_name
-    if budget:
-        args["budget"] = budget
-    if caps:
-        args["caps"] = caps
-    _emit(call("goal_spawn", args), ctx.obj["json"])
-
-
-@goal.command("tree")
-@click.argument("goal_id")
-@click.pass_context
-def goal_tree(ctx, goal_id):
-    """Show the goal hierarchy rooted at GOAL_ID."""
-    _emit(call("goal_tree", {"goal_id": goal_id}), ctx.obj["json"])
-
-
-@goal.command("artifacts")
-@click.argument("goal_id")
-@click.option("--name", default=None, help="Artifact name (with --path, records it).")
-@click.option("--path", default=None, help="Artifact path (with --name, records it).")
-@click.option("--mime", default="application/octet-stream", help="Artifact MIME type.")
-@click.pass_context
-def goal_artifacts(ctx, goal_id, name, path, mime):
-    """List a goal's artifacts, or record one with --name/--path."""
-    args = {"goal_id": goal_id}
-    if name and path:
-        args.update({"name": name, "path": path, "mime": mime})
-    _emit(call("goal_artifacts", args), ctx.obj["json"])
 
 
 _CLI_GROUPS_BY_PREFIX = {

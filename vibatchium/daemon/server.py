@@ -41,7 +41,7 @@ from . import handlers, handlers_extra
 from . import lease as _lease
 from .. import fspolicy as _fspolicy
 from .. import updates as _updates
-from ..caps import resolve_caps as _resolve_caps, verb_in_caps
+from ..gone import GONE
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, LOCK_PATH, LOG_PATH, NO_DISPLAY_FLAG,
     PID_PATH, SOCK_PATH, _LOG_SUFFIX, drop_display_if_flagged, get_active_session_name,
@@ -61,7 +61,6 @@ log = logging.getLogger("vibatchium.server")
 # Maps verb name → set of arg keys whose values should be replaced with
 # `<redacted>` before logging. Conservative — when in doubt, redact.
 _REDACTED_ARG_FIELDS: dict[str, set[str]] = {
-    "secret_set":        {"value"},          # the secret material itself
     "fill":              {"text"},           # may be a password / secret value
     "type":              {"text"},           # same
     "vision_type":       {"text"},           # typed via the vision verb — same
@@ -75,11 +74,6 @@ _REDACTED_ARG_FIELDS: dict[str, set[str]] = {
     "route_add":         {"body", "headers"},  # mock body + headers may carry auth
     "fetch":             {"headers", "json", "data", "params", "proxy"},  # may carry Authorization / login payloads / API keys / proxy user:pass
     "search":            {"proxy"},          # same egress override, same user:pass risk
-    # NOTE: secret_init has no sensitive *args* — only prefer/force/print_key.
-    # The generated key (`key_b64`) is in the *response*, gated behind
-    # `print_key`, and responses are never logged through this path. A redaction
-    # entry here would protect a field that never reaches this arg-only redactor
-    # (the previous `{"key"}` did nothing), so there deliberately isn't one.
 }
 
 
@@ -174,9 +168,6 @@ class Daemon:
         "ping", "status",
         "wait_selector", "wait_ref", "wait_url", "wait_load", "wait_fn",
         "wait_response", "sleep",
-        # Wave 6.3b: email-code polling is a long-running wait — don't hold
-        # the registry mutate lock.
-        "wait_email_code",
         # Wave 7.6: pure utilities — no session, no registry mutation
         "verify_url",      # DNS / HTTP pre-check before committing to `go`
         # 0.19.0: SERP discovery over the curl_cffi lane. Reads no session
@@ -199,8 +190,7 @@ class Daemon:
     # (SIGSTOPped) session, or one that crosses the idle threshold mid-wait,
     # would stall on a stopped renderer. For these, the dispatcher thaws first
     # and marks the session in-flight (see below). Deliberately EXCLUDED:
-    # `sleep` (asyncio.sleep — no renderer), `wait_email_code` (IMAP poll on a
-    # worker thread — no renderer), `wait_response` (coexists with the LOCKED
+    # `sleep` (asyncio.sleep — no renderer), `wait_response` (coexists with the LOCKED
     # action that triggers the response, which thaws) — freezing a renderer
     # during any of those is harmless and keeps CPU-relief working; and
     # `ping`/`status`/`verify_url`/`set_log_verbs` (no session, or `status`
@@ -258,8 +248,6 @@ class Daemon:
         # field under the contextvar; no per-session page lock needed).
         "session_lease", "session_release", "session_lease_info",
         "checkpoint_list", "checkpoint_delete",
-        # Wave 6.3a: secrets are not session-scoped
-        "secret_init", "secret_set", "secret_list", "secret_delete", "secret_totp",
     })
 
     # 0.7.0 self-heal: verbs safe to auto-retry ONCE after a renderer-crash
@@ -350,9 +338,6 @@ class Daemon:
         # Built-in Skills verbs (skill_list/show/write/rm/import).
         from ..skills.handlers import register_skill_verbs
         register_skill_verbs(self)
-        # Built-in Goals verbs (goal_new/list/show/next/step/...).
-        from ..goals.handlers import register_goal_verbs
-        register_goal_verbs(self)
         # Discover + load plugins. Opt out with VIBATCHIUM_PLUGINS=0. Isolated
         # per plugin — a broken plugin is logged and skipped, never fatal.
         if os.environ.get("VIBATCHIUM_PLUGINS", "1").lower() not in ("0", "false", "no", "off"):
@@ -533,7 +518,8 @@ class Daemon:
             except ValueError as exc:
                 return {"id": req_id, "ok": False, "error": f"ValueError: {exc}"}
         if cmd not in self._handlers:
-            return {"id": req_id, "ok": False, "error": f"unknown command: {cmd}"}
+            return {"id": req_id, "ok": False,
+                    "error": GONE.get(cmd) or f"unknown command: {cmd}"}
 
         # Wave 7.5e + 7.6: opt-in per-verb DEBUG log. Off by default because
         # (a) noisy and (b) args may contain large strings (eval scripts).
@@ -566,7 +552,7 @@ class Daemon:
         # verb_begin cancels an in-flight burst before the
         # verb runs; verb_end restarts the idle clock and updates the scroll
         # pin. Both run only once the verb is actually going to run — after the
-        # goal-caps and lease gates — so a refused call changes nothing. A
+        # lease gate — so a refused call changes nothing. A
         # `humanize_ambient status` poll is not activity at all: it neither
         # resets the idle clock nor touches the pin. A dict lookup when ambient
         # is off.
@@ -599,7 +585,7 @@ class Daemon:
                 # 0.7.0 lease gate: refuse the DISRUPTIVE registry verbs (those
                 # that tear down or reconfigure a session) from a non-holder
                 # while a lease is active. Non-disruptive registry verbs
-                # (session_new/list/use, secrets, the lease verbs themselves)
+                # (session_new/list/use, the lease verbs themselves)
                 # are never gated.
                 if cmd in self.LEASE_GUARDED_REGISTRY_VERBS:
                     target = (args.get("name") or session_name
@@ -677,23 +663,6 @@ class Daemon:
                                      f"{' --session ' + session_name if session_name != DEFAULT_SESSION_NAME else ''}`",
                         }
                 else:
-                    # Per-goal caps enforcement (D5): while a goal owns this
-                    # session it pins it to a cap set via entry.flags. Reject
-                    # out-of-bucket verbs at the socket boundary. (Plugin
-                    # in-process code remains the documented trust boundary.)
-                    goal_caps = entry.flags.get("goal_caps")
-                    if goal_caps:
-                        try:
-                            allowed = verb_in_caps(cmd, _resolve_caps(goal_caps))
-                        except Exception:  # noqa: BLE001
-                            allowed = True  # bad caps string → don't lock out
-                        if not allowed:
-                            return {
-                                "id": req_id, "ok": False,
-                                "error": f"verb {cmd!r} blocked by goal caps "
-                                         f"({goal_caps}) on session "
-                                         f"{session_name!r}",
-                            }
                     # 0.7.0 exclusive-lease gate — a PURE read with no await
                     # before the early return, placed BEFORE `async with
                     # entry.lock` so a denied caller returns instantly instead
@@ -708,7 +677,7 @@ class Daemon:
                             log.info("lease-denied session=%s cmd=%s owner=%s",
                                      session_name, cmd, active["owner"])
                             return {"id": req_id, "ok": False, "error": reason}
-                    # Both gates passed: the verb WILL run — now ambient yields.
+                    # The gate passed: the verb WILL run — now ambient yields.
                     _ambient_begin()
                     if (cmd in _ambient.COORDINATE_VERBS
                             and self._ambient.is_on(session_name)):

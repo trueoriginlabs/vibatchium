@@ -40,18 +40,6 @@ def test_vision_type_text_is_redacted():
     assert out["target"] == "#pw"
 
 
-def test_secret_init_has_no_phantom_redaction_entry():
-    """secret_init carries NO sensitive args (only prefer/force/print_key). The
-    generated key (`key_b64`) is response-only, gated behind print_key, and the
-    response isn't logged through this arg-only path. The old `{"key"}` entry
-    redacted a field that never appears in args — a control that did nothing.
-    There must be no entry (so we don't re-introduce dead config)."""
-    assert "secret_init" not in _REDACTED_ARG_FIELDS
-    # args pass through untouched (nothing sensitive to strip)
-    args = {"prefer": "keyring", "force": True, "print_key": True}
-    assert _redact_for_log("secret_init", args) == args
-
-
 def test_existing_text_and_url_redactions_still_hold():
     """Guard the regressions don't touch the entries that already worked."""
     assert _redact_for_log("type", {"text": "pw"})["text"] == "<redacted>"

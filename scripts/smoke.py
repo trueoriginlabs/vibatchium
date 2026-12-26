@@ -18,9 +18,8 @@ Scenarios:
   3. worker coherence on a real origin (tz reaches workers; navigator.language
      stays coherent main==worker — the locale override we deliberately avoid)
   4. humanize comprehensive flow (humanized type + click land correctly)
-  5. goal domain-allowlist enforcement (off-allowlist nav refused)
-  6. REST shim: is_state name→cmd translation + caps gating
-  7. clean housekeeping (dry-run safe) + MCP exposure
+  5. REST shim: is_state name→cmd translation + caps gating
+  6. clean housekeeping (dry-run safe) + MCP exposure
 """
 from __future__ import annotations
 
@@ -194,32 +193,8 @@ def main():
                 _cleanup("hz")
         scenario("humanize comprehensive flow", s4)
 
-        # ── 5. goal domain-allowlist blocks off-allowlist navigation ────
+        # ── 5. REST shim: health, tools, is_state translation, caps 403 ─
         def s5():
-            try:
-                call("session_new", {"name": "goal_sess"})
-                call("start", {"headless": True}, session="goal_sess")
-                call("go", {"url": base + "/"}, session="goal_sess")
-                host = base.split("//")[1].split(":")[0]
-                g = call("goal_new", {"description": "stay home",
-                                      "allow_domains": host}, session="goal_sess")
-                gid = g.get("id") or g.get("goal_id") or g.get("goal", {}).get("id")
-                # on-allowlist nav OK
-                call("go", {"url": base + "/"}, session="goal_sess")
-                # off-allowlist nav must be refused at the nav layer
-                blocked = False
-                try:
-                    call("go", {"url": "https://off-allowlist.example/x"}, session="goal_sess")
-                except Exception as exc:  # noqa: BLE001
-                    blocked = "allowlist" in str(exc).lower() or "blocked" in str(exc).lower()
-                assert blocked, "off-allowlist navigation was NOT blocked"
-                return f"goal {gid}: off-allowlist nav refused; on-allowlist ok"
-            finally:
-                _cleanup("goal_sess")
-        scenario("goal domain-allowlist enforcement", s5)
-
-        # ── 6. REST shim: health, tools, is_state translation, caps 403 ─
-        def s6():
             try:
                 import uvicorn  # noqa: F401
                 from fastapi.testclient import TestClient
@@ -231,7 +206,7 @@ def main():
                 call("start", {"headless": True}, session="rest_sess")
                 call("go", {"url": base + "/"}, session="rest_sess")
                 # caps-restricted app: core+nav+input → is_state (input bucket)
-                # allowed; a secrets verb denied (not in the granted buckets).
+                # allowed; `eval` denied (not in the granted buckets).
                 app = build_app(caps="core,nav,input", require_auth=False)
                 client = TestClient(app)
                 assert client.get("/v1/health").json()["status"] == "ok"
@@ -242,16 +217,16 @@ def main():
                                 json={"target": "#btn", "state": "visible"})
                 assert r.status_code == 200, f"/v1/is_state failed: {r.status_code} {r.text[:200]}"
                 assert r.json()["result"].get("value") is True, f"is_state result: {r.json()}"
-                # caps gate: a secrets verb is NOT in core,nav,input → 403
-                denied = client.post("/v1/secret_list", json={})
-                assert denied.status_code == 403, f"caps gate let secret_list through: {denied.status_code}"
+                # caps gate: eval is NOT in core,nav,input → 403
+                denied = client.post("/v1/eval", json={"expr": "1"})
+                assert denied.status_code == 403, f"caps gate let eval through: {denied.status_code}"
                 return "health+tools ok; /v1/is_state→200 (name→cmd translation); caps 403 ok"
             finally:
                 _cleanup("rest_sess")
-        scenario("REST shim: is_state translation + caps gating", s6)
+        scenario("REST shim: is_state translation + caps gating", s5)
 
-        # ── 7. clean housekeeping: dry-run safe + exposed via MCP ────────
-        def s7():
+        # ── 6. clean housekeeping: dry-run safe + exposed via MCP ────────
+        def s6():
             from vibatchium.mcp_server import TOOLS
             assert "clean" in [t[0] for t in TOOLS], "clean not in MCP TOOLS"
             rep = call("clean", {})  # dry-run default
@@ -260,7 +235,7 @@ def main():
             assert {"profiles", "locks", "cache", "logs"} <= set(cats), \
                 f"clean categories incomplete: {list(cats)}"
             return f"clean dry-run ok (total_bytes={rep.get('total_bytes')}); in MCP TOOLS"
-        scenario("clean housekeeping (dry-run, safe) + MCP exposure", s7)
+        scenario("clean housekeeping (dry-run, safe) + MCP exposure", s6)
 
     finally:
         try:

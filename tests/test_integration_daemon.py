@@ -1,6 +1,6 @@
 """Phase 3 — integration tests through a REAL daemon subprocess.
 
-Every prior plugin/skill/goal test is in-process (`Daemon().dispatch(...)`).
+Every prior plugin/skill test is in-process (`Daemon().dispatch(...)`).
 These spawn an actual `python -m vibatchium.daemon.server` with an **isolated
 HOME + XDG_RUNTIME_DIR** (so the user's ~/.config/vibatchium is never touched),
 talk to it over its Unix socket, and tear it down by PID. This covers the wiring
@@ -167,32 +167,6 @@ def test_plugin_verb_over_socket(tmp_path):
         assert r["result"] == {"echoed": "hi", "n": 7}
 
 
-# ─── 3.4 goals durability across a real daemon restart ──────────────────────
-
-def test_goal_survives_daemon_restart(tmp_path):
-    d = IsolatedDaemon(tmp_path)
-    with d:
-        g = d.call("goal_new", {"description": "survive", "session": "s",
-                                "budget": "steps=10"})
-        assert g["ok"], g
-        gid = g["result"]["id"]
-        nxt = d.call("goal_next")
-        assert nxt["ok"] and nxt["result"]["goal"]["id"] == gid
-        assert nxt["result"]["goal"]["status"] == "running"
-    # daemon is now down (context manager called shutdown). Respawn on the SAME
-    # home/run so it reads the same goals.db.
-    d2 = IsolatedDaemon(tmp_path)
-    with d2:
-        show = d2.call("goal_show", {"goal_id": gid})
-        assert show["ok"], show
-        # running → paused on restart (crash-resume)
-        assert show["result"]["status"] == "paused"
-        # and it's runnable again
-        nxt2 = d2.call("goal_next")
-        assert nxt2["ok"] and nxt2["result"]["goal"]["id"] == gid
-        assert nxt2["result"]["goal"]["status"] == "running"
-
-
 # ─── 3.3 MCP dynamic exposure of plugin verbs ───────────────────────────────
 
 async def test_mcp_exposes_and_forwards_plugin_verb(tmp_path, monkeypatch):
@@ -242,35 +216,3 @@ def test_skill_surfacing_on_real_go(tmp_path_factory, local_server):
         assert sk is not None, "expected a skills key with VIBATCHIUM_SKILLS=1"
         assert sk["host"] == host
         assert "tips.md" in sk["notes"]
-
-
-# ─── 4.1 goal checkpoint round-trip on pause/resume (needs Chrome) ──────────
-
-def test_goal_checkpoint_roundtrip(tmp_path_factory, local_server):
-    d = IsolatedDaemon(tmp_path_factory.mktemp("ckpt"))
-    sess = "g"
-    with d:
-        # Bring up a live session on the goal's session name.
-        r = d.call("go", {"url": local_server + "/"}, session=sess, timeout=90)
-        assert r["ok"], (r.get("error"), d._stderr())
-        url_before = r["result"]["url"]
-
-        g = d.call("goal_new", {"description": "ck", "session": sess,
-                                "budget": "steps=10"})
-        gid = g["result"]["id"]
-        assert d.call("goal_next")["ok"]
-        step = d.call("goal_step", {"goal_id": gid, "observation": {"t": "x"}})
-        assert step["ok"], step
-
-        show = d.call("goal_show", {"goal_id": gid})["result"]
-        kinds = [e["kind"] for e in show["events"]]
-        # a real checkpoint was taken at the step boundary
-        assert "checkpoint_saved" in kinds, kinds
-        assert show["checkpoint_id"], "checkpoint_id not set on the record"
-
-        # pause releases the session; resume restores the snapshot
-        assert d.call("goal_pause", {"goal_id": gid})["ok"]
-        res = d.call("goal_resume", {"goal_id": gid})
-        assert res["ok"] and res["result"]["goal"]["status"] == "running"
-        url_after = d.call("url", {}, session=sess)["result"]["url"]
-        assert url_after == url_before

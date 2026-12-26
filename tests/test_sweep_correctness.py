@@ -138,7 +138,7 @@ def test_probes_are_marked_read_only(listed_tools):
 
 
 def test_destructive_verbs_are_marked(listed_tools):
-    for name in ("stop", "secret_delete", "storage_restore"):
+    for name in ("stop", "storage_restore"):
         t = listed_tools.get(name)
         if t is None:
             continue
