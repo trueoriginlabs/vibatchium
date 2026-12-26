@@ -67,6 +67,41 @@ longer ends another Chrome that uses the profile of the same name, such as a `vb
 An address such as `https:/user:password@site` was stored and shown in the message, login
 included. vb now accepts only `http` and `https` addresses with a host.
 
+### fix: vb could act on something else than you named, and report success
+
+- **`select` on a custom dropdown** took the first option whose name contained the text, so
+  "Virginia" could choose "West Virginia". The exact name now wins. A part of a name counts if one
+  option has it; with several, you get an error that lists them. The answer names the option that
+  was clicked.
+- **`dismiss-banners`** also pressed the page's own "Continue", "Accept" or "OK" buttons. These
+  general labels now count only inside a banner: a dialog, something fixed or sticky on the
+  screen, or a box that speaks of cookies, consent or a newsletter and has no page title, footer
+  or text field in it. "Accept all", "Reject all" and similar still count anywhere. Limits: the
+  page's own button in a dialog, in a bar that sticks to the screen, or in a small box that
+  mentions one of these words (say, a newsletter checkbox) still passes for one in a banner. A
+  newsletter form that is part of the page, and a cookie notice with a page title of its own, are
+  left alone.
+- **Refs like `@e3` of another tab** were looked up in the active one, for example after a popup
+  had closed or after `page switch`. They now end in an error that says to run `map` again.
+- **A frame chosen with `vb frame`** stayed in use after a change to another tab. It now counts
+  only for its own tab, and `page switch`, `page new` and `page close` clear it.
+- **When a tab in the background closed,** another tab could become the active one.
+- **`candidates`** looked in the top page while `click --index` followed the chosen frame. Both now
+  use the frame.
+
+### fix: vb could report an empty or wrong page as the right one
+
+- **After a crash of the page,** `text`, `extract` and other reads were repeated on a blank tab and
+  returned nothing, as success. vb now loads the address again first. If that fails, or the read
+  was about a chosen frame or the history, you get an error that says the session has recovered.
+  The page is loaded fresh: what you had typed into it is gone.
+- **`extract` ran boxes together:** a price of $19 next to 99 reviews could become "$1999 reviews".
+  Text in a box of its own now starts on a new line; in a table cell, a heading or a link, there is
+  a space instead.
+- **Downloads were caught only in the first session** after a start of the daemon, and only in one
+  tab. `download arm` now covers all tabs of its session, also new ones and after a relaunch.
+  `download save` gives up waiting after 100 seconds; the download goes on in the background.
+
 ## [0.23.0] — 2026-12-26
 
 Security, and a **breaking** release: the password vault, one-time codes and goals are gone. For

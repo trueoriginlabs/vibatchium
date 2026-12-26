@@ -7,6 +7,7 @@ Registered via `register_extra(daemon)` from server.py after the base set.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import base64
 import json as _json
 import logging
@@ -93,11 +94,39 @@ def _session(d):
     return d.session
 
 
+DOWNLOAD_SAVE_S = 100       # the client stops waiting at 120
+BANNER_CHECK_S = 10         # for all buttons of a page together
+
+
 def _surface(d):
     """Active page-or-frame. All locator-class verbs use this so iframe
     switching is transparent."""
     return _session(d).target
 
+
+# Is this button part of a banner? Looks at the boxes around it, from the inside out (in an
+# iframe, up to the whole page). A box with main or nav is the page itself. Cookie words count
+# in a box without a page title, footer or text field, and not if only links have them.
+_IN_BANNER_JS = """(el) => {
+  const words = /cookie|consent|gdpr|newsletter/i;
+  const framed = window !== window.top;
+  const page = 'main, nav, [role=main]';
+  const form = 'h1, footer, select, textarea, ' +
+    'input:not([type=checkbox], [type=radio], [type=hidden], [type=button], [type=submit])';
+  for (let n = el; n; n = n.parentElement || (n.getRootNode() || {}).host) {
+    if (!framed && (n === document.body || n === document.documentElement)) return false;
+    if (n.matches('dialog, [role=dialog], [role=alertdialog], [aria-modal=true]')) return true;
+    if (n.matches(page) || n.querySelector(page)) return false;
+    if (['fixed', 'sticky'].includes(getComputedStyle(n).position)) return true;
+    if (n === el || n.matches('footer') || n.querySelector(form)) continue;
+    if (words.test(n.id + ' ' + n.getAttribute('class'))) return true;
+    let text = n.innerText || '';
+    if (text.length >= 800) continue;
+    for (const a of n.querySelectorAll('a')) text = text.replace(a.innerText, '');
+    if (words.test(text)) return true;
+  }
+  return false;
+}"""
 
 _REF_TARGET_RE = re.compile(r"^\s*(?:@?(?:f\d+)?e\d+|\[ref=(?:f\d+)?e\d+\])\s*$")
 
@@ -582,21 +611,9 @@ def register_extra(daemon) -> None:
     @daemon.handler("download_arm")
     async def _download_arm(d, args):
         """Start collecting downloads. They appear in subsequent `download_list` calls."""
+        from .browser import arm_downloads
         s = _session(d)
-
-        async def on_download(dl):
-            entry = {
-                "index": len(s.downloads),
-                "url": dl.url,
-                "suggested_filename": dl.suggested_filename,
-                "download": dl,
-            }
-            s.downloads.append(entry)
-
-        # idempotent: only register once
-        if not getattr(d, "_download_armed", False):
-            s.page.on("download", on_download)
-            d._download_armed = True
+        arm_downloads(s)
         return {"armed": True, "count": len(s.downloads)}
 
     @daemon.handler("download_list")
@@ -616,7 +633,12 @@ def register_extra(daemon) -> None:
         s = _session(d)
         i = int(args["index"])
         entry = s.downloads[i]
-        await entry["download"].save_as(real)
+        try:
+            await bounded(entry["download"].save_as(real), "download", DOWNLOAD_SAVE_S)
+        except TimeoutError:
+            raise TimeoutError(f"the download is still running after {DOWNLOAD_SAVE_S} s. It "
+                               f"goes on in the background and is written to {path} at its "
+                               f"end, if the session stays open") from None
         return {"saved": path, "from_url": entry["url"]}
 
     # ─── pdf ──────────────────────────────────────────────────────────────
@@ -1721,7 +1743,10 @@ def register_extra(daemon) -> None:
           max_clicks: int (default 1) — how many banners to dismiss in one call
 
         Looks for buttons/links whose accessible name matches well-known consent
-        verbs (Accept / Allow / Agree / Got it / Continue / Reject all / OK).
+        verbs (Accept / Allow / Agree / Got it / Continue / Reject all / OK). Pages use
+        most of these for their own buttons, so those count only inside a banner: a
+        dialog, something fixed or sticky, or with cookie, consent or newsletter words
+        next to them.
         Prefers shorter, more direct labels (single-button banners) over long
         verbose ones. Returns the ones it clicked (or would have) for transparency.
         """
@@ -1757,18 +1782,30 @@ def register_extra(daemon) -> None:
             r'^\s*-\s+(?P<role>button|link)\s+"(?P<name>[^"]+)"[^\n@]*@(?P<ref>(?:f\d+)?e\d+)',
             _re_local.MULTILINE,
         )
-        candidates = []
+        found = []
         for m in entry_re.finditer(yaml_text):
             name = m["name"].strip()
             for prio, pattern in enumerate(labels):
                 if _re_local.search(pattern, name, _re_local.IGNORECASE):
-                    candidates.append({
+                    found.append({
                         "ref": "@" + m["ref"],
                         "role": m["role"],
                         "name": name,
                         "priority": prio,
                     })
                     break
+
+        candidates = []
+        until = time.monotonic() + BANNER_CHECK_S
+        for c in found:
+            if time.monotonic() > until:
+                break       # buttons that come and go, or a stuck page: the session waits for us
+            own_words = _re_local.search(r"\b(accept|allow|reject|agree to) (all|cookies)\b",
+                                         c["name"], _re_local.IGNORECASE)
+            with contextlib.suppress(Exception):        # gone or busy: not a banner
+                if own_words or await bounded(elements.resolve(s.page, snap, c["ref"]).evaluate(
+                        _IN_BANNER_JS, timeout=3000), "banner check", 4):
+                    candidates.append(c)
 
         # Sort: lowest priority number = highest preference
         candidates.sort(key=lambda c: c["priority"])
@@ -2519,12 +2556,13 @@ def register_extra(daemon) -> None:
         ``type``/``hover`` with ``index=N`` to act on exactly that match. Read-only,
         retry-safe. 0.15.0.
 
-        Resolves against the top-level page (the SAME surface click/fill/type/hover
-        act on), so the enumerated index maps 1:1 to what an ``index=N`` action hits.
+        Resolves where click/fill/type/hover act (the frame chosen with ``frame``, else
+        the page; a ref names its own frame), so the enumerated index maps 1:1 to what an
+        ``index=N`` action hits.
         """
-        page = _session(d).page
+        s = _session(d)
         target = args["target"]
-        loc = _guarded_locator(d, page, target)
+        loc = _guarded_locator(d, s.page if _REF_TARGET_RE.match(target) else s.target, target)
         timeout = int(args.get("timeout_ms", 15_000))
         limit = min(int(args.get("limit", _CANDIDATES_MAX)), _CANDIDATES_MAX)
         n = await asyncio.wait_for(loc.count(), timeout / 1000)

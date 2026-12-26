@@ -302,6 +302,27 @@ def _resolve_target(daemon, target: str):
     return elements.resolve_target(s.target, daemon._snapshot, target)
 
 
+async def _custom_option(surface, wanted: str):
+    """The option of an open custom dropdown that `wanted` names, and its text. The exact
+    name wins. A part of a name counts only if one option has it: "Virginia" is not
+    "West Virginia"."""
+    part = surface.get_by_role("option", name=wanted)
+    await part.first.wait_for()
+    same = _re.compile(rf"^\s*{_re.escape(wanted)}\s*$", _re.IGNORECASE)
+    found = surface.get_by_role("option", name=wanted, exact=True)
+    if not await bounded(found.count(), "options"):
+        found = surface.get_by_role("option", name=same)
+        if await bounded(found.count(), "options") != 1:
+            found = part
+            if (n := await bounded(part.count(), "options")) > 1:
+                names = [" ".join(t.split()) for t in
+                         await bounded(part.all_inner_texts(), "options")]
+                raise ValueError(f"{wanted!r} matches {n} options, none of them exactly: "
+                                 f"{', '.join(names[:8])}. The list is open; name one in full")
+    text = await found.first.inner_text()
+    return found.first, " ".join(text.split()) or wanted
+
+
 async def _resolve_action_target(daemon, args):
     """Resolve ``args['target']`` to a Locator, applying an optional ``index``
     (0.15.0 disambiguation): with ``index=N`` the action targets the Nth match
@@ -2842,7 +2863,7 @@ def register_all(daemon) -> None:
         s = _need_session(d)
         depth = args.get("depth")
         # Map operates against the active frame if one is set, else page.
-        surface = s.frame_ref if s.frame_ref is not None else s.page
+        surface = s.target
         snap = await elements.take_snapshot(surface, depth=depth)
         d._prev_snapshot = d._snapshot
         d._snapshot = snap
@@ -2857,7 +2878,7 @@ def register_all(daemon) -> None:
     async def _diff_map(d, args):
         s = _need_session(d)
         prev = d._snapshot
-        surface = s.frame_ref if s.frame_ref is not None else s.page
+        surface = s.target
         new = await elements.take_snapshot(surface)
         d._prev_snapshot = prev
         d._snapshot = new
@@ -3004,9 +3025,9 @@ def register_all(daemon) -> None:
                 raise
             # A custom dropdown (Radix, MUI, ...): a button that opens a list.
             await loc.click()
-            await _need_session(d).page.get_by_role(
-                "option", name=wanted).first.click()
-            return {"selected": [wanted], "custom_dropdown": True}
+            option, text = await _custom_option(_need_session(d).target, str(wanted))
+            await option.click()
+            return {"selected": [text], "custom_dropdown": True}
         return {"selected": result}
 
     @daemon.handler("scroll")
@@ -3281,6 +3302,7 @@ def register_all(daemon) -> None:
         s = _need_session(d)
         page = await s.context.new_page()
         s.page = page
+        s.frame_ref = None        # it belongs to the tab before
         return {"url": page.url, "index": len(s.context.pages) - 1}
 
     @daemon.handler("page_switch")
@@ -3288,6 +3310,7 @@ def register_all(daemon) -> None:
         s = _need_session(d)
         i = int(args["index"])
         s.page = s.context.pages[i]
+        s.frame_ref = None        # it belongs to the tab before
         await s.page.bring_to_front()
         return {"url": s.page.url, "index": i}
 
@@ -3297,4 +3320,5 @@ def register_all(daemon) -> None:
         await s.page.close()
         if s.context.pages:
             s.page = s.context.pages[0]
+        s.frame_ref = None        # it belongs to the tab before
         return {"remaining": len(s.context.pages)}

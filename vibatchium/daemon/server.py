@@ -37,6 +37,7 @@ from typing import Any
 from collections.abc import Awaitable, Callable
 
 from .action_errors import explain_action_timeout
+from .settle import wait_settled
 from . import handlers, handlers_extra
 from . import lease as _lease
 from .. import fspolicy as _fspolicy
@@ -799,6 +800,8 @@ class Daemon:
             except Exception as exc:  # noqa: BLE001
                 if not is_crash_error(exc):
                     raise
+                lost = entry.session        # the page and frame it was on
+                url, in_frame = lost.page.url, lost.frame_ref is not None
                 log.warning("self-heal: crash on %s (session=%s): %s — recovering",
                             cmd, name, type(exc).__name__)
                 # Tier 1: context alive → fresh page. Tier 2: context/browser
@@ -832,7 +835,8 @@ class Daemon:
                 except Exception:  # noqa: BLE001
                     await self.registry.relaunch(name)  # bumps its own counter
                 # Idempotency gate: only re-run side-effect-free verbs.
-                if cmd not in self.RETRY_SAFE_VERBS:
+                if (cmd not in self.RETRY_SAFE_VERBS
+                        or not await self._back_to_the_page(cmd, entry, url, in_frame)):
                     return {"ok": False, "recovered": True,
                             "error": (f"session {name!r} recovered after a "
                                       f"renderer crash during {cmd!r}; re-issue "
@@ -848,6 +852,20 @@ class Daemon:
                             f"`vb session close {name}` then re-`vb start`"
                         ) from exc2
                     raise
+
+    @staticmethod
+    async def _back_to_the_page(cmd: str, entry, url: str, in_frame: bool) -> bool:
+        """The new tab is blank, and a read there would report an empty page as success.
+        False if what the read was about can't be brought back."""
+        if cmd in ("go", "console_dump") or not url or url == "about:blank":
+            return True
+        try:
+            await entry.session.page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("self-heal: the page did not load again: %s", type(exc).__name__)
+            return False
+        await wait_settled(entry.session.page)
+        return not in_frame and cmd not in ("back", "forward")  # these are gone for good
 
     # ─── socket plumbing ─────────────────────────────────────────────────
 

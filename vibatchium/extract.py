@@ -22,6 +22,8 @@ _SKIP_SUBTREE = {
     "nav", "footer", "aside", "header", "form", "button", "select",
     "option", "iframe", "object", "embed", "canvas",
 }
+# Boxes that a browser starts on a line of their own.
+_BOXES = {"div", "dt", "dd", "main", "figcaption", "details", "summary", "address", "fieldset"}
 _HEADINGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 
 # An svg this small in BOTH dimensions is a decorative icon (chevron, glyph,
@@ -56,6 +58,9 @@ class _MarkdownExtractor(HTMLParser):
         self._a_href: str | None = None
         self._a_text: list[str] = []
         self._pre_depth = 0
+        self._box_edge = False        # a box began or ended; the next text starts a line
+        self._line_open = False       # there is text on the current line
+        self._one_line = False        # inside a heading or a cell: a space instead
         # 0.10.0: structure-loss accounting — count the visual/structural
         # elements that Markdown extraction degrades (tables linearized to
         # pipe-runs) or drops wholesale (svg/canvas charts), so a caller can
@@ -75,7 +80,22 @@ class _MarkdownExtractor(HTMLParser):
             self._out.append(text)
 
     def _nl(self, n: int = 1) -> None:
+        self._line_open = self._box_edge = False
         self._emit("\n" * n)
+
+    def _box(self) -> None:
+        self._box_edge = self._pre_depth == 0
+
+    def _start_line(self) -> None:
+        """Called before something visible is emitted."""
+        if self._box_edge:
+            self._box_edge = False
+            if self._a_href is not None:
+                if self._last_char() not in (" ", "\n", ""):
+                    self._emit(" ")
+            elif self._line_open:
+                self._emit(" " if self._one_line else "\n")
+        self._line_open = True
 
     # ── tags ────────────────────────────────────────────────────────────
     def handle_starttag(self, tag, attrs):
@@ -113,6 +133,9 @@ class _MarkdownExtractor(HTMLParser):
         if tag in _HEADINGS:
             self._nl(2)
             self._emit("#" * _HEADINGS[tag] + " ")
+            self._one_line = True
+        elif tag in _BOXES:
+            self._box()
         elif tag in ("p", "section", "article", "figure"):
             self._nl(2)
         elif tag == "br":
@@ -120,11 +143,11 @@ class _MarkdownExtractor(HTMLParser):
         elif tag == "hr":
             self._nl(2); self._emit("---"); self._nl(2)
         elif tag in ("strong", "b"):
-            self._emit("**")
+            self._start_line(); self._emit("**")
         elif tag in ("em", "i"):
-            self._emit("*")
+            self._start_line(); self._emit("*")
         elif tag == "code" and self._pre_depth == 0:
-            self._emit("`")
+            self._start_line(); self._emit("`")
         elif tag == "pre":
             self._pre_depth += 1
             self._nl(2); self._emit("```"); self._nl(1)
@@ -142,19 +165,25 @@ class _MarkdownExtractor(HTMLParser):
             else:
                 self._emit(f"{indent}- ")
         elif tag == "a":
+            self._start_line()
             self._a_href = ad.get("href")
             self._a_text = []
         elif tag == "img":
             alt = ad.get("alt", "").strip()
             src = ad.get("src", "")
+            if src or alt:
+                self._start_line()
             if src:
                 self._emit(f"![{alt}]({src})")
             elif alt:
                 self._emit(alt)
         elif tag in ("td", "th"):
             self._emit(" | ")
+            self._line_open = self._box_edge = False
+            self._one_line = True
         elif tag == "tr":
             self._nl(1)
+            self._one_line = False
 
     def handle_endtag(self, tag):
         if self._skip_depth:
@@ -163,6 +192,11 @@ class _MarkdownExtractor(HTMLParser):
             return
         if tag in _HEADINGS:
             self._nl(2)
+            self._one_line = False
+        elif tag in _BOXES:
+            self._box()
+        elif tag == "table":
+            self._one_line = False
         elif tag in ("p", "section", "article", "figure"):
             self._nl(2)
         elif tag in ("strong", "b"):
@@ -209,7 +243,10 @@ class _MarkdownExtractor(HTMLParser):
         # don't double a space already laid down by a marker / prior chunk
         if collapsed.startswith(" ") and self._last_char() in (" ", "\n", ""):
             collapsed = collapsed[1:]
+        if self._box_edge and collapsed == " ":
+            return
         if collapsed:
+            self._start_line()
             self._emit(collapsed)
 
     def result(self) -> str:

@@ -190,7 +190,7 @@ def test_strip_quotes_handles_both_quote_styles():
 
 def test_eN_ref_still_delegates_to_aria_ref_resolver():
     page = MagicMock()
-    snap = MagicMock(spec=elements.Snapshot)
+    snap = MagicMock(spec=elements.Snapshot, page=None)
     elements.resolve_target(page, snap, "@e3")
     # resolve() called page.locator("aria-ref=e3")
     page.locator.assert_called_once_with("aria-ref=e3")
@@ -198,7 +198,7 @@ def test_eN_ref_still_delegates_to_aria_ref_resolver():
 
 def test_bare_eN_ref_form_works():
     page = MagicMock()
-    snap = MagicMock(spec=elements.Snapshot)
+    snap = MagicMock(spec=elements.Snapshot, page=None)
     elements.resolve_target(page, snap, "e7")
     page.locator.assert_called_once_with("aria-ref=e7")
 
