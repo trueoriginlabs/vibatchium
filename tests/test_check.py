@@ -44,6 +44,7 @@ def test_one_green_run_is_enough_while_another_still_runs(monkeypatch):
     [{**GREEN, "pytest (3.12)": ""}],
     [{**GREEN, "pytest (3.12)": "skipped"}],
     [{"lint": "success"}],                          # someone took the test jobs out
+    [{**{f"other {n}": "success" for n in range(9)}, "lint": "success"}],
     [{**GREEN, "pytest (3.12)": "cancelled"}, {**GREEN, "pytest (3.13)": "failure"}],
 ])
 def test_anything_less_than_green_is_refused(monkeypatch, runs):
@@ -84,15 +85,39 @@ def test_section_stops_at_the_next_version():
     assert check.section(text, "Unreleased") == check.section(text, "9.9.9") == ""
 
 
-def test_release_refuses_an_old_version_and_leftover_entries(monkeypatch, tmp_path):
-    (tmp_path / "CHANGELOG.md").write_text("## [Unreleased]\n- x\n## [1.2.3] — 2026-01-02\n- y\n")
-    answers = {"rev-parse": "c" * 40, "status": "", "tag": "v1.2.3 v1.10.0 v0.9.0-rc1"}
+def released(monkeypatch, tmp_path, version, tags, tagged="", unreleased=""):
+    """What `--release version` complains about, with these tags in the repository."""
+    (tmp_path / "CHANGELOG.md").write_text(
+        f"## [Unreleased]\n{unreleased}\n## [{version}] — 2026-01-02\n- y\n")
+    answers = {"rev-parse": "c" * 40, "status": "", "tag": tags, "rev-list": tagged}
     monkeypatch.setattr(check, "REPO", tmp_path)
-    monkeypatch.setattr(check, "versions", lambda: {"vibatchium/__init__.py": "1.2.3"})
+    monkeypatch.setattr(check, "versions", lambda: {"vibatchium/__init__.py": version})
     monkeypatch.setattr(check, "tests_green", lambda commit: None)
     monkeypatch.setattr(check, "run", lambda *c: types.SimpleNamespace(stdout=answers[c[1]]))
-    bad = check.release("1.2.3")
-    assert ["Unreleased" in b for b in bad] == [True, False] and "isn't newer than 1.10.0" in bad[1]
+    return check.release(version)
+
+
+@pytest.mark.parametrize("version", ["0.22.1", "0.23.0", "1.0.0"])
+def test_the_next_version_may_go_out(monkeypatch, tmp_path, version):
+    assert released(monkeypatch, tmp_path, version, "v0.9.0 v0.22.0 v0.21.3 v0.23.0-rc1") == []
+
+
+@pytest.mark.parametrize("version", ["0.21.4", "0.99.0", "0.22.2", "0.23.1", "2.0.0"])
+def test_a_version_that_does_not_follow_is_refused(monkeypatch, tmp_path, version):
+    [bad] = released(monkeypatch, tmp_path, version, "v0.9.0 v0.22.0 v0.21.3")
+    assert "doesn't follow 0.22.0" in bad
+
+
+def test_a_tag_is_used_once(monkeypatch, tmp_path):
+    tags = "v0.21.3 v0.22.0"
+    assert released(monkeypatch, tmp_path, "0.22.0", tags, tagged="c" * 40) == []
+    [bad] = released(monkeypatch, tmp_path, "0.22.0", tags, tagged="d" * 40)
+    assert "already exists on another commit" in bad
+
+
+def test_leftover_unreleased_entries_are_refused(monkeypatch, tmp_path):
+    [bad] = released(monkeypatch, tmp_path, "0.22.1", "v0.22.0", unreleased="- x")
+    assert "[Unreleased]" in bad
 
 
 @pytest.mark.parametrize("files,size", [
@@ -101,9 +126,16 @@ def test_release_refuses_an_old_version_and_leftover_entries(monkeypatch, tmp_pa
     (["README.md", "vibatchium/proxy.py"], "risky"),
     ([".github/workflows/publish.yml"], "risky"),
     (["vibatchium/daemon/server.py"], "risky"),
+    (["AGENTS.md"], "one reviewer"),
+    (["skills/vibatchium/SKILL.md"], "one reviewer"),
 ])
 def test_review_size_follows_the_files(files, size):
     assert check.review(files).startswith(size)
+
+
+def test_a_deleted_test_gets_a_reviewer():
+    gone = ["tests/test_goals.py"]
+    assert check.review(gone, deleted=gone).startswith("one reviewer")
 
 
 def test_every_risky_file_still_exists():

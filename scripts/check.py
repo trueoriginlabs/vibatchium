@@ -19,18 +19,18 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 GITHUB = "trueoriginlabs/vibatchium"
-NOT_REQUIRED = {"pytest-macos"}     # a probe that has never been green
-LINUX_JOBS = 5                      # lint and four Python versions
+JOBS = {"lint", "pytest (3.11)", "pytest (3.12)", "pytest (3.13)", "pytest (3.14)"}
 # How much review a change needs, by the files it touches. See CONTRIBUTING.md.
-HARMLESS = re.compile(r"\.md$|^(tests|docs|assets|bench)/")
+# AGENTS.md and the skill are not harmless: agents do what they say.
+HARMLESS = re.compile(r"^(tests|docs|assets|bench)/|^(README|CHANGELOG|CONTRIBUTING)\.md$")
 RISKY = (
-    ".github/workflows/publish.yml", ".github/workflows/publish-mcp.yml", "scripts/check.py",
-    "pyproject.toml",
+    ".github/workflows/publish.yml", ".github/workflows/publish-mcp.yml",
+    ".github/workflows/test.yml", "scripts/check.py", "pyproject.toml", "vibatchium/goals/allowlist.py",
     *(f"vibatchium/{name}.py" for name in (
         "secrets", "login", "proxy", "fetch", "fspolicy", "client", "updates", "caps", "rest",
         "mcp_server", "setup_cmd", "browser_binary")),
     *(f"vibatchium/daemon/{name}.py" for name in (
-        "secret_guard", "driver_guard", "file_guard", "server", "paths", "backends")),
+        "secret_guard", "driver_guard", "file_guard", "server", "paths", "backends", "browser")),
 )
 
 
@@ -79,10 +79,12 @@ def basic() -> list[str]:
     return bad
 
 
-def review(files: list[str]) -> str:
+def review(files: list[str], deleted: list[str] = ()) -> str:
     if risky := [f for f in files if f in RISKY]:
         return ("risky: a test that fails without the change, and up to three reviewers ("
                 + ", ".join(risky) + ")")
+    if gone := [f for f in deleted if f.startswith("tests/")]:
+        return "one reviewer who didn't write it (deleted: " + ", ".join(gone) + ")"
     if all(HARMLESS.search(f) for f in files):
         return "none, the checks are enough"
     return "one reviewer who didn't write it"
@@ -99,9 +101,9 @@ def tests_green(commit: str) -> str | None:
         view = run("gh", "run", "view", str(one["databaseId"]), "-R", GITHUB, "--json", "jobs")
         if view.returncode:
             return "can't ask GitHub about the tests: " + view.stderr.strip()
-        jobs = {j["name"]: j["conclusion"] or "running" for j in json.loads(view.stdout)["jobs"]
-                if j["name"] not in NOT_REQUIRED}
-        if len(jobs) >= LINUX_JOBS and set(jobs.values()) == {"success"}:
+        found = {j["name"]: j["conclusion"] or "running" for j in json.loads(view.stdout)["jobs"]}
+        jobs = {name: found.get(name, "missing") for name in sorted(JOBS)}
+        if set(jobs.values()) == {"success"}:
             return None
         seen.append(", ".join(f"{name}: {how}" for name, how in jobs.items()))
     return f"tests are not green on {commit[:7]}: " + (" | ".join(seen) or "no run")
@@ -120,11 +122,17 @@ def release(version: str) -> list[str]:
     if section(changelog, "Unreleased"):
         bad.append("the changelog still has entries under [Unreleased]")
     tags = [t[1:] for t in run("git", "tag", "--list", "v*").stdout.split()
-            if re.fullmatch(r"v\d+\.\d+\.\d+", t) and t != f"v{version}"]
+            if re.fullmatch(r"v\d+\.\d+\.\d+", t)]
+    if version in tags:     # fine only in the release job, which runs on that very tag
+        if run("git", "rev-list", "-n1", f"v{version}").stdout.strip() != commit:
+            bad.append(f"v{version} already exists on another commit")
+        tags.remove(version)
     if not tags:
         bad.append("no earlier tags here: fetch them first")
-    elif number(version) <= max(map(number, tags)):
-        bad.append(f"{version} isn't newer than {max(tags, key=number)}")
+    else:
+        a, b, c = max(map(number, tags))
+        if number(version) not in {(a, b, c + 1), (a, b + 1, 0), (a + 1, 0, 0)}:
+            bad.append(f"{version} doesn't follow {a}.{b}.{c}")
     if problem := tests_green(commit):
         bad.append(problem)
     return bad
@@ -147,9 +155,10 @@ def main(argv: list[str] | None = None) -> int:
         print("✗", problem, file=sys.stderr)
     if not bad:
         print("✓ all checks passed")
-        changed = run("git", "diff", "--name-only", "origin/master...HEAD").stdout.split()
+        diff = ("git", "diff", "--no-renames", "--name-only", "origin/master...HEAD")
+        changed = run(*diff).stdout.split()
         if changed and not args.release:
-            print("review:", review(changed))
+            print("review:", review(changed, run(*diff, "--diff-filter=D").stdout.split()))
     return 1 if bad else 0
 
 

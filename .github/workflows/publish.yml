@@ -23,7 +23,7 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with: { python-version: "3.12" }
-      - run: pip install ruff
+      - run: pip install ruff==0.15.15
       - name: The commit is on master
         run: git merge-base --is-ancestor HEAD origin/master
       - name: Checks and green tests on this commit
