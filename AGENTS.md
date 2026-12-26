@@ -668,11 +668,14 @@ they keep returning that error, not the text of the blank tab. Open the page aga
 what happened before you repeat a click: it may have landed. If a tab closes during a command
 that only reads, such as a popup that is done, you get the same kind of error with the address
 of the tab that closed, not an answer about the page behind it. A command that acts, such as a
-click on "Close", stays a success.
-**Limits:** `console start` on a crashed page never returns, and plugin commands aren't covered.
-`vb status` and
-`vb session list --json` carry a per-session `recovered` count. Disable with
-`VIBATCHIUM_SELF_HEAL=0` (crash fails loudly instead).
+click on "Close", stays a success, sometimes with `tab_closed` in the answer.
+If only an iframe crashes, such as an ad, the page stays. A command that runs at that moment ends
+with an error about the frame: look at the page, then repeat it. Afterwards, `reload` in that tab
+reloads the page but ends with the same error, and `go` opens a new tab.
+A command whose page crashes ends when Chrome reports the crash, or up to 2 seconds later.
+**Limits:** `console start` on a crashed page never returns, plugin commands aren't covered, and
+with `VIBATCHIUM_SELF_HEAL=0` none of this applies: a command can then run on past its time limit.
+`vb status` and `vb session list --json` carry a per-session `recovered` count.
 
 **Session leases** coordinate concurrent clients sharing one session name. A
 holder takes an advisory, TTL-bounded lease; non-holders get a clean `busy`

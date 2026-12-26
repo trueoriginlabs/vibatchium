@@ -13,7 +13,9 @@ from tests.test_right_page_right_element import HITS, PAGES, _crash, _in_a_daemo
 PAGES["/form"] = """<title>form</title><h1>Form</h1><button id=b>b</button><input id=i><input id=c type=checkbox>
 <input id=f type=file><select id=s><option value=1>1</select><iframe name=q src=/inner></iframe>"""
 PAGES["/behind"] = PAGES["/form"].replace("orm<", "orm behind<")
-PAGES["/closer"] = "<title>closer</title><button id=x onclick='window.close()'>Close</button>"
+PAGES["/closes-itself"] = "<title>gone</title><script>window.close()</script><img src=/slow>"
+PAGES["/closer"] = """<title>closer</title><button id=x onclick='window.close()'>Close</button>
+<input id=k onkeydown='if (event.key == "Enter") window.close()'>"""
 
 ARGS = {
     "act": {"intent": "press b"}, "attr": {"target": "h1", "name": "id"}, "candidates": {"target": "h1"},
@@ -122,16 +124,63 @@ def test_a_command_that_acts_stays_a_success_if_its_tab_closes(site, monkeypatch
             d._handlers[cmd] = real
             if not out["ok"]:
                 wrong[cmd] = out
-        # And for real: a button that closes its own tab.
-        await do("page_new")
-        await do("go", path="/behind")
-        await do("eval", expr="void window.open('/closer')")
-        assert (await do("wait_url", pattern="**/closer"))["ok"]
-        if not (out := await do("click", target="#x"))["ok"]:
-            wrong["a Close button"] = out
-        assert (await do("page_close"))["ok"]
     _run(site, monkeypatch, steps)
     assert not wrong
+
+
+def test_go_says_so_if_the_page_crashes_while_it_settles(site, monkeypatch):  # noqa: F811
+    async def steps(do, entry):
+        from vibatchium.daemon import handlers
+        real = handlers.wait_settled
+
+        async def crash_then_settle(page, **kw):
+            await _crash(entry)
+            return await real(page, **{**kw, "cap_ms": 300})
+        await do("go", path="/behind")
+        monkeypatch.setattr(handlers, "wait_settled", crash_then_settle)
+        loads = len(HITS)
+        out = await entry.daemon.dispatch({"cmd": "go", "id": "1", "args": {
+            "_session": "vbtest-lost", "url": site + "/form", "wait_for_render": True}})
+        assert _is_lost(out, "/form crashed during 'go'"), out
+        assert HITS[loads:].count("/form") == 1         # not loaded again: it would crash again
+        assert _is_lost(await do("text"), "/form crashed")
+        monkeypatch.setattr(handlers, "wait_settled", real)
+        assert (await do("go", path="/form"))["ok"] and (await do("title"))["ok"]
+    _run(site, monkeypatch, steps)
+
+
+@pytest.mark.parametrize("cmd, args", [("click", {"target": "#x"}), ("press", {"target": "#k", "keys": "Enter"})])
+def test_a_popup_that_the_command_itself_closes_is_a_success(site, monkeypatch, cmd, args):  # noqa: F811
+    """Playwright is often still in its call when the tab goes away, and gives an error."""
+    async def steps(do, entry):
+        await do("go", path="/behind")
+        behind = entry.session.page
+        for n in range(10):
+            await do("eval", expr="void window.open('/closer')")
+            assert (await do("wait_url", pattern="**/closer"))["ok"]
+            popup = entry.session.page
+            out = await do(cmd, **args)
+            assert out["ok"], (n, out)
+            for _ in range(40):         # the answer can come before the tab is gone
+                if popup.is_closed():
+                    break
+                await asyncio.sleep(0.05)
+            assert entry.session.page is behind and "behind" in str(await do("title"))
+    _run(site, monkeypatch, steps)
+
+
+def test_a_click_that_had_not_begun_when_its_tab_closed_is_no_success(site, monkeypatch):  # noqa: F811
+    async def steps(do, entry):
+        await do("go", path="/behind")
+        await do("page_new")
+        await do("go", path="/form")
+        tab = entry.session.page
+        click = asyncio.ensure_future(do("click", target="#never"))
+        await asyncio.sleep(0.4)
+        await tab.close()
+        out = await click
+        assert out["ok"] is False and "/form closed during 'click'" in out["error"], out
+    _run(site, monkeypatch, steps)
 
 
 @pytest.mark.parametrize("end", ["crash", "close"])
@@ -160,20 +209,180 @@ def test_a_command_ends_when_its_page_crashes(site, monkeypatch, cmd):  # noqa: 
     """Playwright's own call sometimes runs on. So the handler here is one that never ends."""
     async def steps(do, entry):
         await do("go", path="/form")
-        stopped = []
+        stopped, begun = [], asyncio.Event()
 
         async def never(daemon, args):
+            begun.set()         # not before: some commands look for a captcha first
             try:
                 await asyncio.sleep(3600)
             finally:
                 stopped.append(cmd)
         entry.daemon._handlers[cmd] = never
         run = asyncio.ensure_future(do(cmd, **ARGS.get(cmd, {})))
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(begun.wait(), 20)
         await _crash(entry)
         assert _is_lost(await asyncio.wait_for(run, 5), f"/form crashed during '{cmd}'")
         assert stopped == [cmd] and not entry.lock.locked()
         assert (await do("go", path="/form"))["ok"] and (await do("title"))["ok"]
+    _run(site, monkeypatch, steps)
+
+
+def _quiet(task):
+    task.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+
+async def _with_ad(do, entry, site):  # noqa: F811
+    """A page with an iframe of another site, which gets a process of its own; its frame, and a
+    function that crashes it."""
+    PAGES["/with-ad"] = f"""<title>with ad</title><h1>Shop</h1><input id=i><button id=b>b</button>
+<iframe name=ad src={site.replace("127.0.0.1", "localhost")}/inner></iframe>"""
+    await do("go", path="/with-ad")
+    page = entry.session.page
+    [ad] = [f for f in page.frames if f.name == "ad"]
+
+    async def crash_it():
+        heard = asyncio.Event()
+        page.on("crash", lambda *_: heard.set())
+        cdp = await entry.session.context.new_cdp_session(ad)
+        _quiet(asyncio.ensure_future(cdp.send("Page.crash")))
+        await asyncio.wait_for(heard.wait(), 10)        # the page's event, for its iframe
+    return page, crash_it
+
+
+def test_a_crashed_iframe_is_not_a_crashed_page(site, monkeypatch):  # noqa: F811
+    async def steps(do, entry):
+        page, crash_it = await _with_ad(do, entry, site)
+        assert (await do("fill", target="#i", text="half a form"))["ok"]
+        wait = asyncio.ensure_future(do("wait_selector", selector="#later", timeout_ms=8000))
+        await asyncio.sleep(0.2)
+        await crash_it()
+        out = await wait                                # Playwright ends what is under way
+        assert not out["ok"] and "recovered" not in out and "a frame of the page" in out["error"], out
+        for cmd in ("text", "title", "url", "map", "count", "expect", "screenshot"):
+            out = await do(cmd, **{**ARGS.get(cmd, {}), **({"text_contains": "Shop"} if cmd == "expect" else {})})
+            assert out["ok"], (cmd, out)
+        assert (await do("value", target="#i"))["result"]["value"] == "half a form"
+        assert (await do("click", target="#b"))["ok"]
+        assert entry.session.page is page and entry.recovered == 0 and len(entry.session.context.pages) == 1
+        # Playwright doesn't wait for a load any more. That is an error about the frame, and the
+        # page stays; it still knows where the page is.
+        out = await do("reload")
+        assert not out["ok"] and "recovered" not in out and "a frame of the page" in out["error"], out
+        assert "Shop" in str(await do("text")) and entry.session.page is page
+        await do("eval", expr="location.href = '/other'")
+        for _ in range(50):
+            if "Other tab" in str(await do("text")):
+                break
+            await asyncio.sleep(0.1)
+        assert (await do("url"))["result"]["url"] == f"{site}/other"
+        await _crash(entry)                             # and now the page itself
+        assert _is_lost(await do("text"), "/other crashed")
+        assert (await do("go", path="/form"))["ok"]
+    _run(site, monkeypatch, steps)
+
+
+def test_a_command_in_an_iframe_that_crashes_leaves_the_page_alone(site, monkeypatch):  # noqa: F811
+    async def steps(do, entry):
+        page, crash_it = await _with_ad(do, entry, site)
+        assert (await do("frame", name="ad"))["ok"] and "Inner" in str(await do("text"))
+        await crash_it()
+        out = await do("text")
+        assert not out["ok"] and "recovered" not in out, out
+        assert entry.session.page is page and entry.recovered == 0
+        assert (await do("frame", clear=True))["ok"] and "Shop" in str(await do("text"))
+        assert (await do("go", path="/form"))["ok"] and "Form" in str(await do("text"))
+    _run(site, monkeypatch, steps)
+
+
+def test_a_busy_page_whose_iframe_crashes_is_not_dead(site, monkeypatch):  # noqa: F811
+    async def steps(do, entry):
+        page, crash_it = await _with_ad(do, entry, site)
+        cdp = await entry.session.context.new_cdp_session(page)
+        busy = "const end = Date.now() + 3500; while (Date.now() < end);"
+        _quiet(asyncio.ensure_future(cdp.send("Runtime.evaluate", {"expression": busy})))
+        await crash_it()
+        assert "Shop" in str(await do("text")) and entry.session.page is page
+    _run(site, monkeypatch, steps)
+
+
+def test_go_in_a_popup_that_closes_itself_leaves_the_page_behind_alone(site, monkeypatch):  # noqa: F811
+    async def steps(do, entry):
+        await do("go", path="/form")
+        behind = entry.session.page
+        await do("fill", target="#i", text="half a form")
+        await do("eval", expr="void window.open('/closer')")
+        assert (await do("wait_url", pattern="**/closer"))["ok"]
+        popup = entry.session.page
+        assert popup is not behind
+        out = await do("go", path="/closes-itself")
+        assert popup.is_closed()
+        assert behind.url == f"{site}/form" and await behind.input_value("#i") == "half a form"
+        if out["ok"]:               # repeated, then in a tab of its own
+            assert entry.session.page not in (behind, popup) and "/closes-itself" in out["result"]["url"]
+        else:
+            assert "/closes-itself closed during 'go'" in out["error"], out
+    _run(site, monkeypatch, steps)
+
+
+def test_a_wait_whose_tab_closes_does_not_queue_behind_another_command(site, monkeypatch):  # noqa: F811
+    async def steps(do, entry):
+        await do("go", path="/behind")
+        await do("page_new")
+        await do("go", path="/form")
+        tab = entry.session.page
+        wait = asyncio.ensure_future(do("wait_selector", selector="#never", timeout_ms=20_000))
+        await asyncio.sleep(0.2)
+        await do("page_switch", index=0)
+        begun, go_on = asyncio.Event(), asyncio.Event()
+
+        async def long_command(daemon, args):
+            begun.set()
+            await go_on.wait()
+            return {}
+        entry.daemon._handlers["cookies"] = long_command
+        other = asyncio.ensure_future(do("cookies"))
+        await begun.wait()
+        await tab.close()
+        out = await asyncio.wait_for(wait, 5)
+        assert out.get("recovered") is True and "/form closed" in out["error"] and entry.lock.locked()
+        go_on.set()
+        assert (await other)["ok"]
+    _run(site, monkeypatch, steps)
+
+
+def test_a_session_closed_under_a_wait_is_not_started_again(site, monkeypatch):  # noqa: F811
+    async def steps(do, entry):
+        registry = entry.daemon.registry
+
+        async def relaunch(name):
+            pytest.fail(f"relaunched {name}")
+        monkeypatch.setattr(registry, "relaunch", relaunch)
+        await do("go", path="/form")
+        wait = asyncio.ensure_future(do("wait_selector", selector="#never", timeout_ms=20_000))
+        await asyncio.sleep(0.2)
+        await registry.close(entry.name)
+        out = await asyncio.wait_for(wait, 10)
+        assert out["ok"] is False and "recovered" not in out and "relaunch" not in out["error"], out
+        assert registry.peek(entry.name) is None
+    _run(site, monkeypatch, steps)
+
+
+def test_a_closed_tab_is_not_followed_by_a_dead_one(site, monkeypatch):  # noqa: F811
+    async def steps(do, entry):
+        await do("go", path="/form")
+        await _crash(entry)                             # tab 0 stays open, dead
+        assert _is_lost(await do("text"))
+        await do("go", path="/behind")                  # tab 1
+        healthy = entry.session.page
+        for close in ("command", "itself"):
+            await do("page_new")
+            if close == "command":
+                assert (await do("page_close"))["ok"]
+            else:
+                await entry.session.page.close()
+                await asyncio.sleep(0.1)
+            assert entry.session.page is healthy, close
+        assert "behind" in str(await do("title"))
     _run(site, monkeypatch, steps)
 
 

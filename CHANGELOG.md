@@ -17,12 +17,20 @@ minor bumps may include breaking changes; we'll always call them out here.
   start` on a crashed page still never returns.
 - **When the page crashed during a command,** such as `click`, `fill`, `expect` or `wait selector`,
   the command sometimes ran on past its time limit, and the session was blocked. It now ends when
-  Chrome reports the crash.
+  Chrome reports the crash, or up to 2 seconds later. Limit: not with `VIBATCHIUM_SELF_HEAL=0`,
+  which switches all of this off.
+- **`go` reported success** if the page crashed while vb waited for its text to settle.
+- **When only an iframe crashed,** such as an ad, vb gave up the whole page and moved to a blank
+  tab. The page now stays, with what you typed into it. Limits: a command that runs at that moment
+  ends with an error that says so. Afterwards, `reload` in that tab reloads the page but ends with
+  the same error, and `go` opens a new tab.
 - **When a tab closed during a command,** `back`, `forward`, `reload`, `text --settle` and `expect`
   could answer for the page behind it, `is` could say false, and `count` gave the browser's own
   error. A command that only reads now gets an error that names the tab that closed. A command
-  that acts, such as a click on "Close", stays a success.
-- **`page switch` to a crashed tab** never returned, and the session was blocked.
+  that acts stays a success. That includes a `click` or `press` that closes its own window, such as
+  Enter in a login popup, which often gave an error: the answer then has `tab_closed`.
+- **`page switch` to a crashed tab** never returned, and the session was blocked. And when a tab
+  closed, a crashed one could become the active one although another one worked.
 
 ## [0.23.1] — 2026-12-26
 

@@ -28,6 +28,7 @@ import fcntl
 import json
 import logging
 import os
+import re
 import shlex
 import signal
 import sys
@@ -182,6 +183,29 @@ def _tab_is_lost(entry, page) -> bool:
     return page in entry.session.crashed or page.is_closed()
 
 
+async def _page_lives(entry, page) -> bool:
+    """After an error that sounds like a crash: does the page itself still answer? Then it was
+    one of its frames."""
+    await entry.session.crashed.known()
+    if _tab_is_lost(entry, page):
+        return False
+    try:
+        await bounded(page.evaluate("1"), "crash check", 2)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _dead_frame(cmd: str) -> RuntimeError:
+    # Playwright ends all calls that are under way on the page then. Later ones work, but it
+    # doesn't wait for the page to load any more: `reload` happens and gives this error.
+    return RuntimeError(
+        f"a frame of the page crashed or went away during {cmd!r}, which ended the command. The "
+        f"page itself still works: look at it, then repeat the command. If the frame was the chosen "
+        f"one, `vb frame --clear` goes back to the page. From now on, `reload` in this tab reloads "
+        f"the page but ends with this error; `go` opens a new tab")
+
+
 async def _only_the_tab_closed(entry, page, exc) -> bool:
     """True if the page closed, like a popup when it is done, and the browser runs on."""
     if page in entry.session.crashed or "crashed" in str(exc).lower():
@@ -199,14 +223,24 @@ async def _only_the_tab_closed(entry, page, exc) -> bool:
         return False
 
 
+# In the log of a Playwright error: the click or key had gone out. If the tab closed then, that
+# is what it was for, like a "Close" button, or Enter in a login window.
+_ACTED = re.compile(r"performing [a-z ]*action|elementHandle\.(?:press|type)\(")
+
+
+def _place(url: str) -> tuple[str, str]:
+    """The address of a page to show, and to use in a command. It comes from the page: quoted,
+    and only the site if the rest may hold a login or a key."""
+    if not url.startswith(("http://", "https://")):
+        return "", "URL"
+    plain = len(url) < 200 and not any(c in url for c in "@?#")
+    return (url, shlex.quote(url)) if plain else (site_of(url), "URL")
+
+
 def _gone(cmd: str, name: str, url: str, closed: bool) -> dict:
-    """The error for a page that is lost. Its address comes from the page, and lands in a
-    command: quoted, and only the site if the rest may hold a login or a key."""
-    where, again = "", "URL"
-    if url.startswith(("http://", "https://")):
-        plain = len(url) < 200 and not any(c in url for c in "@?#")
-        where = f" at {url if plain else site_of(url)}"
-        again = shlex.quote(url) if plain else "URL"
+    """The error for a page that is lost."""
+    where, again = _place(url)
+    where = where and f" at {where}"
     vb = "vb" if name == DEFAULT_SESSION_NAME else f"vb --session {shlex.quote(name)}"
     if closed:
         error = (f"the tab{where} closed during {cmd!r}. `{vb} pages` lists the open ones; "
@@ -866,6 +900,7 @@ class Daemon:
             if cmd in self.PAGE_VERBS and (gone := entry.page_is_lost()):
                 return gone
             # Now, not after: when a tab closes, another one becomes the active one.
+            await entry.session.crashed.known()
             tab = _Tab(entry)
             if cmd in self.PAGE_VERBS and tab.page in entry.session.crashed:
                 return await self._lost(cmd, entry, name, tab)
@@ -874,9 +909,16 @@ class Daemon:
             except Exception as exc:  # noqa: BLE001
                 if not is_crash_error(exc) and not (cmd in self.PAGE_VERBS and _tab_is_lost(entry, tab.page)):
                     raise
+                if cmd in self.PAGE_VERBS and await _page_lives(entry, tab.page):
+                    raise _dead_frame(cmd) from exc
+                acted = (cmd in self.PAGE_VERBS - self.READ_VERBS and _ACTED.search(str(exc))
+                         and tab.page not in entry.session.crashed)
                 gone = await self._lost(cmd, entry, name, tab, exc)
+                if acted and tab.page.is_closed():
+                    return {"tab_closed": _place(tab.url)[0], "target": args.get("target")}
                 if cmd != "go":
                     return gone
+                tab = _Tab(entry)
                 try:
                     result = await handler(self, args)  # retry ONCE
                 except Exception as exc2:  # noqa: BLE001
@@ -888,9 +930,11 @@ class Daemon:
                             f"`vb session close {name}` then re-`vb start`"
                         ) from exc2
                     raise
-            else:
-                if cmd in self.READ_VERBS and _tab_is_lost(entry, tab.page):
-                    return await self._lost(cmd, entry, name, tab)
+            await entry.session.crashed.known()
+            if (cmd in self.READ_VERBS or cmd == "go") and _tab_is_lost(entry, tab.page):
+                if cmd == "go":
+                    tab.url = tab.page.url      # it loaded, and then crashed or closed
+                return await self._lost(cmd, entry, name, tab)
             if cmd in ("go", "content"):
                 entry.lost = None
             return result
@@ -915,9 +959,9 @@ class Daemon:
         raise RuntimeError("Page crashed")
 
     async def _wait_on_a_tab(self, cmd, args, entry, name):
-        """A ``wait_*`` verb. It runs without ``entry.lock``, so only what follows a lost tab
-        takes it."""
+        """A ``wait_*`` verb. It runs without ``entry.lock``."""
         from .browser import is_crash_error
+        await entry.session.crashed.known()
         tab = _Tab(entry)
         exc = None
         if tab.page not in entry.session.crashed:
@@ -926,26 +970,37 @@ class Daemon:
             except Exception as e:  # noqa: BLE001
                 if not is_crash_error(e) and not _tab_is_lost(entry, tab.page):
                     raise
+                if await _page_lives(entry, tab.page):
+                    raise _dead_frame(cmd) from e
                 exc = e
             else:
+                await entry.session.crashed.known()
                 if not _tab_is_lost(entry, tab.page):
                     return result
-        async with entry.lock:
-            return await self._lost(cmd, entry, name, tab, exc)
+        return await self._lost(cmd, entry, name, tab, exc, locked=False)
 
-    async def _lost(self, cmd: str, entry, name: str, tab: _Tab, exc=None) -> dict:
+    async def _lost(self, cmd: str, entry, name: str, tab: _Tab, exc=None, *, locked: bool = True) -> dict:
         """The tab that `cmd` was about crashed or closed. Give the session one that works and
-        return the error to answer with. The caller holds ``entry.lock``."""
+        return the error to answer with. ``locked``: the caller holds ``entry.lock``; else it
+        is taken only if the session has no tab that works."""
+        if self.registry.peek(name) is not entry:       # closed meanwhile, or started anew
+            raise exc or RuntimeError(f"session {name!r} was closed during {cmd!r}")
         log.warning("self-heal: tab lost on %s (session=%s): %s", cmd, name,
                     type(exc).__name__ if exc else "noted by its event")
-        closed = cmd != "go" and await _only_the_tab_closed(entry, tab.page, exc)
+        again = cmd == "go" and exc is not None     # to be repeated, and not in another tab
+        closed = not again and await _only_the_tab_closed(entry, tab.page, exc)
         gone = _gone(cmd, name, tab.url, closed)
-        active = entry.session.page
-        if active is tab.page or _tab_is_lost(entry, active):
-            await self._recover(entry, name, keep_tab=closed)
-        elif not closed or any(p in tab.others and not p.is_closed() for p in entry.session.context.pages):
-            return gone         # another tab was chosen meanwhile, or it was a popup
-        entry.lost = (entry.session.page, gone)
+
+        def no_tab() -> bool:
+            return again or entry.session.page is tab.page or _tab_is_lost(entry, entry.session.page)
+
+        if no_tab():
+            async with contextlib.nullcontext() if locked else entry.lock:
+                if no_tab():        # else another command has seen to it
+                    await self._recover(entry, name, keep_tab=closed)
+                    entry.lost = (entry.session.page, gone)
+        elif closed and not any(p in tab.others and not p.is_closed() for p in entry.session.context.pages):
+            entry.lost = (entry.session.page, gone)     # it was the last one: this is a blank one
         return gone
 
     async def _recover(self, entry, name: str, *, keep_tab: bool) -> None:
@@ -972,6 +1027,8 @@ class Daemon:
             # the fresh page holds no button (see registry.relaunch)
             entry.flags.pop("_buttons_down", None)
         except Exception:  # noqa: BLE001
+            if self.registry.peek(name) is not entry:   # `relaunch` goes by the name
+                raise RuntimeError(f"session {name!r} was closed") from None
             await self.registry.relaunch(name)  # bumps its own counter
 
     # ─── socket plumbing ─────────────────────────────────────────────────

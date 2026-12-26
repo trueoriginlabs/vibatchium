@@ -21,7 +21,7 @@ from . import freeze as _freeze
 from . import lease as _lease
 from ..gone import refusal
 from ..proxy import mask_logins, mask_userinfo, site_of
-from .browser import is_crash_error
+from .browser import _live_tabs, is_crash_error
 from .settle import INPUT_TIMEOUT_S, RequestWatch, bounded, wait_settled
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, PROFILES_DIR, get_active_session_name,
@@ -3346,7 +3346,7 @@ def register_all(daemon) -> None:
     async def _page_close(d, args):
         s = _need_session(d)
         await s.page.close()
-        if s.context.pages:
-            s.page = s.context.pages[0]
+        if live := _live_tabs(s):
+            s.page = live[0]
         s.frame_ref = None        # it belongs to the tab before
         return {"remaining": len(s.context.pages)}

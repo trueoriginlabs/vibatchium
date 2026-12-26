@@ -362,7 +362,8 @@ def test_closing_a_background_tab_changes_nothing():
             self.url, self.gone, self.on_close = url, False, []
 
         def on(self, what, fn):
-            self.on_close.append(fn)
+            if what == "close":
+                self.on_close.append(fn)
 
         def is_closed(self):
             return self.gone

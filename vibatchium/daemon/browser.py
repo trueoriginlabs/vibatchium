@@ -347,6 +347,27 @@ class CrashedTabs:
     def __init__(self) -> None:
         self._tabs: list = []
         self._watched: list[tuple] = []
+        self._asking: set = set()
+
+    def heard(self, page) -> None:
+        """The page's "crash" event came. It also comes when only an iframe crashed, such as
+        an ad: ask the page itself."""
+        asking = asyncio.ensure_future(self._ask(page))
+        self._asking.add(asking)
+        asking.add_done_callback(self._asking.discard)
+
+    async def _ask(self, page) -> None:
+        try:
+            await bounded(page.evaluate("1"), "crash check", 2)
+        except TimeoutError:
+            pass                # busy, not dead: on a crashed page the call fails at once
+        except Exception:  # noqa: BLE001
+            self.add(page)
+
+    async def known(self) -> None:
+        """Wait until it is known what crashed: a moment after an event, else no time."""
+        if self._asking:
+            await asyncio.wait(set(self._asking))
 
     def add(self, page) -> None:
         self._tabs.append(page)
@@ -369,9 +390,9 @@ class CrashedTabs:
 
 
 def _live_tabs(session: BrowserSession) -> list:
-    """The open tabs, without those of a sign-in check."""
+    """The open tabs that work, without those of a sign-in check."""
     return [p for p in session.context.pages
-            if not p.is_closed() and p not in session.check_tabs]
+            if not p.is_closed() and p not in session.check_tabs and p not in session.crashed]
 
 
 def _other_tab_active(session: BrowserSession, closed) -> bool:
@@ -409,7 +430,7 @@ def _wire_page_tracking(session: BrowserSession) -> None:
     close events trigger fallback to the newest remaining live page.
     """
     def note_crash(page):
-        page.on("crash", lambda *_: session.crashed.add(page))
+        page.on("crash", lambda *_: session.crashed.heard(page))
 
     def on_new_page(page):
         note_crash(page)

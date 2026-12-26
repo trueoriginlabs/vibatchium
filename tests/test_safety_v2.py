@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from vibatchium.daemon.browser import CrashedTabs
 from vibatchium import safety
 from vibatchium.safety import (
     CONTENT_FIELDS,
@@ -446,7 +447,7 @@ def test_russian_one_letter_words_are_not_folded():
 
 def _entry(d, name, mode):
     from vibatchium.daemon.registry import SessionEntry
-    sess = types.SimpleNamespace(context=types.SimpleNamespace(pages=[]),
+    sess = types.SimpleNamespace(crashed=CrashedTabs(), context=types.SimpleNamespace(pages=[]),
                                  page=types.SimpleNamespace(url="about:blank"),
                                  frame_ref=None, mode="launch", headless=True)
     e = SessionEntry(name=name, profile_dir=Path(f"/tmp/{name}"), session=sess)
