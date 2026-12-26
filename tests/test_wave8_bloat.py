@@ -368,9 +368,24 @@ def test_clean_dry_run_reports_without_deleting(local_server):
 
 def test_clean_apply_json_requires_yes(local_server):
     """--apply in --json mode without -y is refused (no interactive confirm)."""
-    out = _run_cli("--json", "clean", "--apply", timeout=15)
-    assert out.returncode != 0
-    assert "yes" in (out.stdout + out.stderr).lower()
+    from vibatchium.client import call, DaemonError
+    from vibatchium.daemon.paths import PROFILES_DIR
+    # With nothing to reclaim, `clean` exits 0 before it asks.
+    name = "clean_needs_yes"
+    call("session_new", {"name": name})
+    pdir = PROFILES_DIR / name
+    old = time.time() - 30 * 86400
+    os.utime(pdir, (old, old))
+    try:
+        out = _run_cli("--json", "clean", "--older-than", "7d", "--apply", timeout=15)
+        assert out.returncode != 0
+        assert "without --yes" in out.stdout + out.stderr
+        assert pdir.exists()
+    finally:
+        try:
+            call("session_delete", {"name": name})
+        except DaemonError:
+            pass
 
 
 def test_clean_is_in_session_cap_bucket():
