@@ -6,6 +6,17 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+### security: Pillow 13.0.0 and aiohttp 3.14.4 are now the oldest versions allowed
+
+`uv.lock` already had fixed versions, but `pip install vibatchium[all]` and `vb update` could keep
+an older one that was installed before.
+
+- **Pillow** (`annotate`): was 10.0. Versions up to 12.3.0 have memory holes in the code that reads
+  and writes images (CVE-2026-112403, CVE-2026-96639 and others). vb opens only its own screenshots
+  with it.
+- **aiohttp** (`liveview`): was 3.14.3, which 3.14.4 fixes (CVE-2026-111064, CVE-2026-123817 and
+  others). It is the server behind the live view.
+
 ## [0.23.2] — 2026-12-26
 
 Fixes for pages that crash and for tabs that close under a command. If your scripts read a popup
