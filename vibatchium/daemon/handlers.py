@@ -296,9 +296,11 @@ _MASK_JS = """el => {
     // React copies a field's value into its `value` attribute (into the text of a
     // <textarea>). From there it reaches html, attr, Playwright's error messages and
     // any selector on the value. Clearing the copy leaves the field itself alone; the
-    // observer runs before the next command can look.
+    // observer runs before the next command can look. Not on a hidden field: there the
+    // attribute IS the value (multi-step logins hide the password box), and dropping it
+    // would send an empty password.
     const dropCopy = () => {
-      if (!el.__vbSecret || !el.value) return;
+      if (!el.__vbSecret || !el.value || el.type === 'hidden') return;
       if (el.getAttribute('value')) el.removeAttribute('value');
       if (el.tagName === 'TEXTAREA' && el.textContent) el.textContent = '';
     };

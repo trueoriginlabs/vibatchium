@@ -334,6 +334,14 @@ def test_react_copy_of_the_value_never_comes_out(local_server, local_site, param
     assert probe()["react"]["state"] == SENTINEL     # the page still has it
 
 
+def test_a_login_that_hides_the_field_keeps_the_password(local_server, local_site):
+    """type=hidden keeps its value in the attribute only."""
+    go_form(local_server, react=1, type="password", hide=1)
+    _fill(local_site)
+    call("click", {"target": "#toggle"})
+    assert probe()["vals"]["f"] == SENTINEL
+
+
 def test_a_recording_and_a_vault_secret_exclude_each_other(local_server, local_site, tmp_path):
     go_form(local_server)
     call("record_start", {})
