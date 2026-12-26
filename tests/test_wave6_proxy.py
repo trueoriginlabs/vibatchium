@@ -127,7 +127,6 @@ def test_proxy_parse_error_does_not_leak_credentials(bad_url):
     msg = str(ei.value)
     assert "secret" not in msg, f"password leaked: {msg!r}"
     assert "user" not in msg, f"username leaked: {msg!r}"
-    assert "***@" in msg, f"userinfo not masked: {msg!r}"
 
 
 def test_mask_userinfo_edge_cases():
@@ -371,3 +370,15 @@ def test_proxy_url_persists_across_close_open(local_server):
         assert info["configured"] is True
     finally:
         _ensure_clean(name)
+
+
+@pytest.mark.parametrize("url", [
+    "user:se/cret@host:8080", "user:se?cret@host:8080", "user:se#cret@host:8080",
+    "http://user:se/cret@host:8080", "http://user:se?cret@host:8080", "http://user:se#cret@host:8080",
+    "http://user:se[cret@host:8080", "http://user:se]cret@host:8080", "http://user:secret@",
+    "http://user:secret@host:cret", "http://user:secret@bad host:80", "nope://user:secret@host:1",
+])
+def test_no_parse_error_shows_a_part_of_the_password(url):
+    with pytest.raises(ProxyParseError) as e:
+        parse(url)
+    assert not any(part in str(e.value) for part in ("cret", "'se", "user:se"))

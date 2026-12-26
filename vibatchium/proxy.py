@@ -40,6 +40,10 @@ class ProxyParseError(ValueError):
     """Raised when a proxy URL is malformed or addresses an unknown adapter."""
 
 
+_BAD_HOST = ("missing or invalid host or port in proxy URL. In a login, write / as %2F, "
+             "? as %3F, # as %23 and @ as %40")
+
+
 def mask_userinfo(url: object) -> str:
     """Return ``url`` with any ``user:pass@`` userinfo replaced by ``***@``.
 
@@ -85,9 +89,9 @@ def mask_userinfo(url: object) -> str:
 def _generic(url: str, parsed) -> dict:
     """http://, https://, socks5:// — pass through unchanged."""
     if not parsed.hostname:
-        raise ProxyParseError(f"missing host in proxy URL: {mask_userinfo(url)!r}")
+        raise ProxyParseError(_BAD_HOST)
     if any(c.isspace() for c in parsed.hostname):
-        raise ProxyParseError(f"invalid host in proxy URL: {mask_userinfo(url)!r}")
+        raise ProxyParseError(_BAD_HOST)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     cfg = {"server": f"{parsed.scheme}://{parsed.hostname}:{port}"}
     if parsed.username:
@@ -207,9 +211,15 @@ def parse(url: str) -> dict:
 
     Raises ProxyParseError on invalid URL or unknown provider.
     """
+    # No error repeats any part of the URL: with an unescaped / ? or # in the password,
+    # nobody can tell where the password ends.
     if not url or "://" not in url:
-        raise ProxyParseError(f"invalid proxy URL: {mask_userinfo(url)!r}")
-    parsed = urlparse(url)
+        raise ProxyParseError("invalid proxy URL: it must start with a scheme, like http://host:port")
+    try:
+        parsed = urlparse(url)
+        int(parsed.port or 0)    # raises on a port that is not a number
+    except ValueError:
+        raise ProxyParseError(_BAD_HOST) from None
     scheme = parsed.scheme.lower()
     adapter = _ADAPTERS.get(scheme)
     if adapter is None:
