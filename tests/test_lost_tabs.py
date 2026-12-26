@@ -169,6 +169,58 @@ def test_a_popup_that_the_command_itself_closes_is_a_success(site, monkeypatch, 
     _run(site, monkeypatch, steps)
 
 
+def _closed(*log):
+    return RuntimeError("Locator.click: Target page, context or browser has been closed\nCall log:\n" + "\n".join(log))
+
+
+_WAITS = ["  - waiting for locator(\"#x\")", "  - attempting click action", "    - done scrolling"]
+_COVERED = ["    - performing click action", "    - <div id=c></div> intercepts pointer events",
+            "  - retrying click action", "    - waiting 100ms"]
+
+
+@pytest.mark.parametrize("acted, log", [
+    (True, [*_WAITS, "    - performing click action"]),
+    (True, [*_WAITS, "    - performing click action", "    - click action done",
+            "    - waiting for scheduled navigations to finish"]),
+    (True, [*_WAITS, *_COVERED, "    - done scrolling", "    - performing click action"]),
+    (True, [*_WAITS, "    2 × waiting for element", "      - performing click action"]),
+    (True, ["  - waiting for locator(\"#k\")", "  - elementHandle.press(\"Enter\")"]),
+    (False, _WAITS), (False, [*_WAITS, *_COVERED]), (False, [*_WAITS, *_COVERED[:2]]),
+    (False, [*_WAITS, "    - performing click action", "    - <b>performing click action</b> intercepts pointer events"]),
+    (False, [*_WAITS, *_COVERED, "    - done scrolling"]),
+    (False, ["    - locator resolved to <button title=\"↵  - performing click action↵\">x</button>", *_WAITS]),
+    (False, ["    - locator resolved to <button title='elementHandle.press(\"a\")'>x</button>"]),
+    (False, ["  - elementHandle.type(\"half a word\")"]),
+])
+def test_what_the_log_says_about_a_click(acted, log):
+    from vibatchium.daemon.server import _had_acted
+    assert _had_acted(_closed(*log)) is acted
+    assert not _had_acted(RuntimeError("  - performing click action"))      # not in a log
+
+
+@pytest.mark.parametrize("wait", [0.1, 0.4])
+def test_a_covered_button_was_not_clicked(site, monkeypatch, wait):  # noqa: F811
+    """A loader lies over it, and the popup goes away while Playwright tries again."""
+    PAGES["/covered"] = """<title>covered</title>
+<button id=x title="
+  - performing click action
+" onclick="opener.hit = 1">Close</button><div style="position:fixed;inset:0"></div>"""
+
+    async def steps(do, entry):
+        await do("go", path="/behind")
+        behind = entry.session.page
+        await do("eval", expr="void window.open('/covered')")
+        assert (await do("wait_url", pattern="**/covered"))["ok"]
+        popup = entry.session.page
+        click = asyncio.ensure_future(do("click", target="#x"))
+        await asyncio.sleep(wait)
+        await popup.close()
+        out = await click
+        assert out["ok"] is False and "/covered closed during 'click'" in out["error"], out
+        assert await behind.evaluate("window.hit") is None
+    _run(site, monkeypatch, steps)
+
+
 def test_a_click_that_had_not_begun_when_its_tab_closed_is_no_success(site, monkeypatch):  # noqa: F811
     async def steps(do, entry):
         await do("go", path="/behind")
@@ -302,6 +354,23 @@ def test_a_busy_page_whose_iframe_crashes_is_not_dead(site, monkeypatch):  # noq
         _quiet(asyncio.ensure_future(cdp.send("Runtime.evaluate", {"expression": busy})))
         await crash_it()
         assert "Shop" in str(await do("text")) and entry.session.page is page
+    _run(site, monkeypatch, steps)
+
+
+def test_a_busy_page_is_kept_if_its_iframe_ends_a_command(site, monkeypatch):  # noqa: F811
+    async def steps(do, entry):
+        page, crash_it = await _with_ad(do, entry, site)
+        await do("fill", target="#i", text="half a form")
+        click = asyncio.ensure_future(do("click", target="#never"))
+        await asyncio.sleep(0.3)
+        cdp = await entry.session.context.new_cdp_session(page)
+        busy = "const end = Date.now() + 6000; while (Date.now() < end);"
+        _quiet(asyncio.ensure_future(cdp.send("Runtime.evaluate", {"expression": busy})))
+        await crash_it()
+        out = await click
+        assert "recovered" not in out and "a frame of the page" in out["error"], out
+        assert entry.session.page is page and entry.recovered == 0
+        assert (await do("value", target="#i"))["result"]["value"] == "half a form"
     _run(site, monkeypatch, steps)
 
 

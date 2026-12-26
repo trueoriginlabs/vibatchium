@@ -186,14 +186,9 @@ def _tab_is_lost(entry, page) -> bool:
 async def _page_lives(entry, page) -> bool:
     """After an error that sounds like a crash: does the page itself still answer? Then it was
     one of its frames."""
+    from .browser import page_is_dead
     await entry.session.crashed.known()
-    if _tab_is_lost(entry, page):
-        return False
-    try:
-        await bounded(page.evaluate("1"), "crash check", 2)
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+    return not _tab_is_lost(entry, page) and not await page_is_dead(page)
 
 
 def _dead_frame(cmd: str) -> RuntimeError:
@@ -223,9 +218,23 @@ async def _only_the_tab_closed(entry, page, exc) -> bool:
         return False
 
 
-# In the log of a Playwright error: the click or key had gone out. If the tab closed then, that
-# is what it was for, like a "Close" button, or Enter in a login window.
-_ACTED = re.compile(r"performing [a-z ]*action|elementHandle\.(?:press|type)\(")
+_LOG_LINE = r"\s*(?:-|\d+ ×) "
+_ACTED = re.compile(_LOG_LINE + r'(?:performing [a-z ]+ action|elementHandle\.press\(".*"\))')
+_NOT_YET = re.compile(_LOG_LINE + r"(?:<.*> intercepts pointer events|retrying [a-z ]+ action.*)")
+
+
+def _had_acted(exc: Exception) -> bool:
+    """Did the click or key go out before this Playwright error? If the tab closed then, that is
+    what it was for, like a "Close" button, or Enter in a login window. The log says so before
+    it does it, and only then finds that something covers the button: the last try counts.
+    Whole lines only, because the log also quotes the page."""
+    acted = False
+    for line in str(exc).partition("\nCall log:\n")[2].splitlines():
+        if _ACTED.fullmatch(line):
+            acted = True
+        elif _NOT_YET.fullmatch(line):
+            acted = False
+    return acted
 
 
 def _place(url: str) -> tuple[str, str]:
@@ -911,7 +920,7 @@ class Daemon:
                     raise
                 if cmd in self.PAGE_VERBS and await _page_lives(entry, tab.page):
                     raise _dead_frame(cmd) from exc
-                acted = (cmd in self.PAGE_VERBS - self.READ_VERBS and _ACTED.search(str(exc))
+                acted = (cmd in self.PAGE_VERBS - self.READ_VERBS and _had_acted(exc)
                          and tab.page not in entry.session.crashed)
                 gone = await self._lost(cmd, entry, name, tab, exc)
                 if acted and tab.page.is_closed():

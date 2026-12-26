@@ -340,6 +340,18 @@ class BrowserSession:
         return frame
 
 
+async def page_is_dead(page) -> bool:
+    """Ask the page. On a crashed or closed one the call fails at once; without an answer in
+    time it is busy, and lives."""
+    try:
+        await bounded(page.evaluate("1"), "crash check", 2)
+    except TimeoutError:
+        return False
+    except Exception:  # noqa: BLE001
+        return True
+    return False
+
+
 class CrashedTabs:
     """Tabs whose page has crashed. Chrome leaves them open, and Playwright still answers for
     them from what it knew before: the address, the frames, "loaded"."""
@@ -357,11 +369,7 @@ class CrashedTabs:
         asking.add_done_callback(self._asking.discard)
 
     async def _ask(self, page) -> None:
-        try:
-            await bounded(page.evaluate("1"), "crash check", 2)
-        except TimeoutError:
-            pass                # busy, not dead: on a crashed page the call fails at once
-        except Exception:  # noqa: BLE001
+        if await page_is_dead(page):
             self.add(page)
 
     async def known(self) -> None:
