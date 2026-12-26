@@ -53,6 +53,8 @@ def mask_logins(text: str) -> str:
 
 def site_of(url: str) -> str:
     """Scheme and host only: a path or query can hold a login code or a key."""
+    if "://" not in url:
+        return "an address without a scheme"
     try:
         return f"{url.partition(':')[0]}://{(urlparse(url).hostname or '').lower()}"
     except ValueError:

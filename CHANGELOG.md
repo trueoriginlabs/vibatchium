@@ -64,15 +64,16 @@ one of these three characters in it.
 - `vb attach` logged the whole address of the browser, with a login or a key like `?token=…`,
   every time. It now logs only scheme and host, and so does the error of a failed attach.
 - A failed command could log an address with its login through the error text of the browser
-  driver. The log now masks the login (`user:password@`) in every address it writes.
+  driver. The log now masks the login in addresses like `https://user:password@host`.
 - With `VIBATCHIUM_LOG_VERBS=1` (off by default), the login was logged for `explore`,
   `page_new`, `fingerprint`, `wait_response`, `route_add` and `skill_import` too. It is now
-  masked in every address that is an argument of its own.
+  masked when the address is an argument of its own and starts with a scheme like `https://`.
 
-A password with a `/`, `?` or `#` in it is not recognised, and keys in the query of other
-addresses stay in the log. If you used `vb attach` or other commands with a login or a key in
-the address, delete the old `~/.local/state/vibatchium/daemon*.log*` files, or change those
-passwords and keys.
+What can still reach the log: a login in an address typed without its scheme, a password with a
+space, `/`, `?` or `#` in it, and keys in the query of other addresses.
+
+If you used `vb attach` or other commands with a login or a key in the address, delete the old
+`~/.local/state/vibatchium/daemon*.log*` files, or change those passwords and keys.
 
 ### deps: Pillow 13 is allowed
 

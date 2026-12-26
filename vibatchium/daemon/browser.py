@@ -884,7 +884,8 @@ async def attach_session(cdp_url: str, *, pw: Playwright | None = None) -> Brows
     try:
         browser = await pw.chromium.connect_over_cdp(cdp_url)
     except Exception as exc:  # noqa: BLE001 — its text repeats the address, key included
-        reason = re.sub(r"\w+://\S+", lambda m: site_of(m[0]), str(exc).partition("\n")[0])
+        reason = str(exc).partition("\n")[0].replace(cdp_url, site_of(cdp_url))
+        reason = re.sub(r"\w+://\S+", lambda m: site_of(m[0]), reason)
         raise RuntimeError(f"can't attach to {site_of(cdp_url)}: {reason}") from None
     if not browser.contexts:
         raise RuntimeError("attached browser has no contexts — open a tab in Chrome first")

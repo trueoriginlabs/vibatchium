@@ -162,8 +162,12 @@ def test_no_login_of_an_address_reaches_the_log_file():
     assert _log_line(plain) == f"x {plain}"
 
 
-async def test_attach_shows_only_scheme_and_host(caplog):
-    url = "wss://user:s3cr3t@h.test/s3cr3t?token=s3cr3t"
+@pytest.mark.parametrize("url,shown", [
+    ("wss://user:s3cr3t@h.test/s3cr3t?token=s3cr3t", "wss://h.test"),
+    ("h.test?apiKey=s3cr3t", "an address without a scheme"),
+    ("user:s3cr3t@h.test/s3cr3t", "an address without a scheme"),
+])
+async def test_attach_shows_only_scheme_and_host(caplog, url, shown):
 
     class Chromium:
         async def connect_over_cdp(self, _url):
@@ -174,6 +178,6 @@ async def test_attach_shows_only_scheme_and_host(caplog):
 
     with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as e:
         await browser.attach_session(url, pw=Pw())
-    assert str(e.value) == "can't attach to wss://h.test: connect_over_cdp: 401 at wss://h.test"
+    assert str(e.value) == f"can't attach to {shown}: connect_over_cdp: 401 at {shown}"
     assert e.value.__suppress_context__              # the log's traceback leaves the original out
-    assert "attach over CDP to wss://h.test" in caplog.text and "s3cr3t" not in caplog.text
+    assert f"attach over CDP to {shown}" in caplog.text and "s3cr3t" not in caplog.text
