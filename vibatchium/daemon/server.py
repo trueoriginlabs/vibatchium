@@ -28,6 +28,7 @@ import fcntl
 import json
 import logging
 import os
+import shlex
 import signal
 import sys
 import threading
@@ -37,10 +38,11 @@ from typing import Any
 from collections.abc import Awaitable, Callable
 
 from .action_errors import explain_action_timeout
-from .settle import wait_settled
+from .settle import bounded
 from . import handlers, handlers_extra
 from . import lease as _lease
 from .. import fspolicy as _fspolicy
+from ..proxy import site_of
 from .. import updates as _updates
 from ..gone import GONE
 from .paths import (
@@ -163,6 +165,40 @@ def _path_id(path: Any) -> tuple[int, int] | None:
     return (st.st_dev, st.st_ino)
 
 
+async def _only_the_tab_closed(entry, page, exc) -> bool:
+    """True if the page closed, like a popup when it is done, and the browser runs on."""
+    if "crashed" in str(exc).lower():
+        return False
+    for _ in range(5):          # the event can come just after the error
+        if page.is_closed():
+            break
+        await asyncio.sleep(0.05)
+    else:
+        return False
+    try:
+        await bounded(entry.session.context.cookies("http://localhost"), "browser", 3)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _gone(cmd: str, name: str, url: str, closed: bool) -> dict:
+    """The error for a page that is lost. Its address comes from the page, and lands in a
+    command: quoted, and only the site if the rest may hold a login or a key."""
+    where, again = "", "URL"
+    if url.startswith(("http://", "https://")):
+        plain = len(url) < 200 and not any(c in url for c in "@?#")
+        where = f" at {url if plain else site_of(url)}"
+        again = shlex.quote(url) if plain else "URL"
+    vb = "vb" if name == DEFAULT_SESSION_NAME else f"vb --session {shlex.quote(name)}"
+    if closed:
+        error = (f"the tab{where} closed during {cmd!r}. `{vb} pages` lists the open ones; "
+                 f"open a page with `{vb} go {again}`")
+    else:
+        error = f"the page{where} crashed during {cmd!r} and is gone. Open it again with `{vb} go {again}`"
+    return {"ok": False, "recovered": True, "error": error}
+
+
 class Daemon:
     # Verbs whose handlers DON'T acquire a per-session lock. These either
     # block on external events (waits) and need to coexist with the action
@@ -254,17 +290,17 @@ class Daemon:
         "checkpoint_list", "checkpoint_delete",
     })
 
-    # 0.7.0 self-heal: verbs safe to auto-retry ONCE after a renderer-crash
-    # recovery — navigation + pure reads only. A mutating verb may have
-    # committed a side-effect server-side before the renderer died, so it is
-    # recovered but NOT retried (the caller re-issues it).
-    RETRY_SAFE_VERBS = frozenset({
-        "go", "reload", "back", "forward",      # navigation (didn't commit on crash)
-        "text", "html", "extract", "extract_fields", "pdf",  # pure reads (NOT `content` = set_content)
-        "screenshot", "map", "observe",         # read-only page analysis
-        "detect_forms", "candidates",            # read-only DOM inspection (0.15.0)
-        "url", "title", "frames",
-        "console_dump",                          # reads the in-memory ring buffer
+    # Commands about the page itself. After a crash they get an error, not the blank tab that
+    # took the page's place. (Plugin verbs aren't here: they often open a page themselves.)
+    PAGE_VERBS = frozenset({
+        "act", "attr", "back", "candidates", "check", "checkpoint_save", "click", "count",
+        "dblclick", "detect_forms", "diff_map", "dismiss_banners", "eval", "eval_handle",
+        "expect", "extract", "extract_fields", "fill", "find", "focus", "forward", "frame",
+        "frames", "handle_eval", "highlight", "hover", "html", "is", "keys", "map",
+        "map_compact", "mouse", "observe", "pdf", "press", "reload", "screenshot",
+        "screenshot_annotate", "scroll", "select", "text", "title", "type", "uncheck",
+        "upload", "upload_next", "url", "value", "vision_click", "vision_find", "vision_type",
+        "wait_fn", "wait_load", "wait_ref", "wait_selector", "wait_url",
     })
 
     # 0.7.0 lease: registry verbs that DISRUPT a leased session (tear it down or
@@ -631,6 +667,8 @@ class Daemon:
                         # also consults inflight — can't slip a SIGSTOP in.
                         entry.inflight += 1
                         try:
+                            if cmd in self.PAGE_VERBS and (gone := entry.page_is_lost()):
+                                return {"id": req_id, **gone}
                             if entry.frozen:
                                 # Uncontended when frozen (no verb holds the
                                 # lock — that's WHY it froze), so this acquires
@@ -770,14 +808,14 @@ class Daemon:
             current_session_ctx.reset(tok)
 
     async def _run_session_verb_with_recovery(self, cmd, args, entry, name):
-        """Run a session-scoped verb under ``entry.lock`` with transparent
-        Chrome renderer-crash recovery.
+        """Run a session-scoped verb under ``entry.lock`` and keep the session usable when
+        its page is lost.
 
-        On a crash signature: revive the page (tier-1, context still alive) or
-        relaunch the dead context (tier-2), then retry ONCE iff the verb is in
-        ``RETRY_SAFE_VERBS``; otherwise recover the session but return a
-        structured ``{ok:False, recovered:True}`` re-issue error so a mutating
-        verb's side-effect is never double-applied. Recovery runs while holding
+        On a crash signature: open a fresh tab (tier-1, context still alive) or relaunch the
+        dead context (tier-2). ``go`` is then retried ONCE. Every other verb returns a
+        structured ``{ok:False, recovered:True}`` error: the page is gone, and what it showed
+        can't be brought back by loading its address. Until a page is open again, the verbs
+        in ``PAGE_VERBS`` keep getting that error. Recovery runs while holding
         ``entry.lock`` so no interleaving verb can touch a half-recovered
         context; ``registry.relaunch`` deliberately does NOT take the registry
         mutate_lock (disjoint lock orderings → no deadlock).
@@ -791,58 +829,32 @@ class Daemon:
                 "0", "false", "no", "off"):
             async with _captcha.locked(entry, cmd, name) as waited:
                 return _captcha.annotate(await handler(self, args), waited)
-        from .browser import is_crash_error, revive_page
+        from .browser import is_crash_error
         # entry.lock, with the session thawed (0.16.0 idle-freeze) and no
         # captcha challenge in the way of an input verb (captcha_gate).
         async with _captcha.locked(entry, cmd, name) as waited:
+            if cmd in self.PAGE_VERBS and (gone := entry.page_is_lost()):
+                return gone
+            # Now, not after: when a tab closes, another one becomes the active one.
+            page, tabs = entry.session.page, list(entry.session.context.pages)
+            url = getattr(page, "url", "")
             try:
-                return _captcha.annotate(await handler(self, args), waited)
+                result = _captcha.annotate(await handler(self, args), waited)
             except Exception as exc:  # noqa: BLE001
                 if not is_crash_error(exc):
                     raise
-                lost = entry.session        # the page and frame it was on
-                url, in_frame = lost.page.url, lost.frame_ref is not None
                 log.warning("self-heal: crash on %s (session=%s): %s — recovering",
                             cmd, name, type(exc).__name__)
-                # Tier 1: context alive → fresh page. Tier 2: context/browser
-                # dead → full relaunch.
+                closed = cmd != "go" and await _only_the_tab_closed(entry, page, exc)
+                await self._recover(entry, name, keep_tab=closed)
+                gone = _gone(cmd, name, url, closed)
+                if not closed or not any(p in tabs and not p.is_closed()
+                                         for p in entry.session.context.pages):
+                    entry.lost = (entry.session.page, gone)
+                if cmd != "go":
+                    return gone
                 try:
-                    inflight = getattr(entry.session, "_revive_task", None)
-                    if inflight is not None:
-                        # The context.on_close reviver is already opening a fresh
-                        # page for an actually-CLOSED page — let it finish and
-                        # reuse that page instead of racing it to a second one.
-                        with contextlib.suppress(Exception):
-                            await inflight
-                        live = [p for p in entry.session.context.pages
-                                if not p.is_closed()]
-                        if live:
-                            entry.session.page = live[-1]
-                            entry.session.frame_ref = None
-                        else:
-                            await revive_page(entry.session, force_new=True)
-                    else:
-                        # Renderer crash: the page reports is_closed()==False but
-                        # is dead, so a FRESH page is mandatory — reusing it would
-                        # retry straight back into the crash.
-                        await revive_page(entry.session, force_new=True)
-                    entry.recovered += 1
-                    entry.last_recovered_at = time.time()
-                    entry.snapshot = None
-                    entry.prev_snapshot = None
-                    # the fresh page holds no button (see registry.relaunch)
-                    entry.flags.pop("_buttons_down", None)
-                except Exception:  # noqa: BLE001
-                    await self.registry.relaunch(name)  # bumps its own counter
-                # Idempotency gate: only re-run side-effect-free verbs.
-                if (cmd not in self.RETRY_SAFE_VERBS
-                        or not await self._back_to_the_page(cmd, entry, url, in_frame)):
-                    return {"ok": False, "recovered": True,
-                            "error": (f"session {name!r} recovered after a "
-                                      f"renderer crash during {cmd!r}; re-issue "
-                                      f"the command")}
-                try:
-                    return await handler(self, args)  # retry ONCE
+                    result = await handler(self, args)  # retry ONCE
                 except Exception as exc2:  # noqa: BLE001
                     if is_crash_error(exc2):
                         raise RuntimeError(
@@ -852,20 +864,35 @@ class Daemon:
                             f"`vb session close {name}` then re-`vb start`"
                         ) from exc2
                     raise
+            if cmd in ("go", "content"):
+                entry.lost = None
+            return result
 
-    @staticmethod
-    async def _back_to_the_page(cmd: str, entry, url: str, in_frame: bool) -> bool:
-        """The new tab is blank, and a read there would report an empty page as success.
-        False if what the read was about can't be brought back."""
-        if cmd in ("go", "console_dump") or not url or url == "about:blank":
-            return True
+    async def _recover(self, entry, name: str, *, keep_tab: bool) -> None:
+        """Give the session a tab that works: with `keep_tab` an open one if there is any."""
+        from .browser import revive_page
+        # Tier 1: context alive → fresh page. Tier 2: context/browser
+        # dead → full relaunch.
         try:
-            await entry.session.page.goto(url, wait_until="domcontentloaded", timeout=30_000)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("self-heal: the page did not load again: %s", type(exc).__name__)
-            return False
-        await wait_settled(entry.session.page)
-        return not in_frame and cmd not in ("back", "forward")  # these are gone for good
+            inflight = getattr(entry.session, "_revive_task", None)
+            if inflight is not None:
+                # The context.on_close reviver is already opening a fresh
+                # page for an actually-CLOSED page — let it finish and
+                # reuse that page instead of racing it to a second one.
+                with contextlib.suppress(Exception):
+                    await inflight
+            # Renderer crash: the page reports is_closed()==False but
+            # is dead, so a FRESH page is mandatory — reusing it would
+            # retry straight back into the crash.
+            await revive_page(entry.session, force_new=inflight is None and not keep_tab)
+            entry.recovered += 1
+            entry.last_recovered_at = time.time()
+            entry.snapshot = None
+            entry.prev_snapshot = None
+            # the fresh page holds no button (see registry.relaunch)
+            entry.flags.pop("_buttons_down", None)
+        except Exception:  # noqa: BLE001
+            await self.registry.relaunch(name)  # bumps its own counter
 
     # ─── socket plumbing ─────────────────────────────────────────────────
 

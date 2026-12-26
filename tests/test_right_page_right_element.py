@@ -36,11 +36,36 @@ NO_BANNER = {
     "/foot-link-only": _app("<h2>Sign in</h2><div class=foot><a href=/c>Cookies</a></div>"),
     "/plan": _app("<h1>Choose a plan</h1><p>Subscribe monthly</p>"),
     "/checkout": _app("<h1>Checkout</h1><label><input type=checkbox>Send me the newsletter</label>"),
+    "/shell-cookie": _app("<main><h1>Inbox</h1></main>We use cookies.",
+                          'class="app cookie-banner-open" style="position:fixed;inset:0 0 50% 0"'),
     "/shell": _app("<main><h1>Inbox</h1></main>", 'style="position:fixed;inset:0 0 50% 0"'),
 }
 
+HITS = []           # what the site was asked for
+
+_BUTTON = """<button onclick="n.textContent='gone'">OK</button>"""
+# Real banners with something in them that also marks a page.
+BANNERS = {
+    "/b-footer": f"<h1>News</h1><div id=cookie-banner><p>Choose</p><footer>{_BUTTON}</footer></div><p id=n></p>",
+    "/b-title": f"<h1>News</h1><div class='x cookieConsent-modal'><h1>Hi</h1><input name=q>{_BUTTON}</div><p id=n></p>",
+    "/b-nav": f"""<h1>News</h1><div style="position:fixed;bottom:0">We use cookies.<nav><a href=/p>Policy</a></nav>
+{_BUTTON}</div><p id=n></p>""",
+    "/b-frame": "<h1>News</h1><iframe name=c src=/b-inner></iframe>",
+}
+
 PAGES = {
-    **NO_BANNER,
+    **NO_BANNER, **BANNERS,
+    "/b-inner": f"<h1>Before you go on</h1><p>We and our partners store cookies.</p>{_BUTTON}<p id=n></p>",
+    "/part": _options("Arkansas", "Female", "Томск", "Région Sud"),
+    "/toggle": """<button id=b onclick="l.hidden=!l.hidden">Pick</button><span id=got></span>
+<div id=l role=listbox hidden><div role=option>Port North</div><div role=option>Port South</div></div>
+<script>addEventListener('keydown',e=>{if(e.key=='Escape')l.hidden=true})
+for (const o of document.querySelectorAll('[role=option]'))
+o.onclick=()=>{got.textContent=o.textContent;l.hidden=true}</script>""",
+    "/late": _options("Arkansas") + """<script>b.addEventListener('click',()=>setTimeout(()=>{
+const o=document.createElement('div');o.role='option';o.textContent='Kansas';l.append(o);
+o.onclick=()=>{got.textContent='Kansas'}},400))</script>""",
+    "/framed-select": "<h1>Top</h1><iframe name=inner src=/states></iframe><iframe name=two src=/inner></iframe>",
     "/banner-bar": """<h1>News</h1><button>OK</button><div class=bar id=w><p>We use cookies to count
 visits. <a href=/c>Cookies</a></p><button onclick="w.remove()">OK</button></div>""",
     "/banner-privacy": """<h1>News</h1><div id=w><p>We value your privacy. We and our partners store
@@ -72,6 +97,7 @@ onclick="document.title='PAID'">Pay</button>""",
 def site():
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            HITS.append(self.path)
             self.send_response(200)
             if self.path.endswith(".bin"):
                 self.send_header("Content-Disposition", "attachment; filename=f.bin")
@@ -109,7 +135,7 @@ def tab(site):
 
     def go(path):
         do("go", url=site + path, wait_until="load", wait_for_render=False)
-    do.go = go
+    do.go, do.site = go, site
     yield do
     call("session_close", {"name": name})
 
@@ -134,7 +160,50 @@ def test_select_does_not_guess_between_two_options(tab):
     assert tab("text", selector="#got")["text"] == ""
 
 
+def test_select_can_be_repeated_after_an_ambiguous_name(tab):
+    tab.go("/toggle")
+    with pytest.raises(DaemonError, match="matches 2 options"):
+        tab("select", target="#b", label="Port")
+    assert tab("select", target="#b", label="Port South")["selected"] == ["Port South"]
+
+
+@pytest.mark.parametrize("asked", ["Kansas", "Male", "Омск", "gion"])
+async def test_select_takes_no_part_from_the_middle_of_a_word(asked):
+    from vibatchium.daemon import handlers
+    names = []
+
+    class Frame:
+        def get_by_role(self, role, name=None, exact=False):
+            names.append(name)
+            raise LookupError
+    with pytest.raises(LookupError):
+        await handlers._custom_option(Frame(), asked)
+    assert not any(names[0].search(o) for o in ("Arkansas", "Female", "Томск", "Région"))
+    assert names[0].search(f"New {asked} (x)")
+
+
+def test_select_waits_for_an_option_that_is_drawn_late(tab):
+    tab.go("/late")
+    assert tab("select", target="#b", label="Kansas")["selected"] == ["Kansas"]
+
+
+def test_select_looks_in_the_frame_of_the_button(tab):
+    tab("go", url=tab.site + "/framed-select", wait_until="load", wait_for_render=False)
+    ref = next(line.rsplit("@", 1)[1].split()[0].strip("]") for line in tab("map")["text"].splitlines() if '"Pick"' in line)
+    for frame in (None, "two"):
+        if frame:
+            tab("frame", name=frame)
+        assert tab("select", target="@" + ref, label="Virginia")["selected"] == ["Virginia"]
+
+
 # ─── dismiss_banners ────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("page", BANNERS)
+def test_a_banner_with_a_title_footer_or_nav_is_still_one(tab, page):
+    tab("go", url=tab.site + page, wait_until="load", wait_for_render=False)
+    out = tab("dismiss_banners")
+    assert [c["name"] for c in out["clicked"]] == ["OK"] and "error" not in out["clicked"][0]
 
 
 def test_no_banner_means_no_click(tab):
@@ -160,7 +229,8 @@ def test_a_general_label_counts_inside_a_banner(tab, page, name):
     assert "error" not in out["clicked"][0]
 
 
-async def test_the_banner_check_has_a_limit_for_all_buttons_together(monkeypatch):
+@pytest.mark.parametrize("error, found", [("Page crashed", None), ("Timeout", 0)])
+async def test_the_banner_check_has_a_limit_and_lets_a_crash_through(monkeypatch, error, found):
     from vibatchium.daemon import handlers_extra
     from vibatchium.daemon.registry import SessionEntry
     from vibatchium.daemon.server import Daemon
@@ -171,18 +241,24 @@ async def test_the_banner_check_has_a_limit_for_all_buttons_together(monkeypatch
     async def evaluate(*a, **k):
         asked.append(1)
         await asyncio.sleep(0.06)
-        raise TimeoutError
+        raise RuntimeError(error)
 
     async def snapshot(**k):
         return "\n".join(f'- button "OK" [ref=e{n}]' for n in range(1, 41))
-    page = types.SimpleNamespace(url="http://x.test/", aria_snapshot=snapshot,
+    page = types.SimpleNamespace(url="http://x.test/", aria_snapshot=snapshot, is_closed=lambda: False,
                                  locator=lambda sel: types.SimpleNamespace(evaluate=evaluate))
     d = Daemon()
     s = types.SimpleNamespace(page=page, target=page, frame_ref=None, mode="launch", headless=True,
                               context=types.SimpleNamespace(pages=[page]), check_tabs=set())
     d.registry._entries["t"] = SessionEntry(name="t", profile_dir=None, session=s)
+    if found is None:
+        from vibatchium.daemon.registry import current_session_ctx
+        current_session_ctx.set("t")
+        with pytest.raises(RuntimeError, match="crashed"):
+            await d._handlers["dismiss_banners"](d, {})
+        return
     out = await d.dispatch({"cmd": "dismiss_banners", "id": "1", "args": {"_session": "t"}})
-    assert out["ok"] and out["result"]["found"] == 0, out
+    assert out["ok"] and out["result"]["found"] == found, out
     assert 1 <= len(asked) <= 3
 
 
@@ -312,56 +388,112 @@ def test_candidates_look_where_click_acts(tab):
 # ─── after a crash ──────────────────────────────────────────────────────
 
 
-def test_a_read_after_a_crash_reads_the_page_again(site, monkeypatch):
-    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
-    from vibatchium.daemon.server import Daemon
-
+def _in_a_daemon(site, steps):
+    """Run `steps(do, session)` with a daemon and a Chrome of its own."""
     async def go():
+        from vibatchium.daemon.server import Daemon
         d = Daemon()
-        name = "vbtest-crashread"
-        await d.registry.create(name, headless=True, ephemeral=True)
+        name = "vbtest-lost"
+        entry = await d.registry.create(name, headless=True, ephemeral=True)
 
         async def do(cmd, **args):
-            return await d.dispatch({"cmd": cmd, "id": "1", "args": {"_session": name, **args}})
-
-        def crash_once(cmd):
-            real, crashes = d._handlers[cmd], [RuntimeError("Page crashed")]
-
-            async def handler(*a):
-                if crashes:
-                    raise crashes.pop()
-                return await real(*a)
-            d._handlers[cmd] = handler
+            if cmd == "go":
+                args = {"url": site + args["path"], "wait_until": "load", "wait_for_render": False}
+            return await asyncio.wait_for(
+                d.dispatch({"cmd": cmd, "id": "1", "args": {"_session": name, **args}}), 20)
         try:
-            await do("go", url=site + "/other", wait_until="load", wait_for_render=False)
-            crash_once("text")
-            text = await do("text")
-            crash_once("extract")
-            extract = await do("extract")
-            url = await do("url")
-            # What the crash took and a reload can't bring back is an error, not a guess.
-            await do("go", url=site + "/framed", wait_until="load", wait_for_render=False)
-            await do("frame", name="inner")
-            crash_once("text")
-            framed = await do("text")
-            assert "Top" in (await do("text"))["result"]["text"]    # the page itself is back
-            crash_once("back")
-            back = await do("back")
-            await do("go", url="data:text/html,<p>x", wait_until="load", wait_for_render=False)
-
-            async def gone(*a, **k):
-                raise RuntimeError("net::ERR_CONNECTION_REFUSED")
-            monkeypatch.setattr(type(d.registry.peek(name).session.page), "goto", gone)
-            crash_once("text")
-            lost = await do("text")
-            return text, extract, url, framed, back, lost
+            await steps(do, entry)
         finally:
             await d.registry.close_all()
+    asyncio.run(go())
 
-    text, extract, url, framed, back, lost = asyncio.run(go())
-    assert "Other tab" in text["result"]["text"]
-    assert "Other tab" in extract["result"]["markdown"] and url["result"]["url"].endswith("/other")
-    assert [o.get("recovered") for o in (framed, back, lost)] == [True] * 3, (framed, back, lost)
+
+async def _crash(entry):
+    page = entry.session.page
+    crashed = asyncio.Event()
+    page.on("crash", lambda *_: crashed.set())
+    cdp = await entry.session.context.new_cdp_session(page)
+    asyncio.ensure_future(cdp.send("Page.crash")).add_done_callback(lambda t: t.cancelled() or t.exception())
+    await asyncio.wait_for(crashed.wait(), 10)
+
+
+def _is_lost(out, *words):
+    return (out["ok"] is False and out["recovered"] is True and "Open it again with" in out["error"]
+            and all(w in out["error"] for w in words))
+
+
+@pytest.mark.parametrize("first", ["text", "click", "reload"])
+def test_after_a_crash_no_command_takes_the_blank_tab_for_the_page(site, monkeypatch, first):
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+
+    async def steps(do, entry):
+        await do("go", path="/other")
+        await _crash(entry)
+        loads = len(HITS)
+        args = {"target": "h1"} if first == "click" else {}
+        out = await do(first, **args)
+        assert _is_lost(out, f"during '{first}'", f"vb --session vbtest-lost go {site}/other"), out
+        for cmd, args in (("text", {}), ("extract", {}), ("map", {}), ("count", {"target": "h1"}), ("reload", {}),
+                          ("click", {"target": "h1"}), ("eval", {"expr": "1"}), ("screenshot", {}), ("url", {}),
+                          ("expect", {"condition": "hidden", "target": "h1"}), ("wait_load", {})):
+            assert _is_lost(await do(cmd, **args)), cmd
+        assert len(HITS) == loads           # vb loaded nothing by itself
+        for cmd in ("cookies", "status", "pages", "download_list"):
+            assert (await do(cmd))["ok"], cmd
+        assert (await do("content", html="<p>mine</p>"))["ok"]
+        assert "mine" in (await do("text"))["result"]["text"]
+        await _crash(entry)
+        assert _is_lost(await do("text"))
+        assert not (await do("go", path=":1/bad"))["ok"]        # did not load: still no page
+        assert _is_lost(await do("text"))
+        assert (await do("go", path="/other"))["ok"]
+        assert "Other tab" in (await do("text"))["result"]["text"]
+    _in_a_daemon(site, steps)
+
+
+def test_another_tab_can_be_used_after_a_crash_and_a_key_is_not_repeated(site, monkeypatch):
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+
+    async def steps(do, entry):
+        await do("go", path="/other")
+        await do("page_new")
+        await do("go", path="/framed?token=s3cret")
+        await do("frame", name="inner")
+        await _crash(entry)
+        out = await do("text")
+        assert _is_lost(out, "http://127.0.0.1", "go URL") and "s3cret" not in out["error"], out
+        assert (await do("page_switch", index=0))["ok"]
+        assert "Other tab" in (await do("text"))["result"]["text"]
+        await _crash(entry)
+        loads = len(HITS)
+        assert (await do("go", path="/other"))["ok"]        # `go` is repeated by vb
+        assert len(HITS) == loads + 1
+        assert "Other tab" in (await do("text"))["result"]["text"]
+    _in_a_daemon(site, steps)
+
+
+def test_a_tab_that_closes_during_a_command_is_named_and_the_next_one_is_not_read_for_it(site, monkeypatch):
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    closing = "new Promise(() => setTimeout(() => window.close(), 200))"
+
+    async def steps(do, entry):
+        await do("go", path="/opener")
+        await do("click", target="@text:Open")
+        assert (await do("wait_url", pattern="**/popup"))["ok"]
+        loads, tabs = len(HITS), len(entry.session.context.pages)
+        out = await do("eval", expr=closing)
+        assert out["ok"] is False and out["recovered"] is True, out
+        assert f"the tab at {site}/popup closed during 'eval'" in out["error"]
+        assert "Pay" in (await do("html"))["result"]["html"]        # the opener, asked for on its own
+        assert len(HITS) == loads and len(entry.session.context.pages) == tabs - 1
+        # The last tab: vb opens a blank one, and says so instead of reading it.
+        page = entry.session.page
+        asyncio.get_running_loop().call_later(0.2, lambda: asyncio.ensure_future(page.close()))
+        out = await do("eval", expr="new Promise(() => 0)")
+        assert out["recovered"] is True and "/opener closed during 'eval'" in out["error"], out
+        assert "/opener closed" in (await do("text"))["error"]
+        assert (await do("go", path="/other"))["ok"] and (await do("text"))["ok"]
+    _in_a_daemon(site, steps)
 
 
 # ─── downloads ──────────────────────────────────────────────────────────

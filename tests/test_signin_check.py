@@ -176,6 +176,7 @@ def shop(tmp_path, monkeypatch):
 
     def add(name="shop", profile="shop"):
         e = registry.SessionEntry(name=name, profile_dir=profiles / profile, session=types.SimpleNamespace(
+            page=types.SimpleNamespace(url="about:blank"),
             context=Context(), checking_login=0, check_tabs=set(), mode="launch", headless=True))
         d.registry._entries[name] = e
         return e

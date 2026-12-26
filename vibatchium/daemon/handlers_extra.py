@@ -7,7 +7,6 @@ Registered via `register_extra(daemon)` from server.py after the base set.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import base64
 import json as _json
 import logging
@@ -18,6 +17,7 @@ from io import BytesIO
 from pathlib import Path
 
 from . import elements, observe as _observe_mod
+from .browser import is_crash_error
 from .registry import current_session_ctx as _session_ctx
 from .settle import INPUT_TIMEOUT_S, bounded
 from .. import fspolicy
@@ -104,26 +104,35 @@ def _surface(d):
     return _session(d).target
 
 
-# Is this button part of a banner? Looks at the boxes around it, from the inside out (in an
-# iframe, up to the whole page). A box with main or nav is the page itself. Cookie words count
-# in a box without a page title, footer or text field, and not if only links have them.
+# Is this button part of a banner? Looks at the boxes around it, from the inside out. A box
+# with main, or with nav if nothing speaks of cookies, is the page itself. Cookie words count
+# only outside of links, and in a box that isn't fixed also only without a page title, footer
+# or text field. An iframe that speaks of cookies is a banner as a whole.
 _IN_BANNER_JS = """(el) => {
   const words = /cookie|consent|gdpr|newsletter/i;
-  const framed = window !== window.top;
-  const page = 'main, nav, [role=main]';
+  const banner = /(cookie|consent)[\\w-]*(banner|bar|notice|popup|modal)/i;
   const form = 'h1, footer, select, textarea, ' +
     'input:not([type=checkbox], [type=radio], [type=hidden], [type=button], [type=submit])';
+  const has = (n, what) => n.matches(what) || n.querySelector(what) !== null;
+  const says = (n, most) => {
+    let text = n.innerText || '';
+    if (text.length >= most) return false;
+    for (const a of n.querySelectorAll('a')) text = text.replace(a.innerText, '');
+    return words.test(text);
+  };
+  const framed = window !== window.top;
+  if (framed && says(document.body, Infinity)) return true;
   for (let n = el; n; n = n.parentElement || (n.getRootNode() || {}).host) {
     if (!framed && (n === document.body || n === document.documentElement)) return false;
     if (n.matches('dialog, [role=dialog], [role=alertdialog], [aria-modal=true]')) return true;
-    if (n.matches(page) || n.querySelector(page)) return false;
-    if (['fixed', 'sticky'].includes(getComputedStyle(n).position)) return true;
-    if (n === el || n.matches('footer') || n.querySelector(form)) continue;
-    if (words.test(n.id + ' ' + n.getAttribute('class'))) return true;
-    let text = n.innerText || '';
-    if (text.length >= 800) continue;
-    for (const a of n.querySelectorAll('a')) text = text.replace(a.innerText, '');
-    if (words.test(text)) return true;
+    if (has(n, 'main, [role=main]')) return false;
+    const named = n.id + ' ' + n.getAttribute('class');
+    if (n !== el && banner.test(named)) return true;
+    const fixed = ['fixed', 'sticky'].includes(getComputedStyle(n).position);
+    if (fixed && says(n, Infinity)) return true;
+    if (has(n, 'nav')) return false;
+    if (fixed) return true;
+    if (n !== el && !has(n, form) && (words.test(named) || says(n, 800))) return true;
   }
   return false;
 }"""
@@ -1802,10 +1811,13 @@ def register_extra(daemon) -> None:
                 break       # buttons that come and go, or a stuck page: the session waits for us
             own_words = _re_local.search(r"\b(accept|allow|reject|agree to) (all|cookies)\b",
                                          c["name"], _re_local.IGNORECASE)
-            with contextlib.suppress(Exception):        # gone or busy: not a banner
+            try:
                 if own_words or await bounded(elements.resolve(s.page, snap, c["ref"]).evaluate(
                         _IN_BANNER_JS, timeout=3000), "banner check", 4):
                     candidates.append(c)
+            except Exception as exc:  # noqa: BLE001 — gone or busy: not a banner
+                if is_crash_error(exc):
+                    raise
 
         # Sort: lowest priority number = highest preference
         candidates.sort(key=lambda c: c["priority"])

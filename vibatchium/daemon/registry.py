@@ -413,6 +413,9 @@ class SessionEntry:
     # Surfaced via `vb status` + `vb session list --json` for operator debugging.
     recovered: int = 0
     last_recovered_at: float | None = None
+    # The blank tab that took the place of a lost page, and the error to give until it has
+    # a page again (see Daemon.PAGE_VERBS).
+    lost: tuple | None = None
     # 0.7.0 lease: opt-in exclusive coordination. None = unleased (fully open,
     # today's behavior). Otherwise {'owner','token','expires_at','acquired_at'}.
     # Reaped lazily — see lease_active().
@@ -438,6 +441,13 @@ class SessionEntry:
 
     def touch(self) -> None:
         self.last_used_at = time.time()
+
+    def page_is_lost(self) -> dict | None:
+        """The error to give while the active tab is the blank one that a crash left."""
+        if self.lost is None or self.session.page is not self.lost[0]:
+            return None
+        blank = self.session.page.url in ("", "about:blank") or self.session.page.url.startswith("chrome-error:")
+        return self.lost[1] if blank else None
 
     # ─── 0.7.0 lease helpers (advisory, TTL-bounded) ─────────────────────
     def lease_active(self, now: float | None = None) -> dict | None:

@@ -661,10 +661,12 @@ work, reuse a *bounded* pool of names (e.g. `work-0..3`) or pass
 
 **Self-healing renderer.** A Chrome `Page crashed` / `Target crashed` no longer
 wedges a session until a manual restart. The daemon revives a fresh page (or
-relaunches the dead context, reusing the same profile/proxy/geo) and retries the
-verb once. Read/navigation verbs retry transparently; **mutating** verbs (`click`/`fill`/`type`/`press`/`upload`/`eval`,
-all plugin verbs) recover the session but return `{ok:false, recovered:true}` so
-a side-effect is never double-applied — re-issue the command. `vb status` and
+relaunches the dead context, reusing the same profile/proxy/geo). Only `go` is retried.
+Every other command returns `{ok:false, recovered:true}`: the page is gone, and vb doesn't load
+it again by itself. Until a page is open again (`go`, `content`, another tab), commands that
+need one keep returning that error, not the text of the blank tab. Open the page again, then
+check what happened before you repeat a click: it may have landed. If a tab closes during a
+command, such as a popup that is done, the error says so. `vb status` and
 `vb session list --json` carry a per-session `recovered` count. Disable with
 `VIBATCHIUM_SELF_HEAL=0` (crash fails loudly instead).
 
