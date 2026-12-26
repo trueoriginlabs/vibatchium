@@ -48,7 +48,7 @@ purpose.
 | | **vibatchium** | CloakBrowser | bladebro | agent-browser | playwright-mcp |
 |---|---|---|---|---|---|
 | N persistent logged-in sessions at once | **yes, free, one daemon** | 1 free (latest build) · more on Pro | one Chrome per agent session | yes, one daemon per session | one per profile dir |
-| Unattended ops: crash self-heal, leases, budgets, idle freeze, goals | **all of them** | — | partial (crash relaunch, idle timeout) | partial (idle timeout, restore) | idle timeout |
+| Unattended ops: crash self-heal, leases, budgets, idle freeze, goals | **all of them** (goals: deprecated, removed in 0.23.0) | — | partial (crash relaunch, idle timeout) | partial (idle timeout, restore) | idle timeout |
 | Vault fills a secret for the agent, only on its own site (origin-bound fill, TOTP) | yes, but an agent can still read it; deprecated, removed in 0.23.0 | — | — | vault, origin check | `--secrets` redaction |
 | Prompt-injection scanning of page content | **yes** | — | — | boundary markers (opt-in), no scanning | — |
 | Browserless HTTP on the session's own cookies, Chrome TLS fingerprint · keyless web search | **yes** | — | — | — | — |
@@ -75,7 +75,7 @@ headless session on one machine reports the same 800×600 screen. `vb
 fleet-check` measures how alike your sessions still look. They run in parallel
 on one daemon that keeps them alive: a crashed renderer is relaunched on the
 same profile, parked sessions have their renderers stopped and thawed on the
-next call, leases stop two agents clobbering one session, and goals give a task
+next call, leases stop two agents clobbering one session, and goals (deprecated) give a task
 a step/spend/time budget that survives a daemon restart.
 
 ```

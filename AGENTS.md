@@ -1021,6 +1021,9 @@ it's a false positive).
 
 ## Goals — durable, budget-capped, externally-driven tasks
 
+> **Goals are deprecated and 0.23.0 removes them**, with all `vb goal` commands. Don't build
+> anything new on them. To keep an agent on certain sites, limit the network outside vb.
+
 A *goal* is a persisted task with a budget (steps / spend / wall-clock), an event
 stream, crash-resume, and per-goal session ownership. The daemon is the budget
 cop; **you are the driver** — there's no LLM inside the daemon. Drive the loop:

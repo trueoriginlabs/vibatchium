@@ -9,8 +9,8 @@ minor bumps may include breaking changes; we'll always call them out here.
 ## [0.22.1] — 2026-12-26
 
 Security: update if you use goals with a list of allowed sites (`--allow-domains`) or with
-`--caps`, a proxy with a login, or the verb log (`VIBATCHIUM_LOG_VERBS=1`). The first install also works again as the
-README describes it.
+`--caps`, a proxy with a login, or the verb log (`VIBATCHIUM_LOG_VERBS=1`). The first install
+also works again as the README describes it. **Goals are deprecated, and 0.23.0 removes them.**
 
 ### fix: the README's second install step failed
 
@@ -33,13 +33,17 @@ A goal can be limited to some sites with `--allow-domains`. In three cases the l
   without it. Now the goal doesn't start, and a session that is opened or relaunched for it is
   closed again, with an error that says why.
 
-As before, frames inside an allowed page may load from anywhere, and the list holds only while
-the goal is running: not while it is paused or waits for an answer, and not after the daemon was
-restarted, until `vb goal next` or `vb goal resume`. Tested with sessions that vb starts and with
-your own Chrome (`vb attach`), not with the `nodriver` backend.
+Known limits: frames inside an allowed page may load from anywhere. The list holds only while
+the goal is running, not while it is paused or after the daemon was restarted. Not tested with
+the `nodriver` backend.
 
 New tabs work again while such a goal runs; the check used to fail on a new tab's first request.
 The daemon log now names only the blocked site, not the whole address.
+
+### deprecated: goals, to be removed in 0.23.0
+
+This covers all `vb goal` commands. vb gets no replacement: to keep an agent on certain sites,
+limit the network outside vb, for example with a proxy or a firewall.
 
 ### security: an error about a proxy address could show part of the password
 
