@@ -24,9 +24,9 @@ deleted that folder, logins included. vb now refuses that. The error names the p
 - A saved site that didn't load ended the command, and the sites after it were not restored. Each
   site now has 15 seconds to load, and `failed` in the answer names those that could not be
   restored in full, with the reason. If that is all of them and nothing was written, the command
-  fails. The addresses in the file are checked before the first cookie is set. Limit: with many
-  sites that don't load, this takes longer than the 120 seconds that `vb` waits for an answer. vb
-  still goes on restoring in the background.
+  fails; `checkpoint load` then still opens its tabs. The addresses in the file are checked before
+  the first cookie is set. Limit: with many sites that don't load, this takes longer than the 120
+  seconds that `vb` waits for an answer. vb still goes on restoring in the background.
 
 ### security: with a proxy, `vb fetch` and `vb search` still looked names up themselves
 
@@ -42,8 +42,9 @@ address. The name of the proxy given with `--proxy` is still looked up here. A p
 passed the check and reached this machine. The check now looks at each name that the request may
 use. Where the standards differ, as for `ß`, that is more than one. An address without a host, or
 with one that programs read in different ways, is refused, also for `--proxy`: `http:///x`, a
-backslash or a space in the host, two `@`. Limits: only the address you give is checked, not where
-a redirect leads, and a name can point to another machine by the time of the request.
+backslash or a space in the host, two `@`. In the login of a `--proxy` address, write a backslash
+as `%5C` and a space as `%20`. Limits: only the address you give is checked, not where a redirect
+leads, and a name can point to another machine by the time of the request.
 
 ### fix: a proxy login with `%2F` or other escaped characters didn't work
 
@@ -87,7 +88,9 @@ included. vb now accepts only `http` and `https` addresses with a host.
   all", "Reject all" and similar still count anywhere. Limits: the page's own button in a dialog,
   in a bar that sticks to the screen, or in a small box that mentions one of these words (say, a
   newsletter checkbox) still passes for one in a banner. So does the button of the page's own
-  newsletter form, if the box right around it is named like `newsletter__actions`.
+  newsletter form, if the box right around it is named like `newsletter__actions`. A cookie notice
+  with 800 characters or more is missed, if it neither sticks to the screen nor has a name that
+  shows what it is.
 - **Refs like `@e3` of another tab** were looked up in the active one, for example after a popup
   had closed or after `page switch`. They now end in an error that says to run `map` again.
 - **A frame chosen with `vb frame`** stayed in use after a change to another tab. It now counts
@@ -99,15 +102,20 @@ included. vb now accepts only `http` and `https` addresses with a host.
 ### fix: vb could report an empty or wrong page as the right one
 
 - **After a crash of the page,** `text`, `extract` and other reads were repeated on a blank tab and
-  returned nothing, as success. vb now repeats only `go`. Every other command gets an error that
-  says the page is gone, and so does each one after it that needs a page, until you open one.
-  Limit: a `vb wait` command that is the first to meet a crashed page gives the browser's own error
-  or a timeout, and `wait load` and `wait url` can even succeed. The command after it says it.
+  returned nothing, as success. vb now repeats only `go`. Most other commands get an error that
+  says the page is gone, and from then on so does each one that needs a page, until you open one.
+  Limit: as the first command after a crash, `back`, `forward`, `url`, `title`, `frame`, `frames`,
+  `expect`, `checkpoint save`, `upload --next`, `wait load` and `wait url`, among others, can still
+  report success. The other `wait` commands give the browser's own error or a timeout.
 - **A crash could look like a hang** for a minute or more, on Linux systems that save a copy of a
   crashed program, as `systemd-coredump` does. Such a copy also holds what the page had in memory,
-  logins included. The Chrome that vb starts no longer leaves one.
+  logins included. The Chrome that vb starts no longer leaves one. Limit: where the hard limit for
+  core dumps is already 0 when vb starts, vb can't change it, and such a system still saves a copy.
 - **When a tab closed during a command,** such as a popup, a read could return the page behind it.
-  You now get an error that names the tab that closed.
+  Many commands now give an error that names the tab that closed. Limit: `back`, `forward`,
+  `reload`, `text --settle` and `expect`, among others, can still answer for the page behind it.
+  `is` can say false and `title` can be empty, and some, such as `count`, give the browser's own
+  error.
 - **`extract` ran boxes together:** a price of $19 next to 99 reviews could become "$1999 reviews".
   Text in a box of its own, and text after a table or list, now starts on a new line; in a table
   cell, a heading or a link, there is a space instead. Boxes in a code block are lines.

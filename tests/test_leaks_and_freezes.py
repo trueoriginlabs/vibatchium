@@ -210,6 +210,20 @@ async def test_a_restore_fails_if_no_site_could_be_restored_or_the_file_is_bad(d
     assert added == [{"name": "sid"}]
 
 
+async def test_a_checkpoint_opens_its_tabs_even_if_no_saved_site_could_be_restored(daemon, tmp_path):
+    dead = "http://localhost:3000"
+    _browse(daemon, "about:blank", {dead: RuntimeError("net::ERR_CONNECTION_REFUSED")})
+    s = daemon.entry.session
+    s.context.pages = [s.page]
+    (tmp_path / "checkpoints").mkdir()
+    (tmp_path / "checkpoints" / "c.json").write_text(json.dumps(
+        {"storage_state": _saved(dead), "tabs": [{"url": "https://a.test/"}]}))
+    out = await daemon.do("checkpoint_load", name="c")
+    assert out["ok"], out
+    assert s.page.url == "https://a.test/" and out["result"]["tabs_restored"] == 1
+    assert out["result"]["failed"] == [{"origin": dead, "error": "net::ERR_CONNECTION_REFUSED"}]
+
+
 def test_a_restore_in_chrome_counts_what_was_written(tmp_path):
     """Default ports, a full store and a dead address, against the real thing."""
     import http.server

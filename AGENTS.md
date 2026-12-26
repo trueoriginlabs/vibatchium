@@ -662,11 +662,16 @@ work, reuse a *bounded* pool of names (e.g. `work-0..3`) or pass
 **Self-healing renderer.** A Chrome `Page crashed` / `Target crashed` no longer
 wedges a session until a manual restart. The daemon revives a fresh page (or
 relaunches the dead context, reusing the same profile/proxy/geo). Only `go` is retried.
-Every other command returns `{ok:false, recovered:true}`: the page is gone, and vb doesn't load
-it again by itself. Until a page is open again (`go`, `content`, another tab), commands that
-need one keep returning that error, not the text of the blank tab. Open the page again, then
-check what happened before you repeat a click: it may have landed. If a tab closes during a
-command, such as a popup that is done, the error says so. `vb status` and
+Most other commands return `{ok:false, recovered:true}`: the page is gone, and vb doesn't load
+it again by itself. From then on until a page is open again (`go`, `content`, another tab),
+commands that need one keep returning that error, not the text of the blank tab. Open the page
+again, then check what happened before you repeat a click: it may have landed. If a tab closes
+during a command, such as a popup that is done, the error of many commands says so.
+**Limits:** as the first command after a crash, `back`, `forward`, `url`, `title`, `frame`, `frames`,
+`expect`, `checkpoint save`, `upload --next`, `wait load` and `wait url`, among others, can still
+report success; `text` shows it. When a tab closes meanwhile, `back`,
+`forward`, `reload`, `text --settle` and `expect`, among others, can answer for the page behind
+it: look at the `url` in the answer. `vb status` and
 `vb session list --json` carry a per-session `recovered` count. Disable with
 `VIBATCHIUM_SELF_HEAL=0` (crash fails loudly instead).
 

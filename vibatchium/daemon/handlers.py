@@ -127,6 +127,14 @@ def _origin_of(url) -> tuple | None:
     return (u.scheme, u.hostname, port) if u.hostname and port else None
 
 
+class NothingRestored(RuntimeError):
+    """Not one of the saved sites could be restored; `failed` lists them."""
+
+    def __init__(self, text: str, failed: list[dict]) -> None:
+        super().__init__(text)
+        self.failed = failed
+
+
 PROBE_WAIT_S = 2
 RESTORE_SITE_MS = 15_000
 
@@ -1389,7 +1397,11 @@ def register_all(daemon) -> None:
         doc = _json.loads(cp_path.read_text())
 
         # 1. Apply storage_state via the existing restore handler logic.
-        await d._handlers["storage_restore"](d, {"state": doc.get("storage_state", {})})
+        try:
+            restored = await d._handlers["storage_restore"](d, {"state": doc.get("storage_state", {})})
+            failed = restored.get("failed")
+        except NothingRestored as exc:      # the tabs are still to come
+            failed = exc.failed
 
         # 2. Tabs
         tabs = doc.get("tabs", [])
@@ -1445,6 +1457,7 @@ def register_all(daemon) -> None:
             "tabs_restored": len(tabs),
             "from_session": doc.get("session_source", from_session or sname),
             "to_session": sname,
+            **({"failed": failed} if failed else {}),
         }
 
     @daemon.handler("checkpoint_list")
@@ -3228,10 +3241,10 @@ def register_all(daemon) -> None:
         if failed:
             out["failed"] = failed
             if len(failed) == len(todo) and not any(wrote.values()):
-                raise RuntimeError(
+                raise NothingRestored(
                     "none of the saved sites could be restored"
                     + (", only the cookies" if out["cookies"] else "") + ": "
-                    + "; ".join(f"{f['origin']}: {f['error']}" for f in failed))
+                    + "; ".join(f"{f['origin']}: {f['error']}" for f in failed), failed)
         return out
 
     @daemon.handler("cookies")
