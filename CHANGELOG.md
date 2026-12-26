@@ -8,8 +8,9 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ### security: Pillow 13.0.0 and aiohttp 3.14.4 are now the oldest versions allowed
 
-`uv.lock` already had fixed versions, but `pip install vibatchium[all]` and `vb update` could keep
-an older one that was installed before.
+`uv.lock` already had fixed versions, but `pip install vibatchium[all]` could keep an older one that
+was installed before. **Installed with plain pip or in a uv venv?** `vb update` leaves both as they
+are: run `pip install -U 'vibatchium[all]'` (or `uv pip install`) once.
 
 - **Pillow** (`annotate`): was 10.0. Versions up to 12.3.0 have memory holes in the code that reads
   and writes images (CVE-2026-112403, CVE-2026-96639 and others). vb opens only its own screenshots

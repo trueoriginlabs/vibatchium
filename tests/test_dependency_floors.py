@@ -1,4 +1,4 @@
-"""pip may not choose a version of an optional dependency that has known security holes.
+"""pip may not choose a Pillow or aiohttp from before the security fixes in 13.0.0 and 3.14.4.
 
 uv.lock pins fixed versions, but a `pip install` never reads it: only the ranges in
 pyproject.toml decide there, and they are written twice, in the extra and in `all`.
@@ -16,13 +16,13 @@ EXTRAS = tomllib.loads(
 
 @pytest.mark.parametrize("extra", ["annotate", "all"])
 @pytest.mark.parametrize("version, allowed", [("12.3.0", False), ("13.0.0", True)])
-def test_pillow_with_known_holes_is_not_allowed(extra, version, allowed):
+def test_pillow_starts_at_the_fixed_version(extra, version, allowed):
     assert _allows(extra, "pillow", version) is allowed
 
 
 @pytest.mark.parametrize("extra", ["liveview", "all"])
 @pytest.mark.parametrize("version, allowed", [("3.14.3", False), ("3.14.4", True)])
-def test_aiohttp_with_known_holes_is_not_allowed(extra, version, allowed):
+def test_aiohttp_starts_at_the_fixed_version(extra, version, allowed):
     assert _allows(extra, "aiohttp", version) is allowed
 
 
