@@ -321,6 +321,8 @@ class BrowserSession:
     # The installed guard callable, kept so remove_nav_guard can unroute
     # exactly it (and not a user `route_add` rule on the same "**/*" glob).
     _nav_guard_handler: object = None
+    # The CDP session that watches redirects for the guard.
+    _nav_guard_cdp: object = None
     # 0.7.0 self-heal: guards the fire-and-forget last-page-death reviver in
     # _wire_page_tracking so concurrent close events don't spawn N new pages.
     # _revive_task holds the in-flight reviver so the dispatch-level recovery
@@ -366,6 +368,9 @@ async def ensure_nav_guard(session: BrowserSession) -> None:
     swallow a user rule. (Before 0.18.8 both sides terminated, so whichever was
     registered last won outright — a `route_add` rule added while a goal held an
     allowlist silently bypassed it.)
+
+    Playwright doesn't show redirects to a route handler, so `_watch_redirects`
+    judges those.
     """
     if session._nav_guard_installed:
         return
@@ -373,8 +378,7 @@ async def ensure_nav_guard(session: BrowserSession) -> None:
     async def _guard(route):
         req = route.request
         allowed = session.nav_allowlist
-        if (allowed and req.is_navigation_request()
-                and req.frame.parent_frame is None):
+        if allowed and req.is_navigation_request() and _is_top_level(req):
             from ..goals.allowlist import origin_allowed
             if not origin_allowed(req.url, allowed):
                 log.warning("blocked off-allowlist navigation to %s", req.url)
@@ -407,6 +411,49 @@ async def ensure_nav_guard(session: BrowserSession) -> None:
     await session.context.route("**/*", _guard)
     session._nav_guard_handler = _guard
     session._nav_guard_installed = True
+    await _watch_redirects(session)
+
+
+def _is_top_level(req) -> bool:
+    try:
+        return req.frame.parent_frame is None
+    except Exception:  # noqa: BLE001 — the first request of a new tab has no frame yet
+        return True
+
+
+async def _watch_redirects(session: BrowserSession) -> None:
+    """Pause every document request in the network layer, where each hop of a
+    redirect shows up, and stop top-level ones that leave the allowlist."""
+    from ..goals.allowlist import origin_allowed
+
+    async def _decide(ev: dict) -> None:
+        url, allowed = ev["request"]["url"], session.nav_allowlist
+        blocked = False
+        if allowed and not origin_allowed(url, allowed):
+            try:    # a tab's main frame has the id of the tab; other frames may go anywhere
+                found = await cdp.send("Target.getTargets")
+                blocked = any(t["targetId"] == ev["frameId"] for t in found["targetInfos"]
+                              if t["type"] in ("page", "tab"))
+            except Exception:  # noqa: BLE001
+                blocked = True
+        try:
+            if blocked:
+                log.warning("blocked off-allowlist navigation to %s", url)
+                await cdp.send("Fetch.failRequest", {"requestId": ev["requestId"],
+                                                     "errorReason": "BlockedByClient"})
+            else:
+                await cdp.send("Fetch.continueRequest", {"requestId": ev["requestId"]})
+        except Exception as exc:  # noqa: BLE001 — the tab or the request is gone
+            log.debug("nav guard: could not settle %s: %s", url, exc)
+
+    try:
+        cdp = await session.context.browser.new_browser_cdp_session()
+        cdp.on("Fetch.requestPaused", lambda ev: asyncio.ensure_future(_decide(ev)))
+        await cdp.send("Fetch.enable", {"patterns": [
+            {"urlPattern": "http*", "resourceType": "Document", "requestStage": "Request"}]})
+        session._nav_guard_cdp = cdp
+    except Exception as exc:  # noqa: BLE001
+        log.warning("the goal's allowlist does not cover redirects in this session: %s", exc)
 
 
 async def remove_nav_guard(session: BrowserSession) -> bool:
@@ -429,6 +476,10 @@ async def remove_nav_guard(session: BrowserSession) -> bool:
         return False
     session._nav_guard_installed = False
     session._nav_guard_handler = None
+    cdp, session._nav_guard_cdp = getattr(session, "_nav_guard_cdp", None), None
+    if cdp is not None:
+        with contextlib.suppress(Exception):
+            await cdp.detach()
     try:
         await session.context.unroute("**/*", handler)
     except Exception:  # noqa: BLE001 — context closed/crashed: nothing to unroute
