@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 
 import pytest
 
@@ -344,15 +345,21 @@ def test_a_login_that_hides_the_field_keeps_the_password(local_server, local_sit
 
 def test_a_recording_and_a_vault_secret_exclude_each_other(local_server, local_site, tmp_path):
     go_form(local_server)
-    call("record_start", {})
     try:
-        with pytest.raises(Exception, match="record stop"):
-            _fill(local_site)
-    finally:
-        call("record_stop", {"path": str(tmp_path / "t.zip")})
-    _fill(local_site)
-    with pytest.raises(Exception, match=LIVE):
         call("record_start", {})
+        try:
+            with pytest.raises(Exception, match="record stop"):
+                _fill(local_site)
+        finally:
+            call("record_stop", {"path": str(tmp_path / "t.zip")})
+        _fill(local_site)
+        with pytest.raises(Exception, match=LIVE):
+            call("record_start", {})
+    finally:
+        # After a recording, Chrome takes local pages for public ones and blocks their
+        # frames from other local hosts until the session is closed.
+        call("stop")
+        call("start", {"profile": os.environ["VIBATCHIUM_TEST_PROFILE"], "headless": True})
 
 
 @pytest.mark.parametrize("field", ["select", "checkbox", "contenteditable"])

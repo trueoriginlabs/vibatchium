@@ -71,6 +71,12 @@ to it has not worked well enough. What stays is the simple way: `vb login NAME` 
 you sign in by hand, and vb keeps the login. vb will not delete your vault file, but it has no
 command that shows a stored password. Make sure you have them somewhere else too.
 
+### known: recording a page on your own machine or network
+
+After `vb record start`, also after `record stop`, a page on a local address can't load a frame
+from another local host. Close the session (`vb session close NAME`) and open it again. Public
+sites are not affected. This is not new, we only found it now.
+
 ### fix: `vb update` said "updated" when nothing had changed
 
 An install held at one version (`uv tool install vibatchium==…`) stayed there, and vb still
