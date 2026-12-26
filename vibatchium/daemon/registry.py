@@ -431,6 +431,8 @@ class SessionRegistry:
         # Map name → (BrowserSession, task) of Chromes spawned via session_new
         # in the background. start() pops from here if the warm session matches.
         self._warm_sessions: dict[str, BrowserSession] = {}
+        # Set by the goal engine: puts a running goal's limits on a new session.
+        self.goal_limits = None
         self._warm_tasks: dict[str, asyncio.Task] = {}
         # 0.7.0 ephemeral lane: monotonic counter for minting unique transient
         # session names (`_ex-<pid>-<seq>`). Single-process daemon → a plain
@@ -857,10 +859,27 @@ class SessionRegistry:
         # Stash backend choice on the entry so observability tools and the
         # status handler can report which stealth stack is in use per session.
         entry.flags["backend"] = backend
-        self._entries[name] = entry
+        await self._admit(entry)
         log.info("session created name=%s profile=%s mode=%s backend=%s",
                  name, pdir, sess.mode, backend)
         return entry
+
+    async def _admit(self, entry: SessionEntry) -> None:
+        """Make a new session usable, once a goal that owns its name has put its limits on
+        it. If that fails, the browser is closed: no limits, no session."""
+        if self.goal_limits is not None:
+            try:
+                await self.goal_limits(entry)
+            except Exception:
+                await self._close_unused(entry.session)
+                raise
+        self._entries[entry.name] = entry
+
+    @staticmethod
+    async def _close_unused(sess) -> None:
+        from . import backends as _backends
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(_backends.close(sess), timeout=10)
 
     def _load_session_overrides(self, name: str, profile_dir: Path):
         """Resolve the persisted per-session proxy (proxy.json) + geo (geo.json) +
@@ -1056,7 +1075,11 @@ class SessionRegistry:
         # crashed goal-pinned session would resume with NO domain restriction.
         if old.nav_allowlist:
             sess.nav_allowlist = old.nav_allowlist
-            await ensure_nav_guard(sess)
+            try:
+                await ensure_nav_guard(sess)
+            except Exception:
+                await self._close_unused(sess)
+                raise
         sess.file_chooser = old.file_chooser
         entry.session = sess
         # A `mouse down` held on the dead browser is not held on the new one:
@@ -1145,7 +1168,7 @@ class SessionRegistry:
                         "(`start`); the attached browser keeps its real screen.",
                         name)
         entry = SessionEntry(name=name, profile_dir=session_dir(name), session=sess)
-        self._entries[name] = entry
+        await self._admit(entry)
         log.info("session attached name=%s cdp_url=%s", name, cdp_url)
         return entry
 

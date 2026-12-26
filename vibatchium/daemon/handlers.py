@@ -2672,12 +2672,12 @@ def register_all(daemon) -> None:
         entry = d.registry.get(name)
         allow_csv = entry.flags.get("goal_domains") if entry else None
         if allow_csv:
-            from ..goals.allowlist import origin_allowed, parse_allowlist
+            from ..goals.allowlist import origin_allowed, parse_allowlist, site_of
             if not origin_allowed(url, parse_allowlist(allow_csv)):
                 log.warning("navigation to %r blocked by goal domain allowlist "
-                            "(%s) on session %s", url, allow_csv, name)
+                            "(%s) on session %s", site_of(url), allow_csv, name)
                 raise ValueError(
-                    f"navigation to {url!r} blocked by goal domain allowlist "
+                    f"navigation to {site_of(url)!r} blocked by goal domain allowlist "
                     f"({allow_csv})")
         wait_until = args.get("wait_until", "domcontentloaded")
         timeout = int(args.get("timeout_ms", 60_000))

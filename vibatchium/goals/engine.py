@@ -91,8 +91,15 @@ class GoalEngine:
             # so we await it) domains_cb implementations.
             if inspect.isawaitable(res):
                 await res
-        except Exception:  # noqa: BLE001
+        except Exception:
+            if allow:
+                raise
             log.debug("domains_cb raised (ignored)", exc_info=True)
+
+    async def owner_of(self, session: str) -> dict | None:
+        """The running goal that owns `session`, or None."""
+        gid = self._session_owner.get(session)
+        return await self._db("get_goal", gid) if gid else None
 
     # ─── store access (off the event loop) ───────────────────────────────────
 
@@ -182,7 +189,11 @@ class GoalEngine:
         # next() can't hand the same session to a second goal.
         self._session_owner[sess] = gid
         self._apply_caps(sess, goal.get("caps"))
-        await self._apply_domains(sess, goal.get("domain_allowlist"))
+        try:
+            await self._apply_domains(sess, goal.get("domain_allowlist"))
+        except Exception as exc:
+            await self._release(goal)
+            raise GoalError(f"goal {gid} not started: {exc}") from exc
         await self._db("update_goal", gid, status="running", consumed=consumed)
         goal = await self._db("get_goal", gid)
         # Resume: re-apply checkpoint into the (fresh) session bind.

@@ -59,64 +59,79 @@ def _make_checkpoint_cbs(daemon):
     return checkpoint_cb, restore_cb
 
 
-def _make_caps_cb(daemon):
+def _pin_caps(entry, caps: str | None) -> None:
     """Pin/unpin a session's cap set on its ``SessionEntry.flags`` as a goal
     takes/releases ownership. The dispatcher consults ``flags['goal_caps']``."""
-    def caps_cb(session: str, caps: str | None) -> None:
-        entry = daemon.registry.get(session)
-        if entry is None:
-            return
-        if caps:
-            entry.flags["goal_caps"] = caps
-        else:
-            entry.flags.pop("goal_caps", None)
-        # A goal-owned session must keep durable state: its checkpoints live in
-        # the profile dir, and pause/resume re-binds the same profile. So clear
-        # any `ephemeral` flag (e.g. from `start --ephemeral`) — otherwise the
-        # profile + checkpoints would be deleted on the next `session close`,
-        # and a later `goal resume` would silently bind a fresh empty profile.
-        # caps_cb fires on every ownership change, so this is the right hook.
-        if entry.ephemeral:
-            entry.ephemeral = False
-            log.info("session %s is now goal-owned — cleared its ephemeral flag "
-                     "so the profile persists for checkpoint/resume", session)
-        # A goal can sit waiting on a human answer for days: never idle-close it.
-        entry.flags.pop("agent_started", None)
-    return caps_cb
+    if caps:
+        entry.flags["goal_caps"] = caps
+    else:
+        entry.flags.pop("goal_caps", None)
+    # A goal-owned session must keep durable state: its checkpoints live in
+    # the profile dir, and pause/resume re-binds the same profile. So clear
+    # any `ephemeral` flag (e.g. from `start --ephemeral`) — otherwise the
+    # profile + checkpoints would be deleted on the next `session close`,
+    # and a later `goal resume` would silently bind a fresh empty profile.
+    # This runs on every ownership change, so it is the right place.
+    if entry.ephemeral:
+        entry.ephemeral = False
+        log.info("session %s is now goal-owned — cleared its ephemeral flag "
+                 "so the profile persists for checkpoint/resume", entry.name)
+    # A goal can sit waiting on a human answer for days: never idle-close it.
+    entry.flags.pop("agent_started", None)
 
 
-def _make_domains_cb(daemon):
+async def _pin_domains(entry, allow: str | None) -> None:
     """Pin/unpin a session's domain allowlist as a goal takes/releases ownership.
 
     Sets two things: ``SessionEntry.flags['goal_domains']`` (the raw CSV — read
     by the `go` handler for a clear, early "blocked by goal allowlist" error and
     by observability), and ``session.nav_allowlist`` (the parsed host set) which
     backs the lazily-installed navigation guard so off-allowlist navigation is
-    blocked however it is triggered (clicks/redirects/JS), not just `go`."""
+    blocked however it is triggered (clicks/redirects/JS), not just `go`.
+
+    Raises if the list can't be enforced."""
+    from ..daemon.browser import ensure_nav_guard, remove_nav_guard
+    from .allowlist import parse_allowlist
+    sess = entry.session
+    if allow:
+        allowed = parse_allowlist(allow)
+        if not allowed:    # an empty set would mean "no restriction"
+            raise ValueError(f"the list of allowed sites names no site: {allow!r}")
+        entry.flags["goal_domains"] = allow
+        sess.nav_allowlist = allowed
+        await ensure_nav_guard(sess)
+    else:
+        entry.flags.pop("goal_domains", None)
+        sess.nav_allowlist = None
+        # Drop the context route too, not just the allowlist it reads: an
+        # inert "**/*" route still costs the HTTP cache and a driver
+        # round-trip per request for the rest of the session's life.
+        await remove_nav_guard(sess)
+
+
+def _make_caps_cb(daemon):
+    def caps_cb(session: str, caps: str | None) -> None:
+        if (entry := daemon.registry.get(session)) is not None:
+            _pin_caps(entry, caps)
+    return caps_cb
+
+
+def _make_domains_cb(daemon):
     async def domains_cb(session: str, allow: str | None) -> None:
-        entry = daemon.registry.get(session)
-        if entry is None:
-            return
-        sess = entry.session
-        if allow:
-            from .allowlist import parse_allowlist
-            from ..daemon.browser import ensure_nav_guard
-            entry.flags["goal_domains"] = allow
-            sess.nav_allowlist = parse_allowlist(allow)
-            try:
-                await ensure_nav_guard(sess)
-            except Exception:  # noqa: BLE001 — never let guard install fail goal start
-                log.warning("nav-guard install failed for session %s",
-                            session, exc_info=True)
-        else:
-            from ..daemon.browser import remove_nav_guard
-            entry.flags.pop("goal_domains", None)
-            sess.nav_allowlist = None
-            # Drop the context route too, not just the allowlist it reads: an
-            # inert "**/*" route still costs the HTTP cache and a driver
-            # round-trip per request for the rest of the session's life.
-            await remove_nav_guard(sess)
+        if (entry := daemon.registry.get(session)) is not None:
+            await _pin_domains(entry, allow)
     return domains_cb
+
+
+def _make_goal_limits(eng: GoalEngine):
+    """The callbacks above need a running session. One that starts later, or is closed and
+    opened again, gets its goal's limits here, before anything can use it."""
+    async def goal_limits(entry) -> None:
+        goal = await eng.owner_of(entry.name)
+        if goal is not None:
+            _pin_caps(entry, goal.get("caps"))
+            await _pin_domains(entry, goal.get("domain_allowlist"))
+    return goal_limits
 
 
 async def _get_engine(daemon) -> GoalEngine:
@@ -128,6 +143,7 @@ async def _get_engine(daemon) -> GoalEngine:
         eng = GoalEngine(GoalStore(), checkpoint_cb=checkpoint_cb,
                          restore_cb=restore_cb, caps_cb=_make_caps_cb(daemon),
                          domains_cb=_make_domains_cb(daemon))
+        daemon.registry.goal_limits = _make_goal_limits(eng)
         daemon._goal_engine = eng
         # Flip stale `running` goals from a crashed prior daemon to paused.
         try:

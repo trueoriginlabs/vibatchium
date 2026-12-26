@@ -8,8 +8,8 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [0.22.1] — 2026-12-26
 
-Security: update if you use goals with a list of allowed sites (`--allow-domains`), a proxy with
-a login, or the verb log (`VIBATCHIUM_LOG_VERBS=1`). The first install also works again as the
+Security: update if you use goals with a list of allowed sites (`--allow-domains`) or with
+`--caps`, a proxy with a login, or the verb log (`VIBATCHIUM_LOG_VERBS=1`). The first install also works again as the
 README describes it.
 
 ### fix: the README's second install step failed
@@ -20,18 +20,26 @@ Chrome if it is missing (on Linux it asks for your password), shows what the ins
 and no longer reports success when the installer failed. Starting vb without Chrome now tells
 you to run `vb install`.
 
-### security: a redirect could take a goal to a site that isn't allowed
+### security: a goal's list of allowed sites had gaps
 
-With `--allow-domains`, an allowed site could redirect the browser to any other site, after
-`go`, a click, a form or a new tab. The other site got the request. Every step of a
-redirect is now checked. Frames inside an allowed page may still load from anywhere, as before.
+A goal can be limited to some sites with `--allow-domains`. In three cases the list didn't hold:
 
-What this does not cover: if vb can't watch redirects in a session, it only writes a warning
-to the daemon log, and the goal goes on without that check. Sessions on your own Chrome
-(`vb attach`) and on the `nodriver` backend have not been tested.
+- **The session started after the goal, or was closed and opened again.** Then the list wasn't
+  applied at all, and neither was the goal's `--caps`. Both are now put on the session before
+  anything can use it.
+- **An allowed site redirected the browser to another site**, after `go`, a click, a form or a
+  new tab. The other site got the request. Every step of a redirect is now checked.
+- **The list couldn't be set up**, or named no site (`--allow-domains ","`). The goal ran
+  without it. Now the goal doesn't start, and a session that is opened or relaunched for it is
+  closed again, with an error that says why.
 
-New tabs also work again while such a goal runs. The check used to fail on a new tab's first
-request.
+As before, frames inside an allowed page may load from anywhere, and the list holds only while
+the goal is running: not while it is paused or waits for an answer, and not after the daemon was
+restarted, until `vb goal next` or `vb goal resume`. Tested with sessions that vb starts and with
+your own Chrome (`vb attach`), not with the `nodriver` backend.
+
+New tabs work again while such a goal runs; the check used to fail on a new tab's first request.
+The daemon log now names only the blocked site, not the whole address.
 
 ### security: an error about a proxy address could show part of the password
 

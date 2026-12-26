@@ -453,15 +453,30 @@ class _StubPage:
         return "OK"
 
 
+class _StubBrowser:
+    """The browser-level CDP session that the redirect watcher of a goal needs."""
+
+    async def new_browser_cdp_session(self):
+        return self
+
+    def on(self, *a):
+        pass
+
+    async def send(self, *a):
+        pass
+
+    async def detach(self):
+        pass
+
+
 class _StubSession:
     mode = "stub"
+    _nav_guard_installed = False
 
     def __init__(self):
         self.page = _StubPage()
         self.frame_ref = None
-        class _Ctx:
-            pages = []
-        self.context = _Ctx()
+        self.context = _RouteRecordingCtx()
 
 
 async def test_goal_allowlist_gates_navigation(tmp_path, monkeypatch):
@@ -661,6 +676,7 @@ class _RouteRecordingCtx:
 
     def __init__(self):
         self.pages = []
+        self.browser = _StubBrowser()
         self.routes: list[tuple[str, object]] = []
         self.unrouted: list[tuple[str, object]] = []
 

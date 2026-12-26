@@ -371,6 +371,9 @@ async def ensure_nav_guard(session: BrowserSession) -> None:
 
     Playwright doesn't show redirects to a route handler, so `_watch_redirects`
     judges those.
+
+    Raises if any part can't be installed, and leaves nothing behind: a list that
+    covers less than it says is worse than an error.
     """
     if session._nav_guard_installed:
         return
@@ -379,9 +382,9 @@ async def ensure_nav_guard(session: BrowserSession) -> None:
         req = route.request
         allowed = session.nav_allowlist
         if allowed and req.is_navigation_request() and _is_top_level(req):
-            from ..goals.allowlist import origin_allowed
+            from ..goals.allowlist import origin_allowed, site_of
             if not origin_allowed(req.url, allowed):
-                log.warning("blocked off-allowlist navigation to %s", req.url)
+                log.warning("blocked off-allowlist navigation to %s", site_of(req.url))
                 try:
                     await route.abort("blockedbyclient")
                 except Exception:  # noqa: BLE001
@@ -408,10 +411,15 @@ async def ensure_nav_guard(session: BrowserSession) -> None:
         except Exception:  # noqa: BLE001
             pass
 
-    await session.context.route("**/*", _guard)
     session._nav_guard_handler = _guard
     session._nav_guard_installed = True
-    await _watch_redirects(session)
+    try:
+        await session.context.route("**/*", _guard)
+        await asyncio.wait_for(_watch_redirects(session), 10)
+    except Exception as exc:
+        await remove_nav_guard(session)
+        raise RuntimeError("can't enforce the list of allowed sites in this session: "
+                           f"{type(exc).__name__}: {exc}") from exc
 
 
 def _is_top_level(req) -> bool:
@@ -424,7 +432,7 @@ def _is_top_level(req) -> bool:
 async def _watch_redirects(session: BrowserSession) -> None:
     """Pause every document request in the network layer, where each hop of a
     redirect shows up, and stop top-level ones that leave the allowlist."""
-    from ..goals.allowlist import origin_allowed
+    from ..goals.allowlist import origin_allowed, site_of
 
     async def _decide(ev: dict) -> None:
         url, allowed = ev["request"]["url"], session.nav_allowlist
@@ -438,22 +446,18 @@ async def _watch_redirects(session: BrowserSession) -> None:
                 blocked = True
         try:
             if blocked:
-                log.warning("blocked off-allowlist navigation to %s", url)
+                log.warning("blocked off-allowlist navigation to %s", site_of(url))
                 await cdp.send("Fetch.failRequest", {"requestId": ev["requestId"],
                                                      "errorReason": "BlockedByClient"})
             else:
                 await cdp.send("Fetch.continueRequest", {"requestId": ev["requestId"]})
         except Exception as exc:  # noqa: BLE001 — the tab or the request is gone
-            log.debug("nav guard: could not settle %s: %s", url, exc)
+            log.debug("nav guard: could not settle %s: %s", site_of(url), exc)
 
-    try:
-        cdp = await session.context.browser.new_browser_cdp_session()
-        cdp.on("Fetch.requestPaused", lambda ev: asyncio.ensure_future(_decide(ev)))
-        await cdp.send("Fetch.enable", {"patterns": [
-            {"urlPattern": "http*", "resourceType": "Document", "requestStage": "Request"}]})
-        session._nav_guard_cdp = cdp
-    except Exception as exc:  # noqa: BLE001
-        log.warning("the goal's allowlist does not cover redirects in this session: %s", exc)
+    cdp = session._nav_guard_cdp = await session.context.browser.new_browser_cdp_session()
+    cdp.on("Fetch.requestPaused", lambda ev: asyncio.ensure_future(_decide(ev)))
+    await cdp.send("Fetch.enable", {"patterns": [
+        {"urlPattern": "http*", "resourceType": "Document", "requestStage": "Request"}]})
 
 
 async def remove_nav_guard(session: BrowserSession) -> bool:
