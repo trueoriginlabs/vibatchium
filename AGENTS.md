@@ -388,6 +388,9 @@ $VB login --close shop                           # when they are done
 $VB --session shop go https://example.com        # the agent works signed in
 ```
 
+The login stays in the profile when the session closes, also when the site keeps it in a
+cookie without an expiry date. A site that keeps it only in `sessionStorage` asks again.
+
 Don't ask for a password in the chat. `fill` types whatever you give it, but then the password
 is in your context.
 

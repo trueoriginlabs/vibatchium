@@ -169,6 +169,15 @@ def _pid_alive(pid: int) -> bool:
         return False
 
 
+def chrome_running(profile_dir: str | os.PathLike) -> bool:
+    """Does a Chrome on this machine have the profile open, whoever started it?"""
+    try:
+        lock = os.readlink(Path(profile_dir) / "SingletonLock")
+    except OSError:
+        return False
+    return not singleton_is_stale(lock, hostname=socket.gethostname(), pid_alive=_pid_alive)
+
+
 def clear_stale_singletons(profile_dir: str | os.PathLike, *,
                            pid_alive: Callable[[int], bool] = _pid_alive,
                            hostname: str | None = None) -> bool:

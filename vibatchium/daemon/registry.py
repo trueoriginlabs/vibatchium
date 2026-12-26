@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import shutil
@@ -47,6 +48,7 @@ from .paths import (
     PROFILES_DIR,
     drop_cache_mirror,
     list_session_names,
+    secure_write,
     session_dir,
 )
 
@@ -262,6 +264,34 @@ def _within_profiles_dir(path: Path) -> bool:
     except OSError:
         return False
     return rp != base and base in rp.parents
+
+
+def _keep_logins(profile_dir: Path) -> None:
+    """Have Chrome keep the cookies without an expiry date: many logins are one.
+
+    Chrome writes them to its cookie file, but deletes them at the next start unless its
+    own setting "Continue where you left off" is on. That setting also reopens the old
+    tabs, so the list of those goes first. Has to run before each launch.
+    """
+    if not _within_profiles_dir(profile_dir):   # the user's own folder: their tabs
+        return
+    prefs = profile_dir / "Default" / "Preferences"
+    if not prefs.exists():      # nothing to keep yet
+        return
+    from ..login import chrome_running
+    if chrome_running(profile_dir):
+        return
+    try:
+        doc = json.loads(prefs.read_text())
+        startup = doc.setdefault("session", {})
+        if startup.get("restore_on_startup") != 1:
+            startup["restore_on_startup"] = 1
+            secure_write(prefs, json.dumps(doc))
+    except (OSError, ValueError, AttributeError) as exc:
+        log.warning("Chrome's settings in %s can't be read, so logins without an expiry "
+                    "date end with the session: %s", profile_dir, type(exc).__name__)
+        return
+    shutil.rmtree(prefs.parent / "Sessions", ignore_errors=True)
 
 
 def _default_safety_mode() -> str:
@@ -546,6 +576,7 @@ class SessionRegistry:
                 from ..browser_binary import resolve_browser_binary
                 binary, _src = resolve_browser_binary(profile_dir, name=name)
                 bin_kw = {"executable_path": binary} if binary else {}
+                _keep_logins(profile_dir)
                 sess = await _backends.launch("patchright", profile_dir,
                                               headless=headless, pw=pw, **bin_kw)
                 # Only stash if still unclaimed (might race with real create)
@@ -970,6 +1001,7 @@ class SessionRegistry:
         bin_kw.update(extra)
 
         async def _do_launch():
+            _keep_logins(profile_dir)
             return await _backends.launch(
                 backend, profile_dir, headless=headless, pw=pw, proxy=proxy_cfg,
                 timezone_id=(geo_cfg or {}).get("timezone_id"), gpu=bool(gpu_on),

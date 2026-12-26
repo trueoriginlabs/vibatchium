@@ -6,6 +6,29 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+### fix: a login was lost each time the session closed
+
+Many sites keep a login in a cookie without an expiry date. Chrome deletes those cookies when
+it starts again, so such a login ended with `session close`, with `vb explore --session NAME`
+(which closes the session after each call), with a restart of the daemon and when vb started a
+crashed Chrome again. vb now turns on Chrome's own setting "Continue where you left off" in its
+profiles, and Chrome keeps these cookies in the profile, with the others. The old tabs don't
+come back: vb deletes Chrome's list of them before each start.
+
+Limits:
+
+- **After a crash or a power cut, the newest cookies can be missing.** Chrome writes cookies to
+  disk about every 30 seconds. This was already so for cookies with a date.
+- **`sessionStorage` still ends with the tab,** as in any browser. A site that keeps its login
+  only there asks again. `localStorage` was kept before and still is.
+- **Not for a folder of your own** (`start --profile /some/folder`), because vb would have to
+  delete the list of your open tabs there. Also not for `attach` and the `nodriver` backend.
+- A site can still end a login on its side at any time.
+
+Sites count on these cookies going away when the browser closes. To make sure that a login is
+gone, sign out on the site, delete the session with `vb session delete NAME`, or start it with
+`--ephemeral` in the first place.
+
 ### BREAKING: the vault, one-time codes and goals are removed
 
 They were deprecated in 0.22.0 and 0.22.1. An agent could still read a password that the vault
