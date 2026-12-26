@@ -274,10 +274,31 @@ def test_screenshot_short_page_no_height_signal(tmp_path):
      "[Shoe $19](/p)\n[Hat](/q)"),
     ("<div><b>19</b></div><div><b>20</b></div>", "**19**\n**20**"),
     ("<p>one <span>two</span> three</p>", "one two three"),
+    ("<div>a</div>\n<div>\n  b\n</div>", "a\nb"),
+    ("<table><tr><td>$19</td></tr></table>99 reviews", "| $19\n99 reviews"),
+    ("<table><tr><td>$19</td><td></td></tr></table>99 reviews", "| $19 |\n99 reviews"),
+    ("Prices<table><caption>Shoes</caption><tr><td>$19</td></tr></table>", "Prices\nShoes\n | $19"),
+    ("<a href=/p><h3>Shoe</h3></a><div>$19</div>", "[### Shoe](/p)\n$19"),
+    ("<a href=/p><h3>Shoe</h3></a>$19", "[### Shoe](/p)\n$19"),
+    ("<div>a</div><a href=/p><div>b</div></a><div>c</div>", "a\n[b](/p)\nc"),
+    ("<div>a</div><a href=/p></a><div>c</div>", "a\nc"),
+    # A marker or an empty link is no text yet: what follows stays on its line.
+    ("<ul><li><a href=/j><svg></svg></a><div>John</div></li></ul>", "- John"),
+    ("<ul><li><i class=icon></i><div>John</div></li></ul>", "- **John"),
+    ("<div>a</div><i class=icon></i><div>John</div>", "a\n**John"),
+    ("<div>a</div><a href=/x><i class=icon></i></a>", "a\n[**](/x)"),
+    ("<b><div>x</div></b>", "**x**"),
+    ("a<b><div>x</div></b>c", "a\n**x**\nc"),
+    ("<a href=/p><b><div>x</div></b><div>y</div></a>", "[**x** y](/p)"),
+    ("<div>a</div><i><b><div>x</div></b></i>", "a\n***x***"),
+    ("one<b> two</b> three", "one** two** three"),
 ])
 def test_boxes_start_on_a_line_of_their_own(html, md):
     assert html_to_markdown(html) == md
 
 
-def test_a_box_inside_a_code_block_changes_nothing():
-    assert html_to_markdown("<pre>a\n  b<div>c</div>d</pre>") == "```\na\n  bcd\n```"
+@pytest.mark.parametrize("code, md", [
+    ("<div>one</div><div>  two</div>", "one\n  two"), ("<div>one</div>\n<div>two</div>\n", "one\ntwo\n"),
+    ("a\n  b<div>c</div>d", "a\n  b\nc\nd"), ("a <b>b</b>\n  c", "a **b**\n  c")])
+def test_a_box_inside_a_code_block_is_a_line(code, md):
+    assert html_to_markdown(f"<pre>{code}</pre>") == f"```\n{md}\n```"

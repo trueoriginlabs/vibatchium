@@ -61,6 +61,8 @@ class _MarkdownExtractor(HTMLParser):
         self._box_edge = False        # a box began or ended; the next text starts a line
         self._line_open = False       # there is text on the current line
         self._one_line = False        # inside a heading or a cell: a space instead
+        self._marks = 0               # **, * or ` at the end of the output, still without text
+        self._outside = (False, False, 0)     # the three values from before the open link
         # 0.10.0: structure-loss accounting — count the visual/structural
         # elements that Markdown extraction degrades (tables linearized to
         # pipe-runs) or drops wholesale (svg/canvas charts), so a caller can
@@ -80,22 +82,43 @@ class _MarkdownExtractor(HTMLParser):
             self._out.append(text)
 
     def _nl(self, n: int = 1) -> None:
-        self._line_open = self._box_edge = False
+        self._line_open, self._marks = False, 0
+        self._box_edge = self._a_href is not None       # what follows the link starts a line
         self._emit("\n" * n)
 
-    def _box(self) -> None:
-        self._box_edge = self._pre_depth == 0
+    def _put_before_marks(self, text: str, unless: tuple) -> None:
+        buf = self._a_text if self._a_href is not None else self._out
+        at = len(buf) - self._marks
+        if self._last_char(at) not in unless:
+            buf.insert(at, text)
 
-    def _start_line(self) -> None:
-        """Called before something visible is emitted."""
-        if self._box_edge:
-            self._box_edge = False
-            if self._a_href is not None:
-                if self._last_char() not in (" ", "\n", ""):
-                    self._emit(" ")
-            elif self._line_open:
-                self._emit(" " if self._one_line else "\n")
-        self._line_open = True
+    def _break(self) -> None:
+        """If a box began or ended, start a new line, ahead of a ** that waits for its text."""
+        if not self._box_edge:
+            return
+        self._box_edge = False
+        if self._pre_depth:
+            self._put_before_marks("\n", ("\n", ""))
+        elif self._a_href is not None or self._one_line:
+            self._put_before_marks(" ", (" ", "\n", ""))
+        elif self._line_open:
+            self._put_before_marks("\n", ())
+            self._line_open = False
+
+    def _visible(self) -> None:
+        """Called before text or an image is emitted."""
+        self._break()
+        self._line_open, self._marks = True, 0
+
+    def _open_mark(self, mark: str) -> None:
+        self._break()
+        self._emit(mark)
+        self._marks += 1
+
+    def _close_mark(self, mark: str) -> None:
+        self._emit(mark)
+        if self._marks:         # nothing in it, like <i class=icon></i>: still no text
+            self._marks += 1
 
     # ── tags ────────────────────────────────────────────────────────────
     def handle_starttag(self, tag, attrs):
@@ -134,8 +157,8 @@ class _MarkdownExtractor(HTMLParser):
             self._nl(2)
             self._emit("#" * _HEADINGS[tag] + " ")
             self._one_line = True
-        elif tag in _BOXES:
-            self._box()
+        elif tag in _BOXES or tag == "table":
+            self._box_edge = True
         elif tag in ("p", "section", "article", "figure"):
             self._nl(2)
         elif tag == "br":
@@ -143,11 +166,11 @@ class _MarkdownExtractor(HTMLParser):
         elif tag == "hr":
             self._nl(2); self._emit("---"); self._nl(2)
         elif tag in ("strong", "b"):
-            self._start_line(); self._emit("**")
+            self._open_mark("**")
         elif tag in ("em", "i"):
-            self._start_line(); self._emit("*")
+            self._open_mark("*")
         elif tag == "code" and self._pre_depth == 0:
-            self._start_line(); self._emit("`")
+            self._open_mark("`")
         elif tag == "pre":
             self._pre_depth += 1
             self._nl(2); self._emit("```"); self._nl(1)
@@ -165,21 +188,23 @@ class _MarkdownExtractor(HTMLParser):
             else:
                 self._emit(f"{indent}- ")
         elif tag == "a":
-            self._start_line()
             self._a_href = ad.get("href")
             self._a_text = []
+            if self._a_href is not None:
+                self._outside = (self._box_edge, self._line_open, self._marks)
+                self._box_edge, self._marks = False, 0
         elif tag == "img":
             alt = ad.get("alt", "").strip()
             src = ad.get("src", "")
             if src or alt:
-                self._start_line()
+                self._visible()
             if src:
                 self._emit(f"![{alt}]({src})")
             elif alt:
                 self._emit(alt)
         elif tag in ("td", "th"):
             self._emit(" | ")
-            self._line_open = self._box_edge = False
+            self._line_open, self._box_edge, self._marks = False, False, 0
             self._one_line = True
         elif tag == "tr":
             self._nl(1)
@@ -194,17 +219,18 @@ class _MarkdownExtractor(HTMLParser):
             self._nl(2)
             self._one_line = False
         elif tag in _BOXES:
-            self._box()
+            self._box_edge = True
         elif tag == "table":
             self._one_line = False
+            self._line_open = self._box_edge = True
         elif tag in ("p", "section", "article", "figure"):
             self._nl(2)
         elif tag in ("strong", "b"):
-            self._emit("**")
+            self._close_mark("**")
         elif tag in ("em", "i"):
-            self._emit("*")
+            self._close_mark("*")
         elif tag == "code" and self._pre_depth == 0:
-            self._emit("`")
+            self._close_mark("`")
         elif tag == "pre":
             self._pre_depth = max(0, self._pre_depth - 1)
             self._nl(1); self._emit("```"); self._nl(2)
@@ -220,22 +246,28 @@ class _MarkdownExtractor(HTMLParser):
             href = self._a_href
             self._a_href = None
             self._a_text = []
-            if text and href:
-                self._out.append(f"[{text}]({href})")
-            elif text:
-                self._out.append(text)
+            if href is not None:
+                inside = self._box_edge
+                self._box_edge, self._line_open, self._marks = self._outside
+                if text:
+                    self._visible()
+                    self._out.append(f"[{text}]({href})" if href else text)
+                self._box_edge = self._box_edge or inside
 
-    def _last_char(self) -> str:
+    def _last_char(self, end: int | None = None) -> str:
         buf = self._a_text if self._a_href is not None else self._out
-        for chunk in reversed(buf):
-            if chunk:
-                return chunk[-1]
+        for i in range(len(buf) if end is None else end, 0, -1):
+            if buf[i - 1]:
+                return buf[i - 1][-1]
         return ""
 
     def handle_data(self, data):
         if self._skip_depth:
             return
         if self._pre_depth:
+            if data.startswith("\n"):
+                self._box_edge = False
+            self._visible()
             self._emit(data)
             return
         # collapse intra-run whitespace; block boundaries are emitted as newlines
@@ -243,10 +275,13 @@ class _MarkdownExtractor(HTMLParser):
         # don't double a space already laid down by a marker / prior chunk
         if collapsed.startswith(" ") and self._last_char() in (" ", "\n", ""):
             collapsed = collapsed[1:]
-        if self._box_edge and collapsed == " ":
-            return
-        if collapsed:
-            self._start_line()
+        if collapsed == " ":
+            if not self._box_edge:
+                self._put_before_marks(" ", (" ", "\n", ""))
+        elif collapsed:
+            if self._box_edge and not self._marks:
+                collapsed = collapsed.lstrip()
+            self._visible()
             self._emit(collapsed)
 
     def result(self) -> str:

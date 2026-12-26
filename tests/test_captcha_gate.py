@@ -89,9 +89,10 @@ class _Page:
 
 
 def _entry(page, *, headless=False):
-    return SimpleNamespace(session=SimpleNamespace(page=page, headless=headless),
+    context = SimpleNamespace(pages=[page])
+    return SimpleNamespace(session=SimpleNamespace(page=page, headless=headless, context=context),
                            profile_dir=None, name="s", lock=asyncio.Lock(),
-                           inflight=0, frozen=False, freeze_pids=[])
+                           inflight=0, frozen=False, freeze_pids=[], page_is_lost=lambda: None)
 
 
 async def _run(entry, cmd="click"):
@@ -223,7 +224,7 @@ def test_daemon_runs_the_verb_after_the_wait(human_daemon, monkeypatch, self_hea
         ran.append(page.verdicts == [])  # only once the challenge is gone
         return {"clicked": args["target"]}
 
-    fake = SimpleNamespace(_handlers={"click": click})
+    fake = SimpleNamespace(_handlers={"click": click}, PAGE_VERBS=Daemon.PAGE_VERBS)
     out = asyncio.run(Daemon._run_session_verb_with_recovery(
         fake, "click", {"target": "#go"}, _entry(page), "s"))
     assert ran == [True]

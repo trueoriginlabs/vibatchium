@@ -73,13 +73,11 @@ def test_is_crash_error_ignores_benign_url_and_timeout():
         "Target page, context or browser has been closed")) is True
 
 
-def test_retry_safe_verbs_excludes_mutating_and_phantoms():
-    from vibatchium.daemon.server import Daemon
-    rs = Daemon.RETRY_SAFE_VERBS
-    assert "content" not in rs   # `content` == set_content (mutating, NOT a read)
-    for phantom in ("read", "snapshot", "links", "accessibility"):
-        assert phantom not in rs, f"{phantom} is not a real verb"
-    assert {"go", "text", "html", "screenshot"} <= rs
+def test_the_page_verbs_exist_and_leave_out_those_that_bring_a_page():
+    d, _ = _make_daemon_entry()
+    assert d.PAGE_VERBS <= set(d._handlers)
+    assert not d.PAGE_VERBS & {"go", "content", "page_new", "page_switch", "pages", "cookies", "fetch",
+                               "status", "session_close", "storage_restore", "checkpoint_load"}
 
 
 # ─── IN-PROCESS: dispatch recovery state machine ─────────────────────────
@@ -113,26 +111,27 @@ def _make_daemon_entry():
     return d, entry
 
 
-def test_dispatch_recovers_and_retries_read_verb(monkeypatch):
+def test_dispatch_recovers_and_retries_go(monkeypatch):
     monkeypatch.delenv("VIBATCHIUM_SELF_HEAL", raising=False)
     d, entry = _make_daemon_entry()
     calls = {"n": 0}
 
-    async def flaky_text(daemon, args):
+    async def flaky_go(daemon, args):
         calls["n"] += 1
         if calls["n"] == 1:
             raise RuntimeError("Page.goto: Page crashed")
-        return {"text": "ok", "attempt": calls["n"]}
+        return {"url": "x", "attempt": calls["n"]}
 
-    d._handlers["text"] = flaky_text
-    out = asyncio.run(d._run_session_verb_with_recovery("text", {}, entry, "t"))
+    d._handlers["go"] = flaky_go
+    out = asyncio.run(d._run_session_verb_with_recovery("go", {}, entry, "t"))
     assert out["attempt"] == 2
     assert calls["n"] == 2                       # original + one retry
     assert entry.recovered == 1
     assert entry.session.context.new_page_calls == 1  # tier-1 fresh page
 
 
-def test_mutating_verb_recovers_not_retried(monkeypatch):
+@pytest.mark.parametrize("cmd", ["click", "text"])
+def test_other_verbs_recover_and_are_not_retried(monkeypatch, cmd):
     monkeypatch.delenv("VIBATCHIUM_SELF_HEAL", raising=False)
     d, entry = _make_daemon_entry()
     calls = {"n": 0}
@@ -141,12 +140,12 @@ def test_mutating_verb_recovers_not_retried(monkeypatch):
         calls["n"] += 1
         raise RuntimeError("Target crashed")
 
-    d._handlers["click"] = flaky_click
-    out = asyncio.run(d._run_session_verb_with_recovery("click", {}, entry, "t"))
-    assert calls["n"] == 1                        # NOT retried (mutating verb)
+    d._handlers[cmd] = flaky_click
+    out = asyncio.run(d._run_session_verb_with_recovery(cmd, {}, entry, "t"))
+    assert calls["n"] == 1                        # NOT retried
     assert out["ok"] is False
     assert out["recovered"] is True
-    assert "re-issue" in out["error"]
+    assert "Open it again" in out["error"]
     assert entry.recovered == 1                   # but the session WAS recovered
 
 
@@ -159,9 +158,9 @@ def test_second_crash_surfaces(monkeypatch):
         calls["n"] += 1
         raise RuntimeError("Page crashed")
 
-    d._handlers["text"] = always_crash
+    d._handlers["go"] = always_crash
     with pytest.raises(RuntimeError, match="vb session close"):
-        asyncio.run(d._run_session_verb_with_recovery("text", {}, entry, "t"))
+        asyncio.run(d._run_session_verb_with_recovery("go", {}, entry, "t"))
     assert calls["n"] == 2                        # original + exactly one retry
 
 

@@ -268,23 +268,25 @@ def _resolve_target(daemon, target: str):
     return elements.resolve_target(s.target, daemon._snapshot, target)
 
 
-async def _custom_option(surface, wanted: str):
+async def _custom_option(frame, wanted: str):
     """The option of an open custom dropdown that `wanted` names, and its text. The exact
-    name wins. A part of a name counts only if one option has it: "Virginia" is not
-    "West Virginia"."""
-    part = surface.get_by_role("option", name=wanted)
+    name wins. A part of a name counts only from the start of a word, and if one option has
+    it: "Virginia" is not "West Virginia", and "Kansas" is not "Arkansas"."""
+    wanted = " ".join(wanted.split())
+    name = _re.escape(wanted)
+    # \w knows only a to z in the browser: the range has the other European letters.
+    part = frame.get_by_role("option", name=_re.compile(rf"(?<![\w\u00c0-\u052f]){name}", _re.IGNORECASE))
     await part.first.wait_for()
-    same = _re.compile(rf"^\s*{_re.escape(wanted)}\s*$", _re.IGNORECASE)
-    found = surface.get_by_role("option", name=wanted, exact=True)
+    found = frame.get_by_role("option", name=wanted, exact=True)
     if not await bounded(found.count(), "options"):
-        found = surface.get_by_role("option", name=same)
+        found = frame.get_by_role("option", name=_re.compile(rf"^\s*{name}\s*$", _re.IGNORECASE))
         if await bounded(found.count(), "options") != 1:
             found = part
             if (n := await bounded(part.count(), "options")) > 1:
                 names = [" ".join(t.split()) for t in
                          await bounded(part.all_inner_texts(), "options")]
                 raise ValueError(f"{wanted!r} matches {n} options, none of them exactly: "
-                                 f"{', '.join(names[:8])}. The list is open; name one in full")
+                                 f"{', '.join(names[:8])}")
     text = await found.first.inner_text()
     return found.first, " ".join(text.split()) or wanted
 
@@ -3003,8 +3005,18 @@ def register_all(daemon) -> None:
             if "not a <select>" not in str(exc) or wanted is None:
                 raise
             # A custom dropdown (Radix, MUI, ...): a button that opens a list.
+            page = _need_session(d).page
+            button = await loc.element_handle()
+            frame = await bounded(button.owner_frame(), "frame of the button") or page
             await loc.click()
-            option, text = await _custom_option(_need_session(d).target, str(wanted))
+            try:
+                option, text = await _custom_option(frame, str(wanted))
+            except Exception:
+                # The next try clicks the button again, which would close a list left open.
+                with contextlib.suppress(Exception):
+                    if await bounded(frame.get_by_role("option").count(), "options"):
+                        await bounded(page.keyboard.press("Escape"), "Escape", INPUT_TIMEOUT_S)
+                raise
             await option.click()
             return {"selected": [text], "custom_dropdown": True}
         return {"selected": result}
