@@ -174,7 +174,9 @@ def session(ephemeral: bool | None = None, *, name: str | None = None,
     sname = name or f"sdk_{uuid.uuid4().hex[:8]}"
     if ephemeral is None:
         ephemeral = name is None
-    ours = False        # did this call start it? Only then may the end close it
+    # Did this call start it? Only then may the end close it. An unnamed one is ours in any
+    # case, also when the start is cut off halfway.
+    ours = name is None
     try:
         if ephemeral:
             args: dict[str, Any] = {"ephemeral": True, "headless": headless}

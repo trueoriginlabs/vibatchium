@@ -14,8 +14,11 @@ Tell vb once which page needs the login, and what only a signed-in user sees the
 
 From then on, `vb login --check shop` opens that page once, in a tab of its own, and answers
 `ok`, `needs_login`, `wrong_account` (with `--account TEXT`) or `unknown` with the reason. It
-ends with 0, 3, 4 or 5, so a job can start with `vb login --check shop && ...`. Agents have it
-as the tool `login_check`; they can't set the page over MCP or REST.
+ends with 0, 3, 4 or 5, so a job can start with `vb login --check shop && ...`. It ends with 1
+if it couldn't run: no check is set, the session can't start, or the daemon is older than 0.23.0.
+Agents have it as the tool `login_check`; they can't set the page over MCP or REST. vb reads the
+check only from a profile in its own profiles folder, not from one that an agent chose with
+`start --profile`.
 
 For `needs_login` and `wrong_account`, the owner gets one message with the command to run, and
 no second one until a check has found the session signed in again. The message goes to your own
@@ -25,9 +28,12 @@ check tries again. `unknown` sends no message.
 
 Limits: vb checks only when asked, not on a schedule, and it doesn't sign in by itself. It
 decides from what the page shows: if a signed-out visitor is sent to another page, that counts
-as `needs_login`, also when the site did it for another reason, such as maintenance. While the
-check runs on an open session, other commands for that session wait. Without `--signed-in`,
-`vb login` works as before.
+as `needs_login`, also when the site did it for another reason, such as maintenance. Name
+something that the login page doesn't have: if the site leads there without asking for a password
+on the same page, and the text matches, the answer is `ok`. While the check runs, for up to about
+a minute, other commands for that session wait. The address is stored in the profile (mode 0600)
+and shown in the message, a key in it included; vb refuses an address with a login in it. Without
+`--signed-in`, `vb login` works as before.
 
 ### fix: a saved login could be deleted or cut off by accident
 
@@ -50,14 +56,19 @@ check runs on an open session, other commands for that session wait. Without `--
 - **Deleting a session right after `session new` no longer leaves a Chrome running** that nobody
   knows of. vb now waits until that Chrome has started and closes it.
 
+- **After a power cut, or in Docker, a leftover lock no longer passes for a running Chrome** when
+  its process number belongs to another program by now.
+
 A throwaway profile that an older vb left behind after a crash counts as saved. Delete it once
-with `vb session delete NAME`.
+with `vb session delete NAME`. A leftover folder of an old `explore` (`_ex-...`) can make one
+later `explore` fail; that also removes the folder.
 
 ### security: `vb fetch` sent cookies to subdomains that the browser wouldn't
 
 A cookie that a site sets for one exact host also went to that host's subdomains. `vb fetch` now
 follows the browser's rule. After a redirect, it sends only those of the first address's cookies
-that also fit the new address, by host, path and `Secure` flag.
+that also fit the new address, by host, path and `Secure` flag. As before, it sends no cookies to
+a host name without a dot, such as `localhost`, or to an IPv6 address.
 
 ### security: `vb fetch --proxy` could go out directly
 
@@ -82,8 +93,11 @@ Limits:
 - **`sessionStorage` still ends with the tab,** as in any browser. A site that keeps its login
   only there asks again. `localStorage` was kept before and still is.
 - **Not for a folder of your own** (`start --profile /some/folder`), because vb would have to
-  delete the list of your open tabs there. Also not for `attach` and the `nodriver` backend.
-- **Tested on Linux only.** Chrome may protect this setting on other systems and turn it off again.
+  delete the list of your open tabs there. The same goes for a profile folder that is a link to
+  somewhere outside vb's profiles folder. Also not for `attach` and the `nodriver` backend.
+- **Not in Brave** (`start --browser-binary`): it deletes these cookies in spite of the setting.
+- **Not on macOS,** which vb doesn't support: our test for it fails there, so such logins still
+  end with the session.
 - A site can still end a login on its side at any time.
 
 Sites count on these cookies going away when the browser closes. To make sure that a login is

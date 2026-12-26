@@ -11,6 +11,7 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import click
 
@@ -1080,9 +1081,11 @@ def login(ctx, name, url, close_, signed_in, account, check_):
       vb login --check work && run-the-job
 
     --check looks once and ends with 0 (ok), 3 (needs login), 4 (wrong account) or
-    5 (unknown, with the reason). For 3 and 4 it also sends the owner one message, until
+    5 (unknown, with the reason), or with 1 if it couldn't run: no check is set, the session
+    can't start, or the daemon is older than this command. For 3 and 4 it also sends the owner one message, until
     a check finds the session signed in again: to the program ~/.config/vibatchium/notify
-    if there is one (the text is its input), else as a desktop notification.
+    if there is one (the text is its input), else as a desktop notification. The address is
+    stored in the profile and shown in the message, a key in it included.
 
     Same as `vb show` (use whichever reads better). On a headless host (no
     DISPLAY) use cookie import instead — see `vb attach`.
@@ -1091,6 +1094,8 @@ def login(ctx, name, url, close_, signed_in, account, check_):
         raise click.UsageError("--check goes with NAME only")
     if signed_in and (close_ or not url):
         raise click.UsageError("--signed-in needs --url")
+    if signed_in and urlsplit(url).username is not None:
+        raise click.UsageError("with --signed-in, give the address without a login in it")
     if account and not signed_in:
         raise click.UsageError("--account needs --signed-in")
     if signed_in and _REF.match(signed_in.strip()):

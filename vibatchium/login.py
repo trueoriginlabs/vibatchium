@@ -169,13 +169,29 @@ def _pid_alive(pid: int) -> bool:
         return False
 
 
+def _cmdline(pid: int) -> bytes:
+    return Path(f"/proc/{pid}/cmdline").read_bytes()
+
+
 def chrome_running(profile_dir: str | os.PathLike) -> bool:
-    """Does a Chrome on this machine have the profile open, whoever started it?"""
+    """Does a Chrome on this machine have the profile open, whoever started it?
+
+    The pid in a leftover lock can belong to another program by now. Only a command line that
+    we can read and that doesn't name the folder says so; when in doubt the answer is yes,
+    because a no lets others delete the profile."""
     try:
         lock = os.readlink(Path(profile_dir) / "SingletonLock")
     except OSError:
         return False
-    return not singleton_is_stale(lock, hostname=socket.gethostname(), pid_alive=_pid_alive)
+    if singleton_is_stale(lock, hostname=socket.gethostname(), pid_alive=_pid_alive):
+        return False
+    try:
+        cmd = _cmdline(parse_singleton_pid(lock))
+    except OSError:
+        return True
+    folders = {os.fsencode(os.path.abspath(profile_dir)), os.fsencode(os.path.realpath(profile_dir))}
+    relative = re.search(rb"--user-data-dir=(?!/)", cmd)
+    return not cmd or bool(relative) or any(f in cmd for f in folders)
 
 
 def clear_stale_singletons(profile_dir: str | os.PathLike, *,

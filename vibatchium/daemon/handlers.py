@@ -29,7 +29,7 @@ from .paths import (
 )
 from .registry import (current_session_ctx, get_explore_queue_s,
                        get_explore_timeout_s, get_max_ephemeral,
-                       refuse_throwaway, SessionLimitError,
+                       mark_throwaway, refuse_throwaway, SessionLimitError,
                        session_explicit_ctx)
 
 
@@ -779,6 +779,8 @@ def register_all(daemon) -> None:
         p = PROFILES_DIR / name
         existed = p.exists()
         p.mkdir(parents=True, exist_ok=True)
+        if not existed:     # until a normal start, `start --ephemeral` may still have it
+            mark_throwaway(p)
         prewarm_requested = args.get("prewarm", True)
         if prewarm_requested and not d.registry.has(name):
             # Prewarm matches what `start` will resolve to (0.6.4: headless
@@ -2131,7 +2133,7 @@ def register_all(daemon) -> None:
 
     # ─── navigation ───────────────────────────────────────────────────────
 
-    async def _autostart(d) -> None:
+    async def _autostart(d, *, for_check: bool = False) -> None:
         """Start the current session if it isn't running (Wave 7.7.5), unless
         VIBATCHIUM_NO_AUTO_START is set."""
         name = current_session_ctx.get()
@@ -2155,6 +2157,10 @@ def register_all(daemon) -> None:
             async with d.registry.mutate_lock:
                 if d.registry.get(name) is None:
                     await d._handlers["start"](d, {"headless": resolve_headless({})})
+                    if for_check and (entry := d.registry.peek(name)) is not None:
+                        entry.flags["started_by_check"] = True
+        if not for_check:
+            d.registry.used_by_a_job(name)
 
     @daemon.handler("login_check")
     async def _login_check(d, args):
@@ -2167,24 +2173,26 @@ def register_all(daemon) -> None:
         name = current_session_ctx.get()
         entry = d.registry.peek(name)
         profile = entry.profile_dir if entry else PROFILES_DIR / name
-        conf = signin.load(profile)
+        conf = signin.load(profile) if signin.is_ours(profile, PROFILES_DIR) else None
         if conf is None:
             raise ValueError(
                 f"session {name!r} has no sign-in check yet. Set it once with "
-                f"`vb login {name} --url URL --signed-in TARGET`, where TARGET is something "
-                f"on that page that only a signed-in user sees")
+                f"`vb login {shlex.quote(profile.name)} --url URL --signed-in TARGET`, where "
+                f"TARGET is something on that page that only a signed-in user sees")
         fspolicy.check_nav_url(conf["url"], verb="login --check")
-        if entry is None and chrome_running(profile):
+        if (entry is None and name not in d.registry.warming_names()
+                and chrome_running(profile)):
             status, reason = "unknown", (
                 f"the profile is open in another window; if you are done there, close it "
-                f"with `vb login --close {name}`")
+                f"with `vb login --close {shlex.quote(profile.name)}`")
         else:
             status, reason = await _look_at_login_page(d, name, conf)
         out = {"session": name, "status": status, "reason": reason}
         if status == "ok":
             signin.set_told(profile, False)
         elif status != "unknown":
-            text = signin.message(name, conf, status, running=d.registry.has(name))
+            text = signin.message(profile.name, conf, status,
+                                  running=name if d.registry.has(name) else None)
             out.update(message=text, notified="earlier")
             if not (signin.load(profile) or {}).get("told"):
                 signin.set_told(profile, True)      # first, so that two checks send one
@@ -2200,28 +2208,56 @@ def register_all(daemon) -> None:
         return out
 
     async def _look_at_login_page(d, name, conf):
+        """In a session that runs, the dispatcher holds `entry.lock` for us. If we start the
+        session, we take it ourselves, so that a job waits instead of sharing the browser."""
         from .. import signin
-        started = not d.registry.has(name)
-        await _autostart(d)
+        if d.registry.has(name):
+            entry = d.registry.peek(name)
+            try:
+                return await _look_in_own_tab(entry, conf, signin)
+            finally:
+                # Not here: `mutate_lock` must not be taken while `entry.lock` is held.
+                _keep_task(asyncio.ensure_future(_close_if_only_checked(d, name, entry)))
+        await _autostart(d, for_check=True)
         _need_session(d)
         entry = d.registry.peek(name)
-        s, used = entry.session, entry.last_used_at
-        s.checking_login = True
-        page = None
         try:
-            before = set(s.context.pages)
+            async with entry.lock:
+                return await _look_in_own_tab(entry, conf, signin)
+        finally:
+            await _close_if_only_checked(d, name, entry)
+
+    _tasks: set = set()
+
+    def _keep_task(task):
+        _tasks.add(task)        # asyncio itself holds only a weak reference
+        task.add_done_callback(_tasks.discard)
+
+    async def _look_in_own_tab(entry, conf, signin):
+        s = entry.session
+        s.checking_login += 1
+        page = None
+        before = set(s.context.pages)
+        try:
             page = await bounded(s.context.new_page(), "new tab", 30)
-            return await signin.judge(page, conf)
+            s.check_tabs.add(page)
+            return await signin.look(page, conf)
         finally:
             for p in set(s.context.pages) - before:     # ours, and what the site opened from it
                 with contextlib.suppress(Exception):
-                    if p is page or await bounded(p.opener(), "popup") is page:
-                        await bounded(p.close(), "closing the tab")
-            s.checking_login = False
-            # Unless someone else has begun to use it meanwhile.
-            if started and entry.last_used_at == used and not entry.lock.locked():
-                async with d.registry.mutate_lock:
-                    await d.registry.close(name)
+                    if p is page or await bounded(p.opener(), "popup", 3) is page:
+                        await bounded(p.close(), "closing the tab", 5)
+            s.check_tabs.discard(page)
+            s.checking_login -= 1
+
+    async def _close_if_only_checked(d, name, entry):
+        """The last check closes a Chrome that a check started and no job has used since."""
+        async with entry.lock:      # until this check is over, and those that waited for it
+            pass
+        async with d.registry.mutate_lock:
+            if (d.registry.peek(name) is entry and entry.flags.get("started_by_check")
+                    and not entry.lock.locked()):       # else that check closes it
+                await d.registry.close(name)
 
     @daemon.handler("go")
     async def _go(d, args):

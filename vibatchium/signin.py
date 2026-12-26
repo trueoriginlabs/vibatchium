@@ -30,12 +30,22 @@ FILE = "login-check.json"
 NOTIFY_PROGRAM = CONFIG_DIR / "notify"
 NOTIFY_TIMEOUT_S = 10
 WAIT_S = 10          # for what a signed-in user sees, once the page has settled
+LIMIT_S = 60         # for the whole look: a job's session waits meanwhile
 EXIT_CODES = {"ok": 0, "needs_login": 3, "wrong_account": 4, "unknown": 5}
 
 
 def save(profile_dir: Path, url: str, signed_in: str, account: str | None) -> None:
     secure_write(profile_dir / FILE, json.dumps(
         {"url": url, "signed_in": signed_in, "account": account, "told": False}))
+
+
+def is_ours(profile_dir: Path, profiles_dir: Path) -> bool:
+    """Is this a folder directly in vb's profiles folder? An agent may start a session on a
+    folder of its own, and a check in there would be the agent's words to the owner."""
+    try:
+        return profile_dir.resolve().parent == profiles_dir.resolve()
+    except OSError:
+        return False
 
 
 def load(profile_dir: Path) -> dict | None:
@@ -60,14 +70,15 @@ def moved(asked: str, now: str) -> bool:
     return key(asked) != key(now)
 
 
-def message(name: str, conf: dict, status: str, *, running: bool) -> str:
-    """The one line for the person, with a command that works as it stands."""
-    login = f"vb login {name} --url {shlex.quote(mask_userinfo(conf['url']))}"
-    if running:         # its Chrome has the profile open, so no window could
-        login = f"vb session close {name} && {login}"
+def message(profile: str, conf: dict, status: str, *, running: str | None) -> str:
+    """The one line for the person, with a command that works as it stands. `running`: the
+    session that has the profile open now, so that no window could."""
+    login = f"vb login {shlex.quote(profile)} --url {shlex.quote(mask_userinfo(conf['url']))}"
+    if running:
+        login = f"vb session close {shlex.quote(running)} && {login}"
     what = ("sign in again" if status == "needs_login"
             else f"signed in, but not as {conf['account']}. Sign in again")
-    return f"{name}: {what} with `{login}`"
+    return f"{profile}: {what} with `{login}`"
 
 
 def _own_program(path: Path) -> bool:
@@ -108,17 +119,27 @@ async def deliver(text: str) -> str | None:
 
 
 async def _visible(locator) -> bool:
+    """Is any match visible? The first one may be a hidden entry of a mobile menu."""
     try:
-        return await bounded(locator.first.is_visible(), "sign-in check", 5)
+        return await bounded(locator.filter(visible=True).first.is_visible(), "sign-in check", 3)
     except Exception:  # noqa: BLE001 — navigating or busy: not visible now
         return False
 
 
 async def _asks_for_password(page) -> bool:
-    for frame in page.frames:
-        if await _visible(frame.locator('input[type="password"]:visible')):
-            return True
-    return False
+    return any(await asyncio.gather(
+        *(_visible(f.locator('input[type="password"]')) for f in page.frames)))
+
+
+async def look(page, conf: dict) -> tuple[str, str]:
+    """`judge` with a limit for the whole look."""
+    try:
+        async with asyncio.timeout(LIMIT_S) as clock:
+            return await judge(page, conf)
+    except TimeoutError:
+        if not clock.expired():
+            raise
+        return "unknown", f"the check took longer than {LIMIT_S} s"
 
 
 async def judge(page, conf: dict) -> tuple[str, str]:
@@ -133,17 +154,24 @@ async def judge(page, conf: dict) -> tuple[str, str]:
     want = (conf.get("account") or "").casefold()
     deadline = time.monotonic() + WAIT_S
     while True:
-        seen = await _visible(target)
+        asks = await _asks_for_password(page)
+        # A login page can hold the same words: "Account" is in "Create account".
+        seen = await _visible(target) and not (asks and moved(conf["url"], page.url))
+        text = None
         if seen:
+            if not want:
+                return "ok", "signed in"
             with contextlib.suppress(Exception):
-                text = await bounded(page.inner_text("body", timeout=5000), "page text")
-                if want in text.casefold():
-                    return "ok", "signed in"
-        asks = not seen and await _asks_for_password(page)
-        if asks or time.monotonic() > deadline:
+                text = (await bounded(page.inner_text("body", timeout=5000), "page text")).casefold()
+            if text is not None and want in text:
+                return "ok", "signed in"
+        # Only now: some pages show their login form for a moment.
+        if time.monotonic() > deadline:
             break
         await asyncio.sleep(0.3)
     if seen:
+        if text is None:
+            return "unknown", "the text of the page could not be read, so neither could the account"
         return "wrong_account", "signed in, but the page doesn't show the expected account"
     title = ""
     with contextlib.suppress(Exception):

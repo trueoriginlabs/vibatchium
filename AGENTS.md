@@ -396,7 +396,7 @@ Before a job that needs the login, ask whether it still holds, if the user has s
 a signed-in user sees):
 
 ```bash
-$VB login --check shop && run-the-job    # 0 ok, 3 needs login, 4 wrong account, 5 unknown
+$VB login --check shop && run-the-job    # 0 ok, 3 needs login, 4 wrong account, 5 unknown, 1 couldn't run
 ```
 
 Over MCP it is the tool `login_check`. For `needs_login` and `wrong_account`, show the user the

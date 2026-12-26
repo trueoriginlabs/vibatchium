@@ -270,7 +270,8 @@ def test_prune_older_than_includes_stale_profile(local_server):
     call("session_new", {"name": name})
     pdir = PROFILES_DIR / name
     old = time.time() - 10 * 86400  # 10 days ago
-    os.utime(pdir, (old, old))
+    for f in (*pdir.iterdir(), pdir):       # with the mark that `session new` leaves
+        os.utime(f, (old, old))
     try:
         out = _run_cli("--json", "session", "prune",
                        "--pattern", name, "--older-than", "1d", "--dry-run")
@@ -334,7 +335,8 @@ def test_clean_dry_run_reports_without_deleting(local_server):
     call("session_new", {"name": name})
     pdir = PROFILES_DIR / name
     old = time.time() - 30 * 86400
-    os.utime(pdir, (old, old))
+    for f in (*pdir.iterdir(), pdir):       # with the mark that `session new` leaves
+        os.utime(f, (old, old))
     try:
         out = _run_cli("--json", "clean", "--older-than", "7d")  # no --apply
         assert out.returncode == 0, out.stderr
@@ -359,7 +361,8 @@ def test_clean_apply_json_requires_yes(local_server):
     call("session_new", {"name": name})
     pdir = PROFILES_DIR / name
     old = time.time() - 30 * 86400
-    os.utime(pdir, (old, old))
+    for f in (*pdir.iterdir(), pdir):       # with the mark that `session new` leaves
+        os.utime(f, (old, old))
     try:
         out = _run_cli("--json", "clean", "--older-than", "7d", "--apply", timeout=15)
         assert out.returncode != 0

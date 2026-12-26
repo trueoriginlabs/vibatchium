@@ -5,6 +5,8 @@ import http.server
 import json
 import os
 import socket
+import subprocess
+import sys
 import threading
 
 import pytest
@@ -104,10 +106,21 @@ def test_a_folder_of_the_user_is_left_alone(profile, monkeypatch, tmp_path):
 
 
 def test_a_profile_that_chrome_has_open_is_left_alone(profile):
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(profile)])
+    try:
+        os.symlink(f"{socket.gethostname()}-{p.pid}", profile / "SingletonLock")
+        before = _state(profile)
+        R._keep_logins(profile)
+        assert _state(profile) == before
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_a_leftover_lock_after_a_power_cut_does_not_cost_the_login(profile):
     os.symlink(f"{socket.gethostname()}-{os.getpid()}", profile / "SingletonLock")
-    before = _state(profile)
     R._keep_logins(profile)
-    assert _state(profile) == before
+    assert "restore_on_startup" in (profile / "Default" / "Preferences").read_text()
 
 
 @pytest.mark.parametrize("text", ["{broken", "[]", '{"session": 3}', "\udcff"])

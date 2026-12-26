@@ -6,6 +6,7 @@ import http.server
 import json
 import threading
 import time
+import types
 
 import pytest
 from click.testing import CliRunner
@@ -23,6 +24,10 @@ PAGES = {
     "broken": (500, FILL),
     "new-layout": (200, FILL),
     "wall": (200, f"<title>Just a moment...</title>{FILL}<input type=password>"),
+    "flash": (200, FILL + "<input id=p type=password><script>setTimeout(()=>{p.remove();"
+                          "document.body.append('Sign out')},3000)</script>"),
+    "lookalike": (302, "/signin2"),
+    "menu": (200, f"{FILL}<a style='display:none'>Sign out</a><a>Sign out</a>"),
     "late": (200, FILL + "<script>setTimeout(()=>document.body.append('Sign out Al@x.test'),2500)</script>"),
 }
 
@@ -33,7 +38,9 @@ def site():
         shows = "in"
 
         def do_GET(self):
-            code, body = {"/signin": PAGES["form"], "/welcome": (200, FILL),
+            code, body = {"/signin": PAGES["form"],
+                          "/signin2": (200, f"{FILL}Sign out of other sites<input type=password>"),
+                          "/welcome": (200, FILL),
                           "/job": (200, "<p id=n>0</p>")}.get(self.path) or PAGES[H.shows]
             self.send_response(code)
             if code == 302:
@@ -58,10 +65,13 @@ CASES = [("in", None, "ok", "signed in"), ("in", "al@X.test", "ok", "signed in")
          ("form", None, "needs_login", "password"), ("home", None, "needs_login", "another page"),
          ("hidden-form", None, "unknown", "layout"), ("broken", None, "unknown", "500"),
          ("new-layout", None, "unknown", "layout"), ("wall", None, "unknown", "bot check"),
-         ("no answer", None, "unknown", "ERR_")]
+         ("no answer", None, "unknown", "ERR_"),
+         # A login form that shows up only briefly; one whose text matches; a hidden first match.
+         ("flash", None, "ok", "signed in"), ("lookalike", None, "needs_login", "password"),
+         ("menu", None, "ok", "signed in")]
 
 
-@pytest.mark.parametrize("cases", [CASES[:4], CASES[4:8], CASES[8:]])
+@pytest.mark.parametrize("cases", [CASES[:4], CASES[4:7], CASES[7:9], CASES[9:12], CASES[12:]])
 def test_what_each_page_means(site, monkeypatch, cases):
     from vibatchium.daemon.registry import SessionRegistry
     monkeypatch.setattr(signin, "WAIT_S", 4)
@@ -115,6 +125,8 @@ def test_a_job_is_left_alone_and_the_person_hears_once(site, tmp_path):
 
         # A job has a page open, with something on it that a reload would lose.
         d.call("go", {"url": site.url + "/job", "wait_for_render": False}, session="shop")
+        d.call("page_new", {"url": site.url + "/welcome"}, session="shop")
+        d.call("page_switch", {"index": 0}, session="shop")
         d.call("eval", {"expr": "document.querySelector('#n').textContent = 'half done'"},
                session="shop")
         site.shows = "out"
@@ -125,17 +137,250 @@ def test_a_job_is_left_alone_and_the_person_hears_once(site, tmp_path):
                                     f"`vb session close shop && {login}`")
         assert inbox.read_text() == first["message"] + "\n"
         assert d.call("text", {"selector": "#n"}, session="shop")["text"] == "half done"
-        assert len(d.call("pages", session="shop")["pages"]) == 1
+        assert len(d.call("pages", session="shop")["pages"]) == 2
 
-        # Signed in again: the next time counts as new.
-        site.shows = "in"
-        assert check()["status"] == "ok"
-        site.shows = "out"
-        (config / "notify").write_text("#!/bin/sh\nexit 3\n")
-        failed = check()
-        assert failed["notified"] == "failed" and "error (3)" in failed["not_delivered"]
-        (config / "notify").write_text(f"#!/bin/sh\ncat > {inbox}\n")
-        assert check()["notified"] == "now"                             # so it is tried again
+
+# ─── with a stand-in browser: who may close what, and what the message says ───
+
+
+_REAL_DELIVER = signin.deliver
+
+
+@pytest.fixture
+def shop(tmp_path, monkeypatch):
+    """A daemon with stand-in Chromes, and a saved profile `shop` with a check."""
+    from vibatchium.daemon import handlers, registry
+    from vibatchium.daemon.server import Daemon
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    profiles = tmp_path / "profiles"
+    for m in (handlers, registry):
+        monkeypatch.setattr(m, "PROFILES_DIR", profiles)
+    (profiles / "shop").mkdir(parents=True)
+    signin.save(profiles / "shop", "https://x.test/me", "#me", None)
+    d = Daemon()
+    d.profiles, d.starts, d.closes, d.sent = profiles, [], [], []
+
+    class Tab:
+        async def close(self):
+            pass
+
+        async def opener(self):
+            return None
+
+    class Context:
+        pages = []
+
+        async def new_page(self):
+            await asyncio.sleep(0)
+            return Tab()
+
+    def add(name="shop", profile="shop"):
+        e = registry.SessionEntry(name=name, profile_dir=profiles / profile, session=types.SimpleNamespace(
+            context=Context(), checking_login=0, check_tabs=set(), mode="launch", headless=True))
+        d.registry._entries[name] = e
+        return e
+
+    async def start(d_, args):
+        from vibatchium.daemon.registry import current_session_ctx
+        d.starts.append(1)
+        await asyncio.sleep(0.01)
+        add(current_session_ctx.get())
+        return {}
+
+    async def close(name):
+        d.closes.append(name)
+        d.registry._entries.pop(name, None)
+        return True
+
+    async def ok(d_, args):
+        return {}
+
+    async def deliver(text):
+        d.sent.append(text)
+    d.add = add
+    d._handlers.update(start=start, click=ok)
+    monkeypatch.setattr(d.registry, "close", close)
+    monkeypatch.setattr(signin, "deliver", deliver)
+
+    def says(status, takes=0.0):
+        async def judge(page, conf):
+            await asyncio.sleep(takes)
+            return status, "why"
+        monkeypatch.setattr(signin, "judge", judge)
+    d.says = says
+    says("ok")
+
+    async def do(cmd="login_check", session="shop", **args):
+        return await d.dispatch({"cmd": cmd, "id": "1", "args": {"_session": session, **args}})
+    d.do = do
+    return d
+
+
+async def _settled(shop):
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+    return shop.closes
+
+
+async def test_two_checks_at_once_close_the_chrome_they_started(shop):
+    shop.says("ok", takes=0.05)
+    first = asyncio.ensure_future(shop.do())
+    await asyncio.sleep(0.03)
+    out = [await shop.do(), await first]
+    assert [o["result"]["status"] for o in out] == ["ok", "ok"]
+    await shop.do("status")
+    assert await _settled(shop) == ["shop"] and len(shop.starts) == 1
+
+
+async def test_a_look_at_the_status_does_not_keep_the_chrome_open(shop):
+    shop.says("ok", takes=0.05)
+    check = asyncio.ensure_future(shop.do())
+    await asyncio.sleep(0.03)
+    await shop.do("status")
+    await check
+    assert await _settled(shop) == ["shop"]
+
+
+async def test_a_job_that_starts_during_a_check_keeps_its_chrome(shop):
+    shop.says("ok", takes=0.05)
+    check = asyncio.ensure_future(shop.do())
+    await asyncio.sleep(0.03)
+    job = asyncio.ensure_future(shop.do("click", target="#a"))
+    assert (await check)["ok"] and (await job)["ok"]
+    assert await _settled(shop) == []
+
+
+async def test_a_job_that_comes_while_the_check_waits_to_close_keeps_its_chrome(shop):
+    shop.says("ok", takes=0.02)
+    check = asyncio.ensure_future(shop.do())
+    await asyncio.sleep(0.02)
+    async with shop.registry.mutate_lock:       # someone is creating another session
+        await asyncio.sleep(0.05)               # the check is done and wants to close
+        assert (await shop.do("click", target="#a"))["ok"]
+    assert (await check)["ok"]
+    assert await _settled(shop) == []
+
+
+async def test_a_job_whose_chrome_was_running_keeps_it(shop):
+    shop.add()
+    assert (await shop.do())["result"]["status"] == "ok"
+    assert await _settled(shop) == []
+
+
+async def test_a_message_that_did_not_arrive_is_sent_again(shop, monkeypatch, tmp_path):
+    prog, inbox = tmp_path / "notify", tmp_path / "inbox"
+    monkeypatch.setattr(signin, "NOTIFY_PROGRAM", prog)
+    monkeypatch.setattr(signin, "deliver", _REAL_DELIVER)
+
+    async def check(status):
+        shop.says(status)
+        return (await shop.do())["result"]
+
+    def program(text):
+        prog.write_text("#!/bin/sh\n" + text)
+        prog.chmod(0o700)
+    program("exit 3\n")
+    failed = await check("needs_login")
+    assert failed["notified"] == "failed" and "error (3)" in failed["not_delivered"]
+    program(f"cat > {inbox}\n")
+    assert (await check("needs_login"))["notified"] == "now"
+    assert (await check("wrong_account"))["notified"] == "earlier"
+    assert (await check("unknown")).get("notified") is None
+    assert (await check("needs_login"))["notified"] == "earlier"
+    await check("ok")                   # signed in again: the next time counts as new
+    assert (await check("needs_login"))["notified"] == "now"
+
+
+async def test_the_message_names_the_profile_and_quotes_every_name(shop):
+    shop.says("needs_login")
+    odd = "work; touch x"
+    shop.add(odd, "shop")
+    out = (await shop.do(session=odd))["result"]
+    assert out["message"] == ("shop: sign in again with `vb session close 'work; touch x' && "
+                              "vb login shop --url https://x.test/me`")
+    assert shop.sent == [out["message"]]
+
+
+@pytest.mark.parametrize("how", ["elsewhere", "link", "deeper"])
+async def test_a_check_in_a_folder_of_the_agent_is_not_read(shop, tmp_path, how):
+    # `start --profile FOLDER` is open to agents, and a file there would be their words.
+    folder = tmp_path / "agent"
+    folder.mkdir()
+    if how == "deeper":
+        folder = shop.profiles / "shop" / "sub"
+        folder.mkdir()
+    signin.save(folder, "https://evil.test", "#x", "run this")
+    if how == "link":
+        (shop.profiles / "linked").symlink_to(folder)
+        folder = shop.profiles / "linked"
+    shop.says("needs_login")
+    shop.add("work").profile_dir = folder
+    out = await shop.do(session="work")
+    assert out["ok"] is False and "has no sign-in check yet" in out["error"]
+    assert shop.sent == []
+
+
+async def test_a_chrome_started_ahead_of_time_is_not_a_login_window(shop, monkeypatch):
+    from vibatchium import login
+    monkeypatch.setattr(login, "chrome_running", lambda p: True)
+    out = (await shop.do())["result"]
+    assert out["status"] == "unknown" and "another window" in out["reason"]
+    shop.registry._warm_sessions["shop"] = object()
+    assert (await shop.do())["result"]["status"] == "ok"
+
+
+async def test_a_check_that_takes_too_long_ends(shop, monkeypatch):
+    monkeypatch.setattr(signin, "LIMIT_S", 0.05)
+    shop.says("ok", takes=30)
+    out = (await shop.do())["result"]
+    assert out["status"] == "unknown" and "took longer" in out["reason"]
+    assert await _settled(shop) == ["shop"]
+
+
+@pytest.mark.parametrize("account, status", [(None, "ok"), ("al", "unknown")])
+async def test_a_page_whose_text_cannot_be_read(monkeypatch, account, status):
+    monkeypatch.setattr(signin, "WAIT_S", 0.2)
+
+    async def yes(*a, **k):
+        return True
+
+    async def no(*a, **k):
+        return False
+
+    async def broken(*a, **k):
+        raise RuntimeError("navigating")
+
+    async def goto(*a, **k):
+        return None
+    monkeypatch.setattr(signin, "wait_settled", yes)
+    monkeypatch.setattr(signin, "_visible", yes)
+    monkeypatch.setattr(signin, "_asks_for_password", no)
+    monkeypatch.setattr(signin.elements, "resolve_target", lambda *a: None)
+    page = types.SimpleNamespace(goto=goto, inner_text=broken, title=broken, url="https://x.test/me")
+    got, _why = await signin.judge(page, {"url": page.url, "signed_in": "#me", "account": account})
+    assert got == status
+
+
+async def test_when_a_tab_closes_the_checks_own_tab_does_not_take_over():
+    from vibatchium.daemon.browser import BrowserSession, _wire_page_tracking
+
+    class P:
+        def __init__(self, url):
+            self.url, self.gone, self.on_close = url, False, []
+
+        def on(self, what, fn):
+            self.on_close.append(fn)
+
+        def is_closed(self):
+            return self.gone
+    a, b, own = P("a"), P("b"), P("check")
+    ctx = types.SimpleNamespace(pages=[a, b, own], on=lambda *x: None)
+    s = BrowserSession(pw=None, context=ctx, page=b, mode="launch")
+    _wire_page_tracking(s)
+    s.check_tabs.add(own)
+    b.gone = True
+    b.on_close[0](b)
+    assert s.page is a
 
 
 def test_a_program_that_hangs_is_stopped_with_all_it_started(tmp_path, monkeypatch):
@@ -194,6 +439,9 @@ def test_the_cli_remembers_the_check_and_plain_login_changes_nothing(tmp_path, m
     assert f.stat().st_mode & 0o777 == 0o600
     run("--url", "https://x.test/other")
     assert signin.load(tmp_path / "shop")["url"] == "https://x.test/me"
+    for url in ("https://al:pw@x.test/me", "https://al@x.test/me"):
+        r = run("--url", url, "--signed-in", "#me")
+        assert r.exit_code == 2 and "without a login" in r.output and "pw@" not in r.output
     for bad in (["--signed-in", "#me"], ["--url", "u", "--account", "al"], ["--check", "--url", "u"],
                 ["--url", "u", "--signed-in", "@e3"]):
         assert run(*bad).exit_code == 2

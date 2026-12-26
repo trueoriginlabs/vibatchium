@@ -35,9 +35,54 @@ def reg(tmp_path, monkeypatch):
 
 
 def _chrome_has_it_open(profile):
-    """What Chrome leaves in a profile that it has open: here our own, living, pid."""
+    """What Chrome leaves in a profile that it has open, with a stand-in for Chrome."""
     profile.mkdir(parents=True, exist_ok=True)
-    os.symlink(f"{socket.gethostname()}-{os.getpid()}", profile / "SingletonLock")
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
+                          f"--user-data-dir={profile}"])
+    _RUNNING.append(p)
+    os.symlink(f"{socket.gethostname()}-{p.pid}", profile / "SingletonLock")
+
+
+_RUNNING: list = []
+
+
+@pytest.fixture(autouse=True)
+def _stop_stand_ins():
+    yield
+    while _RUNNING:
+        p = _RUNNING.pop()
+        p.kill()
+        p.wait()
+
+
+def test_a_lock_whose_number_belongs_to_another_program_is_a_leftover(tmp_path):
+    # After a power cut, and in Docker, where the numbers start low again.
+    p = tmp_path / "work"
+    p.mkdir()
+    os.symlink(f"{socket.gethostname()}-{os.getpid()}", p / "SingletonLock")
+    assert login.chrome_running(p) is False
+
+
+def test_a_chrome_is_recognized_through_a_link(tmp_path):
+    real = tmp_path / "real"
+    _chrome_has_it_open(real / "work")
+    (tmp_path / "link").symlink_to(real)
+    assert login.chrome_running(real / "work") is True
+    assert login.chrome_running(tmp_path / "link" / "work") is True
+
+
+@pytest.mark.parametrize("cmdline", [None, b"", b"chrome\0--user-data-dir=profiles/work\0"])
+def test_when_in_doubt_the_profile_is_in_use(tmp_path, monkeypatch, cmdline):
+    p = tmp_path / "work"
+    p.mkdir()
+    os.symlink(f"{socket.gethostname()}-{os.getpid()}", p / "SingletonLock")
+
+    def read(pid):
+        if cmdline is None:
+            raise PermissionError
+        return cmdline
+    monkeypatch.setattr(login, "_cmdline", read)
+    assert login.chrome_running(p) is True
 
 
 # ─── start --ephemeral ──────────────────────────────────────────────────
@@ -85,6 +130,63 @@ async def test_a_running_session_cannot_be_turned_into_a_throwaway(reg, monkeypa
     assert entry.ephemeral is False
 
 
+async def _session_new(reg, monkeypatch, name):
+    from vibatchium.daemon import handlers
+    from vibatchium.daemon.server import Daemon
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    monkeypatch.setattr(handlers, "PROFILES_DIR", R.PROFILES_DIR)
+    d = Daemon()
+    d.registry = reg
+    await d._handlers["session_new"](d, {"name": name, "prewarm": False})
+    warm = R.PROFILES_DIR / name            # what the Chrome started ahead of time does
+    (warm / "Default").mkdir(parents=True, exist_ok=True)
+    reg._warm_sessions[name] = types.SimpleNamespace(
+        profile_dir=warm, headless=True, mode="launch", browser_binary=None)
+    return warm
+
+
+async def test_a_new_session_can_still_be_started_as_a_throwaway(reg, monkeypatch):
+    p = await _session_new(reg, monkeypatch, "fresh")
+    await reg.create("fresh", headless=True, ephemeral=True)
+    await reg.close("fresh")
+    assert not p.exists()
+
+
+async def test_a_new_session_that_was_started_normally_is_a_saved_one(reg, monkeypatch):
+    # It takes over the Chrome that was started ahead of time; a login may follow.
+    p = await _session_new(reg, monkeypatch, "fresh")
+    warm = reg._warm_sessions["fresh"]
+    entry = await reg.create("fresh", headless=True)
+    assert entry.session is warm
+    await reg.close("fresh")
+    with pytest.raises(RuntimeError, match="saved profile"):
+        await reg.create("fresh", headless=True, ephemeral=True)
+    assert p.exists()
+
+
+async def test_session_new_on_a_saved_profile_does_not_make_it_a_throwaway(reg, monkeypatch):
+    await reg.create("work")
+    await reg.close("work")
+    await _session_new(reg, monkeypatch, "work")
+    with pytest.raises(RuntimeError, match="saved profile"):
+        await reg.create("work", headless=True, ephemeral=True)
+
+
+async def test_a_throwaway_that_was_half_deleted_can_be_started_again(reg, monkeypatch, tmp_path):
+    real = R.shutil.rmtree
+
+    def halfway(p, *a, **k):
+        (p / R._THROWAWAY).unlink()
+        raise OSError("busy")
+    await reg.create("tmp", ephemeral=True)
+    monkeypatch.setattr(R.shutil, "rmtree", halfway)
+    await reg.close("tmp")
+    monkeypatch.setattr(R.shutil, "rmtree", real)
+    await reg.create("tmp", ephemeral=True)
+    await reg.close("tmp")
+    assert not (tmp_path / "profiles" / "tmp").exists()
+
+
 # ─── the SDK ────────────────────────────────────────────────────────────
 
 
@@ -115,6 +217,20 @@ def test_sdk_deletes_nothing_when_the_start_was_refused():
         with vb.session(ephemeral=True, name="work", call=call):
             pass
     assert calls == ["start", True]
+
+
+@pytest.mark.parametrize("error", [TimeoutError("start"), KeyboardInterrupt()])
+def test_sdk_cleans_up_its_own_session_when_the_start_was_cut_off(error):
+    calls, _ = _recorder()
+
+    def call(verb, args=None, session=None):
+        calls.append(verb)
+        if verb == "start":
+            raise error
+    with pytest.raises(type(error)):
+        with vb.session(call=call):
+            pass
+    assert calls == ["start", "session_close", "session_delete"]
 
 
 @pytest.mark.parametrize("ephemeral", [None, True])
@@ -175,7 +291,8 @@ def test_show_close_stops_only_the_chrome_of_its_own_window(tmp_path, monkeypatc
     base = {"XDG_RUNTIME_DIR": str(tmp_path)}
     rt = login.login_runtime_dir(str(tmp_path), "bot") if ours else tmp_path
     os.symlink(os.path.realpath(sys.executable), tmp_path / "chrome")      # for its process name
-    p = subprocess.Popen([tmp_path / "chrome", "-ISc", "import time; time.sleep(60)"],
+    p = subprocess.Popen([tmp_path / "chrome", "-ISc", "import time; time.sleep(60)",
+                          f"--user-data-dir={tmp_path / 'profiles' / 'bot'}"],
                          env={"XDG_RUNTIME_DIR": str(rt)})
     try:
         profile = tmp_path / "profiles" / "bot"

@@ -95,7 +95,7 @@ def test_go_autostart_takes_mutate_lock_and_double_checks(monkeypatch):
         # Simulate create() inserting an entry so the double-check sees it.
         import types
         daemon.registry._entries["default"] = types.SimpleNamespace(
-            touch=lambda: None)
+            touch=lambda: None, flags={})
 
     class _Stop(Exception):
         pass

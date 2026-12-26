@@ -266,8 +266,23 @@ def _within_profiles_dir(path: Path) -> bool:
     return rp != base and base in rp.parents
 
 
-# In the profile of a throwaway session, from its first start on.
+# In the profile of a throwaway session, and of a new one that has not been started yet.
 _THROWAWAY = ".vb-throwaway"
+
+
+def mark_throwaway(profile_dir: Path) -> None:
+    (profile_dir / _THROWAWAY).touch(mode=0o600)
+
+
+def _remove_profile(profile_dir: Path) -> None:
+    """rmtree. A throwaway that is left half deleted stays one, or its name would be refused."""
+    marked = (profile_dir / _THROWAWAY).exists()
+    try:
+        shutil.rmtree(profile_dir)
+    except OSError:
+        if marked and profile_dir.is_dir():
+            mark_throwaway(profile_dir)
+        raise
 
 
 def refuse_throwaway(name: str) -> None:
@@ -287,7 +302,7 @@ def _claim_profile(name: str, profile_dir: Path, *, ephemeral: bool) -> None:
     elif _within_profiles_dir(profile_dir) and not mark.exists():
         if (profile_dir / "Default").exists():      # Chrome has used it
             refuse_throwaway(name)
-        mark.touch(mode=0o600)
+        mark_throwaway(profile_dir)
 
 
 def _keep_logins(profile_dir: Path) -> None:
@@ -656,6 +671,12 @@ class SessionRegistry:
         0.16.0 idle-freezer) whose periodic reads must not reset the very
         idleness they're measuring. Verb dispatch uses get()."""
         return self._entries.get(name)
+
+    def used_by_a_job(self, name: str) -> None:
+        """From now on a sign-in check leaves this session's Chrome open."""
+        entry = self._entries.get(name)
+        if entry is not None:
+            entry.flags.pop("started_by_check", None)
 
     def has(self, name: str) -> bool:
         return name in self._entries
@@ -1278,7 +1299,7 @@ class SessionRegistry:
                 await self.cancel_prewarm(name)
             try:
                 if profile_dir.exists():
-                    shutil.rmtree(profile_dir)
+                    _remove_profile(profile_dir)
                     log.info("ephemeral profile deleted name=%s profile=%s",
                              name, profile_dir)
             except Exception as exc:  # noqa: BLE001
@@ -1365,7 +1386,7 @@ class SessionRegistry:
             # make the twin permanently unreachable. Report on the profile as
             # before; sweep the cache regardless.
             return drop_cache_mirror(pdir)
-        shutil.rmtree(pdir)
+        _remove_profile(pdir)
         # 0.18.13: take the XDG cache twin with it. Sessions launched before
         # --disk-cache-dir was pinned left their cache at
         # $XDG_CACHE_HOME/vibatchium/profiles/<name>, which this function used

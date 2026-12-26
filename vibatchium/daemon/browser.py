@@ -319,8 +319,9 @@ class BrowserSession:
     # can await it and reuse its fresh page instead of opening a second one.
     _reviving: bool = False
     _revive_task: object = None
-    # `login_check` has a tab of its own open.
-    checking_login: bool = False
+    # `login_check`: how many are opening or using a tab of their own, and those tabs.
+    checking_login: int = 0
+    check_tabs: set = field(default_factory=set)
     # Set by close_session: the pages it closes must not be revived.
     _closing: bool = False
     # 0.19.4: the browser-level CDP session of the file: load guard
@@ -332,6 +333,12 @@ class BrowserSession:
         """Return the active page-or-frame for verbs that should respect a
         currently-switched frame."""
         return self.frame_ref if self.frame_ref is not None else self.page
+
+
+def _live_tabs(session: BrowserSession) -> list:
+    """The open tabs, without those of a sign-in check."""
+    return [p for p in session.context.pages
+            if not p.is_closed() and p not in session.check_tabs]
 
 
 def _wire_page_tracking(session: BrowserSession) -> None:
@@ -356,7 +363,7 @@ def _wire_page_tracking(session: BrowserSession) -> None:
 
         def on_close(_):
             try:
-                live = [p for p in session.context.pages if not p.is_closed()]
+                live = _live_tabs(session)
                 if live:
                     session.page = live[-1]
                     log.info("active page closed — fell back to %s", session.page.url)
@@ -374,7 +381,7 @@ def _wire_page_tracking(session: BrowserSession) -> None:
         def make_handler():
             def on_close(_):
                 try:
-                    live = [x for x in session.context.pages if not x.is_closed()]
+                    live = _live_tabs(session)
                     if live:
                         session.page = live[-1]
                     else:
@@ -399,7 +406,7 @@ async def revive_page(session: BrowserSession, *, force_new: bool = False):
     and escalates to a full ``registry.relaunch``.
     """
     if not force_new:
-        live = [p for p in session.context.pages if not p.is_closed()]
+        live = _live_tabs(session)
         if live:
             session.page = live[-1]
             session.frame_ref = None

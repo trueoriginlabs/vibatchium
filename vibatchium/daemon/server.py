@@ -544,6 +544,12 @@ class Daemon:
             else:
                 lock_class = "session"
 
+        # A sign-in check closes the Chrome it started, unless a job has begun to use it.
+        if cmd != "login_check" and (
+                lock_class == "session" or cmd in self.PAGE_WAIT_VERBS or cmd in self._plugin_verbs
+                or cmd in ("wait_response", "start", "session_lease")):
+            self.registry.used_by_a_job(session_name)
+
         # Ambient yields to every verb that may drive this session's page: the
         # session-scoped verbs, the unlocked page waits, and EVERY plugin verb
         # that isn't registry-class — an `unlocked` plugin verb holds no
