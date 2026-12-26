@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import time
 
+import pytest
+
 from vibatchium.client import call, DaemonError
 
 
@@ -279,3 +281,28 @@ def test_autoinstall_gating(monkeypatch):
         assert calls["n"] == 1
     finally:
         R._chrome_install_attempted = False   # reset module flag for other tests
+
+
+@pytest.mark.parametrize("rc, mark", [(0, "[+]"), (1, "[!]")])
+def test_vb_install_runs_its_own_patchright_and_reports_a_failure(monkeypatch, rc, mark):
+    # pipx and `uv tool` put only `vb` on the PATH, so a bare `patchright` isn't found.
+    import subprocess
+    import sys
+    from types import SimpleNamespace
+
+    from click.testing import CliRunner
+
+    from vibatchium import cli
+    calls = []
+    monkeypatch.setattr(subprocess, "run",
+                        lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=rc))
+    out = CliRunner().invoke(cli.cli, ["install"]).output
+    assert calls[0] == [sys.executable, "-m", "patchright", "install", "chrome"]
+    assert f"{mark} chrome:" in out
+
+
+def test_no_install_step_names_a_command_the_user_does_not_have():
+    from pathlib import Path
+    root = Path(__file__).parents[1]
+    for name in ("README.md", "AGENTS.md"):
+        assert "\npatchright " not in (root / name).read_text(), name

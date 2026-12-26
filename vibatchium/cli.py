@@ -418,12 +418,12 @@ def install(ctx, skip_chrome):
     if skip_chrome:
         check("chrome", True, "skipped per --skip-chrome")
     else:
-        try:
-            subprocess.run(["patchright", "install", "chrome"],
-                           check=False, capture_output=True, text=True, timeout=300)
-            check("chrome", True, "patchright install chrome ran (idempotent)")
-        except FileNotFoundError:
-            check("chrome", False, "patchright binary not found — pip install vibatchium")
+        # `-m`: pipx and `uv tool` put only `vb` on the PATH. The output goes to
+        # stderr as it comes, because the installer can ask for a password.
+        rc = subprocess.run([_sys.executable, "-m", "patchright", "install", "chrome"],
+                            stdout=2).returncode
+        check("chrome", rc == 0, "installed" if rc == 0
+              else "the installer failed, see its message above")
 
     # 3) DISPLAY (Xvfb hint)
     display = os.environ.get("DISPLAY")

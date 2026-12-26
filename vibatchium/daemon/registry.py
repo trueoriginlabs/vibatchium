@@ -990,6 +990,9 @@ class SessionRegistry:
             # installing channel Chrome can't fix a launch that doesn't use it.
             if (not allow_install or binary
                     or not await _maybe_autoinstall_chrome(exc)):
+                if "patchright install chrome" in str(exc):    # not on the user's PATH
+                    raise RuntimeError("Google Chrome is not installed. Run `vb install` "
+                                       "in a terminal.") from exc
                 raise
             return await _do_launch()
 

@@ -20,7 +20,7 @@ Self-hosted, free, Apache-2.0.
 
 ```
 pipx install 'vibatchium[all]'
-patchright install chrome
+vb install                   # install Google Chrome if it is missing, check the rest
 vb setup                     # register the MCP server + agent skill (Claude Code, Codex, Cursor)
 vb explore https://example.com
 ```
@@ -128,9 +128,8 @@ one-call recipes and the traps worth skipping.
 pipx install vibatchium             # core: browse / extract / screenshot / N parallel sessions
 pipx install 'vibatchium[all]'      # + fetch/search lanes, credential vault, VLM read, REST shim
                                     #   (or pick extras: [fetch], [secrets], [llm], [rest])
-patchright install chrome
+vb install                          # install Google Chrome if it is missing; report the optional lanes
 vb setup                            # register MCP + an auto-discoverable skill (idempotent)
-vb install                          # report which optional lanes are available
 ```
 
 On a **uv** venv (no pip), add an extra with

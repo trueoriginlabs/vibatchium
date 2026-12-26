@@ -6,9 +6,8 @@ If you're a coding agent (Codex, Cursor, Claude Code) and a user said "use vibat
 
 ```bash
 pipx install 'git+https://github.com/trueoriginlabs/vibatchium#egg=vibatchium[all]'  # core install drops the [all] for browse-only
-patchright install chrome   # optional preflight — the first launch auto-installs Chrome if missing
+vb install          # installs Google Chrome if it is missing (on Linux it needs root), then prints core readiness + which optional lanes (fetch/vision/secrets/…) are available
 vb setup            # wire vibatchium into Codex / Claude Code / Cursor (idempotent)
-vb install          # verify: prints core readiness + which optional lanes (fetch/vision/secrets/…) are available
 ```
 
 After `setup`, any agent session in any cwd sees vibatchium as a registered MCP server. Restart agent sessions to pick up the registration.
