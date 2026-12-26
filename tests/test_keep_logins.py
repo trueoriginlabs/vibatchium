@@ -87,6 +87,14 @@ def test_only_the_one_setting_changes(profile):
     assert not (profile / "Default" / "Sessions").exists()
 
 
+def test_no_restore_pages_bubble_after_a_crash(profile):
+    # Its button would find nothing: the list of old tabs is gone.
+    prefs = profile / "Default" / "Preferences"
+    prefs.write_text('{"profile": {"exit_type": "Crashed", "name": "x"}}')
+    R._keep_logins(profile)
+    assert json.loads(prefs.read_text())["profile"] == {"exit_type": "Normal", "name": "x"}
+
+
 def test_a_folder_of_the_user_is_left_alone(profile, monkeypatch, tmp_path):
     # `start --profile /home/me/some-chrome`: the list of open tabs there is theirs.
     monkeypatch.setattr(R, "PROFILES_DIR", tmp_path / "elsewhere")

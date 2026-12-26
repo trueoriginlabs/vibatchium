@@ -13,7 +13,8 @@ it starts again, so such a login ended with `session close`, with `vb explore --
 (which closes the session after each call), with a restart of the daemon and when vb started a
 crashed Chrome again. vb now turns on Chrome's own setting "Continue where you left off" in its
 profiles, and Chrome keeps these cookies in the profile, with the others. The old tabs don't
-come back: vb deletes Chrome's list of them before each start.
+come back: vb deletes Chrome's list of them before each start. A `vb show` window also no longer
+offers to restore them after a crash.
 
 Limits:
 
@@ -23,6 +24,7 @@ Limits:
   only there asks again. `localStorage` was kept before and still is.
 - **Not for a folder of your own** (`start --profile /some/folder`), because vb would have to
   delete the list of your open tabs there. Also not for `attach` and the `nodriver` backend.
+- **Tested on Linux only.** Chrome may protect this setting on other systems and turn it off again.
 - A site can still end a login on its side at any time.
 
 Sites count on these cookies going away when the browser closes. To make sure that a login is

@@ -283,9 +283,12 @@ def _keep_logins(profile_dir: Path) -> None:
         return
     try:
         doc = json.loads(prefs.read_text())
-        startup = doc.setdefault("session", {})
-        if startup.get("restore_on_startup") != 1:
+        startup, last = doc.setdefault("session", {}), doc.get("profile", {})
+        crashed = last.get("exit_type") == "Crashed"
+        if startup.get("restore_on_startup") != 1 or crashed:
             startup["restore_on_startup"] = 1
+            if crashed:         # else a window offers to restore the tabs that are gone
+                last["exit_type"] = "Normal"
             secure_write(prefs, json.dumps(doc))
     except (OSError, ValueError, AttributeError) as exc:
         log.warning("Chrome's settings in %s can't be read, so logins without an expiry "
