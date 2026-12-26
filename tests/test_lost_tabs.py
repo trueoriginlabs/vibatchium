@@ -51,6 +51,18 @@ def _run(site, monkeypatch, steps):  # noqa: F811
     _in_a_daemon(site, steps)
 
 
+async def _popup(do, entry, path):
+    """A window that the page opens. The answer to `eval` can come before vb has heard of it."""
+    opener = entry.session.page
+    await do("eval", expr=f"void window.open('{path}')")
+    for _ in range(100):
+        if entry.session.page is not opener:
+            break
+        await asyncio.sleep(0.05)
+    assert (await do("wait_url", pattern=f"**{path}"))["ok"]
+    return entry.session.page
+
+
 @pytest.mark.parametrize("verbs", _parts(VERBS, 4))
 def test_each_command_says_so_if_it_is_the_first_after_a_crash(site, monkeypatch, tmp_path, verbs):  # noqa: F811
     wrong = {}
@@ -149,16 +161,16 @@ def test_go_says_so_if_the_page_crashes_while_it_settles(site, monkeypatch):  # 
     _run(site, monkeypatch, steps)
 
 
-@pytest.mark.parametrize("cmd, args", [("click", {"target": "#x"}), ("press", {"target": "#k", "keys": "Enter"})])
+@pytest.mark.parametrize("cmd, args", [("click", {"target": "#x"}), ("press", {"target": "#k", "keys": "Enter"}),
+                                       ("keys", {"keys": "Enter"})])
 def test_a_popup_that_the_command_itself_closes_is_a_success(site, monkeypatch, cmd, args):  # noqa: F811
     """Playwright is often still in its call when the tab goes away, and gives an error."""
     async def steps(do, entry):
         await do("go", path="/behind")
         behind = entry.session.page
         for n in range(10):
-            await do("eval", expr="void window.open('/closer')")
-            assert (await do("wait_url", pattern="**/closer"))["ok"]
-            popup = entry.session.page
+            popup = await _popup(do, entry, "/closer")
+            assert (await do("focus", target="#k"))["ok"]
             out = await do(cmd, **args)
             assert out["ok"], (n, out)
             for _ in range(40):         # the answer can come before the tab is gone
@@ -209,9 +221,7 @@ def test_a_covered_button_was_not_clicked(site, monkeypatch, wait):  # noqa: F81
     async def steps(do, entry):
         await do("go", path="/behind")
         behind = entry.session.page
-        await do("eval", expr="void window.open('/covered')")
-        assert (await do("wait_url", pattern="**/covered"))["ok"]
-        popup = entry.session.page
+        popup = await _popup(do, entry, "/covered")
         click = asyncio.ensure_future(do("click", target="#x"))
         await asyncio.sleep(wait)
         await popup.close()
@@ -316,6 +326,16 @@ def test_a_crashed_iframe_is_not_a_crashed_page(site, monkeypatch):  # noqa: F81
         assert (await do("value", target="#i"))["result"]["value"] == "half a form"
         assert (await do("click", target="#b"))["ok"]
         assert entry.session.page is page and entry.recovered == 0 and len(entry.session.context.pages) == 1
+        # A limit of Playwright, which AGENTS.md and the error name: from now on this tab can't wait
+        # for an element. `wait fn` still does, and then it can be used.
+        later = """setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<button id=later>x</button>'), 500)"""
+        await do("eval", expr=later)
+        for _ in range(2):
+            out = await do("click", target="#later", timeout_ms=8000)
+            assert not out["ok"] and "recovered" not in out and "can't wait for an element" in out["error"], out
+        assert (await do("expect", target="#later", timeout_ms=8000))["result"]["passed"] is False
+        assert (await do("wait_fn", expr="document.querySelector('#later')", timeout_ms=8000))["ok"]
+        assert (await do("click", target="#later"))["ok"]
         # Playwright doesn't wait for a load any more. That is an error about the frame, and the
         # page stays; it still knows where the page is.
         out = await do("reload")
@@ -330,6 +350,8 @@ def test_a_crashed_iframe_is_not_a_crashed_page(site, monkeypatch):  # noqa: F81
         await _crash(entry)                             # and now the page itself
         assert _is_lost(await do("text"), "/other crashed")
         assert (await do("go", path="/form"))["ok"]
+        await do("eval", expr=later)
+        assert (await do("click", target="#later", timeout_ms=8000))["ok"]      # a new tab waits
     _run(site, monkeypatch, steps)
 
 
@@ -379,9 +401,7 @@ def test_go_in_a_popup_that_closes_itself_leaves_the_page_behind_alone(site, mon
         await do("go", path="/form")
         behind = entry.session.page
         await do("fill", target="#i", text="half a form")
-        await do("eval", expr="void window.open('/closer')")
-        assert (await do("wait_url", pattern="**/closer"))["ok"]
-        popup = entry.session.page
+        popup = await _popup(do, entry, "/closer")
         assert popup is not behind
         out = await do("go", path="/closes-itself")
         assert popup.is_closed()

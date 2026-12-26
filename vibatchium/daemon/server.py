@@ -192,13 +192,16 @@ async def _page_lives(entry, page) -> bool:
 
 
 def _dead_frame(cmd: str) -> RuntimeError:
-    # Playwright ends all calls that are under way on the page then. Later ones work, but it
-    # doesn't wait for the page to load any more: `reload` happens and gives this error.
+    # Playwright ends all calls that are under way on the page then, and for the life of the tab
+    # it takes no pause between two looks for an element any more: what is there can be used, and
+    # waiting for the rest gives this error at once, each time. `reload` happens and gives it too.
     return RuntimeError(
-        f"a frame of the page crashed or went away during {cmd!r}, which ended the command. The "
-        f"page itself still works: look at it, then repeat the command. If the frame was the chosen "
-        f"one, `vb frame --clear` goes back to the page. From now on, `reload` in this tab reloads "
-        f"the page but ends with this error; `go` opens a new tab")
+        f"{cmd!r} ended because a frame of the page crashed or went away, now or earlier. The page "
+        f"itself is still there: what is on it can be read and used. But after a crash this tab "
+        f"can't wait for an element any more: such a command fails at once, each time, so repeating "
+        f"it doesn't help (`reload` does reload, but ends with this error too). Read or save what "
+        f"you need, then open the page again with `go`, which takes a new tab. If the frame was the "
+        f"chosen one, `vb frame --clear` goes back to the page")
 
 
 async def _only_the_tab_closed(entry, page, exc) -> bool:
@@ -920,7 +923,8 @@ class Daemon:
                     raise
                 if cmd in self.PAGE_VERBS and await _page_lives(entry, tab.page):
                     raise _dead_frame(cmd) from exc
-                acted = (cmd in self.PAGE_VERBS - self.READ_VERBS and _had_acted(exc)
+                # `keys` has no log, but it does nothing before the key.
+                acted = (cmd in self.PAGE_VERBS - self.READ_VERBS and (cmd == "keys" or _had_acted(exc))
                          and tab.page not in entry.session.crashed)
                 gone = await self._lost(cmd, entry, name, tab, exc)
                 if acted and tab.page.is_closed():

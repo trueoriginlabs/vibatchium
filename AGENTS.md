@@ -668,13 +668,23 @@ they keep returning that error, not the text of the blank tab. Open the page aga
 what happened before you repeat a click: it may have landed. If a tab closes during a command
 that only reads, such as a popup that is done, you get the same kind of error with the address
 of the tab that closed, not an answer about the page behind it. A command that acts, such as a
-click on "Close", stays a success, sometimes with `tab_closed` in the answer.
+click on "Close" or Enter in a login popup, stays a success, sometimes with `tab_closed` in the
+answer. Limit: `type`, `mouse` and others can give an error when the window closes under them,
+although they did their work. `go` to a page that closes its own tab can give an error too.
 If only an iframe crashes, such as an ad, the page stays. A command that runs at that moment ends
-with an error about the frame: look at the page, then repeat it. Afterwards, `reload` in that tab
-reloads the page but ends with the same error, and `go` opens a new tab.
+with an error about the frame. What is on the page can still be read and used, but from then on
+that tab can't wait for an element: a command whose element isn't there yet (`click`, `fill`,
+`wait selector`, ...) or isn't gone yet (`wait selector --state hidden`) fails at once, each time,
+whatever its timeout, and `expect` with such a target says `passed: false` without waiting. So don't
+repeat it: read or save what you need, then open the page again with `go`, which takes a new tab
+(the old one stays open). If you must stay, `wait fn "document.querySelector('#x')"` still waits;
+`wait url` and `text --settle` do too, but `wait load --state networkidle` only runs into its
+timeout. `reload` reloads the page but ends with the same error, and `content` ends with an error
+and leaves you on a blank tab.
 A command whose page crashes ends when Chrome reports the crash, or up to 2 seconds later.
-**Limits:** `console start` on a crashed page never returns, plugin commands aren't covered, and
-with `VIBATCHIUM_SELF_HEAL=0` none of this applies: a command can then run on past its time limit.
+**Limits:** `console start` on a crashed page never returns, `wait response` and plugin commands
+aren't covered, and with `VIBATCHIUM_SELF_HEAL=0` none of this applies: a command can then run on
+past its time limit.
 `vb status` and `vb session list --json` carry a per-session `recovered` count.
 
 **Session leases** coordinate concurrent clients sharing one session name. A
