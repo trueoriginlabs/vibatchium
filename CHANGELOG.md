@@ -36,17 +36,28 @@ arguments, `vb setup` and `vb update` greet a person at a terminal with a small 
 ### fix: websites could see vb's name in two places
 
 A field filled from the vault was marked `data-vb-secret`, which the page's own scripts can
-read. The mark is now `data-masked`, and the guards no
-longer depend on it: a page that changes it can't switch them off. `vb verify-url --check-http` sent `vibatchium-verify/1.0`
+read. The mark is now `data-masked`. `vb verify-url --check-http` sent `vibatchium-verify/1.0`
 as its browser name and now sends a plain `Mozilla/5.0`.
 
-### security: on some login pages an agent could read a password filled from the vault
+### security: an agent can read a password filled from the vault; this closes some of the ways
 
 React copies what is in a field into the page's HTML. There, `html`, `attr`, `extract-fields`,
 the error text of an ambiguous click (also in the daemon's log) and selectors that guess the
-value could reach it until the form was sent. vb now removes that copy as soon as it appears.
+value could reach it until the form was sent. vb now removes that copy while the field stays
+the same and visible.
 A recording (`vb record`) holds every filled value on any page, so a recording and a vault
 fill now refuse each other. `vb fill TARGET ""` works again, as the error text advises.
+
+**Other ways stay open, and they won't be fixed, because the vault goes away in 0.23.0:**
+
+- On any page: fill over the password, then undo with Ctrl+Z. The password is back and readable.
+- The page swaps the field for a new one, for example with a "show password" button, or during
+  the fill. In the second case vb says it cleared the field, but the new one holds the password.
+- The page turns the field into a hidden one.
+- The page removes vb's mark from the field. `map` then shows the password.
+
+So don't let an agent use `fill --use-secret` with a password it must not know. Sign in by hand
+with `vb login NAME` instead.
 
 If you used `fill --use-secret` together with an agent, change those passwords, and delete
 recordings made while you did.

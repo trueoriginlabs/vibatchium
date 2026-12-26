@@ -49,7 +49,7 @@ purpose.
 |---|---|---|---|---|---|
 | N persistent logged-in sessions at once | **yes, free, one daemon** | 1 free (latest build) · more on Pro | one Chrome per agent session | yes, one daemon per session | one per profile dir |
 | Unattended ops: crash self-heal, leases, budgets, idle freeze, goals | **all of them** | — | partial (crash relaunch, idle timeout) | partial (idle timeout, restore) | idle timeout |
-| Agent can *use* a secret but not *read* it (origin-bound fill, read-back refused, TOTP) | **yes** | — | — | vault, origin check | `--secrets` redaction |
+| Vault fills a secret for the agent, only on its own site (origin-bound fill, TOTP) | yes, but an agent can still read it; goes away in 0.23.0 | — | — | vault, origin check | `--secrets` redaction |
 | Prompt-injection scanning of page content | **yes** | — | — | boundary markers (opt-in), no scanning | — |
 | Browserless HTTP on the session's own cookies, Chrome TLS fingerprint · keyless web search | **yes** | — | — | — | — |
 | Browser | stock Chrome | own Chromium build | stock Chromium | Chrome for Testing default | stock Chrome |
@@ -85,14 +85,12 @@ vb --session alice act "open notifications" & vb --session bob extract & wait
 vb fleet-check --sessions alice,bob                                  # how twinned are they?
 ```
 
-**2. Credentials an agent can use but never see.** The vault fills a password
-or a live TOTP code into the page without the value reaching the model's
-context, a screenshot or a log — and only into the site it belongs to. Over
-MCP, a prompt-injected agent can't type your GitHub password into a lookalike
-page, can't read it back with `value` or `eval` while it sits in the field, and
-can't edit the vault or pull a code. An agent with a *shell* is the operator —
-the CLI has deliberate escape hatches — so give agents MCP, not Bash, if that
-boundary matters to you.
+**2. Credentials filled only into the site they belong to.** The vault fills a
+password or a live TOTP code into the page, and refuses on a lookalike site.
+**It does not keep the password from the agent:** there are known ways to read
+it back from the page (see the changelog for 0.22.0), and the vault goes away in
+0.23.0. For a login the agent must not know, use `vb login NAME` and sign in by
+hand. vb keeps the login.
 
 ```
 printf %s "$GH_PASSWORD" | vb secret set github.com password --stdin
@@ -480,21 +478,21 @@ Patchright's CDP-layer stealth still applies over `connect_over_cdp` — attach 
 
 ## Security model
 
-vibatchium is built to drive *real* logins from an untrusted agent loop, so the
-threat model is "a credential must never reach the model, a screenshot, or a log":
+vibatchium is built to drive *real* logins from an untrusted agent loop, so it
+tries to keep credentials away from the model, screenshots and logs. For passwords filled
+from the vault this has known gaps (see the changelog for 0.22.0), and the vault goes away
+in 0.23.0:
 
 - **Encrypted vault.** Passwords and TOTP secrets live in an XSalsa20-Poly1305
-  vault keyed from the OS keyring or `VIBATCHIUM_SECRETS_KEY`. A resolved secret
-  never appears in logs, HAR captures, the observe cache, or any agent-visible
-  response field (grep-tested in CI).
-- **Secrets are never rendered in the clear.** `fill --use-secret` masks the field
+  vault keyed from the OS keyring or `VIBATCHIUM_SECRETS_KEY`.
+- **Secrets are masked on screen.** `fill --use-secret` masks the field
   *in the page* (`-webkit-text-security`), applied before the value is written, so
   every path that turns the viewport into bytes — the `screenshot` verb, the 5 fps
   live-view stream, and VLM `vision_*` calls that ship the frame to a model —
   captures dots, not the value. The mask **fails closed** (no write if it can't be
   confirmed), covers password fields so a show-password toggle can't unmask, and
-  the accessibility snapshot returned by `map` / `diff_map` strips masked values so
-  the secret can't leak into the model's context as text either.
+  the accessibility snapshot returned by `map` / `diff_map` strips the values of
+  fields that still carry vb's mark.
 - **Secrets are origin-bound.** `fill --use-secret github.com:password` only writes
   into a document on that site — https, `github.com` or a subdomain, judged by the
   frame that owns the field (so an iframe can't borrow the top page's origin) —
@@ -502,10 +500,10 @@ threat model is "a credential must never reach the model, a screenshot, or a log
   the secret is resolved, so a prompt-injected agent can't type your password
   into a lookalike page. Framed login pages, about:blank frames and pages the
   agent already ran `eval` in are refused too; while the secret sits in a field,
-  `value` / `eval` are refused so it can't be read back; and the write uses the
+  `value` / `eval` are refused; and the write uses the
   field's own value setter, never focus + keyboard, so page script can't
-  redirect it. If the field is swapped mid-fill, it's cleared and the call
-  fails. The escape hatches (`--allow-cross-origin`, two daemon env vars) are
+  redirect it. If the field is swapped mid-fill, the call fails, but the new field may
+  hold the value. The escape hatches (`--allow-cross-origin`, two daemon env vars) are
   shell-only; MCP refuses them, along with vault edits and `secret totp`.
 - **Live-view is authenticated.** The WebSocket requires a per-server token and
   rejects foreign-`Origin` connections (the CSWSH class), and *driving* the page is

@@ -381,8 +381,11 @@ the URL's hash-router fragment, so a cached plan won't replay on the wrong SPA v
 
 ## Authenticated flows — secrets, TOTP, email codes
 
-Store credentials once in an encrypted vault and fill them without the value ever
-touching a command line or the model's context:
+> **An agent can still read a password that the vault filled** (known ways: the changelog for
+> 0.22.0), and the vault goes away in 0.23.0. For a login the agent must not know, let the
+> user sign in by hand: `vb login NAME --url URL`.
+
+Store credentials once in an encrypted vault and fill them from there:
 
 ```bash
 $VB secret init                                   # provision the vault key (OS keyring, or VIBATCHIUM_SECRETS_KEY for CI)
@@ -396,8 +399,7 @@ $VB wait-email-code github.com                    # poll IMAP for a one-time ema
 
 The field is masked from the first paint (mask applied *before* the write, fails
 **closed**) and the live value is stripped from `map`/`diff_map` snapshots and
-screenshots — so `--use-secret` never round-trips a credential back through a
-tool response. `vb secret list` shows entries masked; `vb secret totp <site>`
+screenshots as long as the field keeps vb's mark. `vb secret list` shows entries masked; `vb secret totp <site>`
 prints the current code (from a shell — over MCP it's operator-only, see below).
 
 **Secrets are origin-bound (0.19.4).** `--use-secret site:key` (and
@@ -470,8 +472,8 @@ the checked node through the native `value` setter, then `input`/`change` fire,
 so React-style controlled inputs keep it and page script can't redirect it by
 moving focus. The success response carries `origin` and `origin_check`
 (`site` | `origins` | `bypassed`). After the write, the field must still be the
-same connected node in a same-origin document — otherwise it's cleared and the
-call fails.
+same connected node in a same-origin document — otherwise the call fails (a
+field that replaced it may still hold the value).
 
 **Operator-only over MCP.** MCP (and a `--caps`-restricted REST shim) refuses
 `allow_cross_origin`, every vault mutation (`secret init`, `secret set` with
