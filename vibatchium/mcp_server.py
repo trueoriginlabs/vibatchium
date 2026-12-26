@@ -25,7 +25,7 @@ from mcp.server.models import InitializationOptions
 from mcp.server.stdio import stdio_server
 
 from . import __version__, updates
-from .gone import GONE
+from .gone import refusal
 from .client import call as daemon_call, daemon_is_running, spawn_daemon
 from .setup_cmd import SAY_IT_ONCE
 
@@ -316,7 +316,8 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
                      "text": _str("Text to fill."),
                      "index": _int("Fill the Nth match (0-based, document order) when the target matches several elements."),
                      "timeout_ms": _int("Timeout in ms.", 30_000)},
-      "required": ["target", "text"]},
+      # Not `text`: the library would refuse an old `use_secret` call for that, and not say why.
+      "required": ["target"]},
      "fill", None),
     ("type", "Type text key by key into an element. Use this rather than fill when the "
              "field offers suggestions as you type, such as an address box.",
@@ -1393,8 +1394,8 @@ def _attach_fs_scope(args: dict) -> dict:
 
 @server.call_tool()
 async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.Content] | types.CallToolResult:
-    if name in GONE:
-        return _err(GONE[name])
+    if why := refusal(name, arguments):
+        return _err(why)
     entry = _TOOL_BY_NAME.get(name)
     is_plugin_verb = entry is None and "." in name
     # If caps are active, refuse calls to tools outside the filter — protects

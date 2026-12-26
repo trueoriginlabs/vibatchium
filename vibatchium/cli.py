@@ -2995,14 +2995,14 @@ def secret(args):
     The vault itself was removed in 0.23.0; sign in by hand with `vb login`. The vault
     file stays where it is. This command goes away in a later version.
 
-    It prints passwords, so it works only for a person at a real terminal: not in a
-    pipe, not from an agent. Clear the screen afterwards.
+    It prints passwords, so it asks first, and refuses to run in a pipe or in an agent
+    session that vb recognizes. Clear the screen afterwards.
     """
     if args != ("show",):
         _gone(f"{GONE['secret_set']} `vb secret show` prints what the old vault holds.")
     from . import updates
     from .old_vault import VaultUnreadable, read
-    if updates.unattended() or updates.agent_session():
+    if updates.unattended() or updates.agent_session() or os.environ.get("CLAUDECODE"):
         _gone("`vb secret show` prints passwords, so it does not run in an agent session. "
               "Open a terminal of your own and run it there.")
     if not (sys.stdin.isatty() and sys.stdout.isatty()):

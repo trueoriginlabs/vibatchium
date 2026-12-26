@@ -14,8 +14,11 @@ had filled in, so the vault didn't keep its promise.
 - **Gone:** `vb secret` (except `show`, below), `vb fill --use-secret`, `vb wait-email-code`, all
   `vb goal` commands, their MCP tools and REST endpoints, the REST event stream of a goal, and the
   variables `VIBATCHIUM_SECRET_ALLOW_CROSS_ORIGIN` and `VIBATCHIUM_SECRET_ALLOW_READBACK`.
-- **An old command answers with one line** that says it is gone, and does nothing. REST answers
-  with status 410. `secrets` and `goals` in an old `--caps` list are accepted and add no tools.
+- **An old command answers with one line** that says it is gone, and does nothing. `POST
+  /v1/<command>` answers with status 410. `secrets` and `goals` in an old `--caps` list are
+  accepted and add no tools.
+- **Agent sessions that are open during the update go on working.** Their MCP server keeps
+  running the old version until you restart them.
 - **For logins, use `vb login NAME --url URL`** and sign in by hand. The agent then works in the
   signed-in profile and doesn't need the password.
 - **Your files stay.** vb doesn't delete `secrets.enc` or `goals.db` in `~/.config/vibatchium`.
@@ -26,6 +29,10 @@ had filled in, so the vault didn't keep its promise.
   later version.
 - The extra `[all]` no longer installs `pynacl` and `keyring`. If `vb secret show` says that they
   are missing, install `vibatchium[secrets]`.
+- **Docker:** to read a vault there, build the image with
+  `--build-arg EXTRAS=annotate,llm,liveview,rest,secrets` and run
+  `docker run -it -e VIBATCHIUM_SECRETS_KEY IMAGE vb secret show` with the volume that holds
+  the vault.
 
 What went with the vault: `eval`, `value` and `record` are no longer refused after a fill,
 `map` no longer blanks out filled passwords, and `route clear` no longer removes the service

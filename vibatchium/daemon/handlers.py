@@ -19,7 +19,7 @@ from .. import fspolicy
 from . import elements
 from . import freeze as _freeze
 from . import lease as _lease
-from ..gone import USE_SECRET
+from ..gone import refusal
 from ..proxy import mask_userinfo
 from .settle import INPUT_TIMEOUT_S, RequestWatch, bounded, wait_settled
 from .paths import (
@@ -2817,8 +2817,10 @@ def register_all(daemon) -> None:
     @daemon.handler("fill")
     async def _fill(d, args):
         """Clear an input and fill it with text."""
-        if args.get("use_secret"):      # never fill "" where a password was meant
-            raise ValueError(USE_SECRET)
+        if why := refusal("fill", args):    # never fill "" where a password was meant
+            raise ValueError(why)
+        if args.get("text") is None:
+            raise ValueError('fill needs `text` (an empty one, "", clears the field)')
         loc = await _resolve_action_target(d, args)
         await loc.fill(args["text"], timeout=int(args.get("timeout_ms", 30_000)))
         return {"filled": args["target"]}

@@ -44,7 +44,7 @@ import os
 import secrets
 from pathlib import Path
 
-from .gone import GONE
+from .gone import GONE, GONE_BUCKETS, refusal
 
 log = logging.getLogger("vibatchium.rest")
 
@@ -75,14 +75,14 @@ def _allowed_verbs(caps: str | None) -> set[str] | None:
     parts = {p.strip().lower() for p in caps.split(",") if p.strip()}
     if "all" in parts:
         return None
-    bad = parts - set(_CAP_BUCKETS.keys())
+    bad = parts - set(_CAP_BUCKETS.keys()) - GONE_BUCKETS
     if bad:
         raise ValueError(
             f"unknown REST caps: {sorted(bad)}. "
             f"Available: {sorted(_CAP_BUCKETS.keys())}"
         )
     allowed: set[str] = set(_ALWAYS_EXPOSED)
-    for bucket in parts:
+    for bucket in parts - GONE_BUCKETS:
         allowed |= _CAP_BUCKETS[bucket]
     return allowed
 
@@ -324,6 +324,8 @@ def build_app(*, require_auth: bool = True, token: str | None = None,
         # verbs) pass through unchanged.
         cmd, mapper = _tool_dispatch.get(verb, (verb, None))
         call_args = mapper(body) if mapper else body
+        if why := refusal(cmd, call_args):
+            raise HTTPException(status_code=410, detail=why)
         # 0.19.4: the file-access scope is set by the surface, never the
         # client. A caps-restricted shim confines caller paths like MCP does
         # (its own cwd + VIBATCHIUM_FILE_ROOTS); an unrestricted one is

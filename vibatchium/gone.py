@@ -19,6 +19,17 @@ GONE: dict[str, str] = {
 }
 USE_SECRET = "Nothing was filled. " + _SIGN_IN
 
+
+def refusal(cmd: str, args: dict | None) -> str | None:
+    """Why this call can't be passed on to a daemon, or None. The daemon may be an older one
+    that still runs and has the vault."""
+    if cmd in GONE:
+        return GONE[cmd]
+    if cmd == "fill" and args and (args.get("use_secret") or args.get("allow_cross_origin")):
+        return USE_SECRET
+    return None
+
+
 # Capability buckets that held only removed commands. A `--caps` written into an agent's
 # config long ago must not stop its MCP server from starting.
 GONE_BUCKETS = frozenset({"secrets", "goals"})

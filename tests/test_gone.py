@@ -73,12 +73,84 @@ def test_the_cli_says_so_without_calling_the_daemon(monkeypatch, args):
     assert r.output.count("\n") == 1
 
 
+# ─── while an old and a new version run side by side, just after an update ───
+
+REFS = [{"use_secret": "x.test:password"}, {"text": "a", "use_secret": "x.test:password"},
+        {"text": "a", "allow_cross_origin": True}]
+
+
+def test_a_server_that_was_started_before_the_update_goes_on_working():
+    # Up to 0.22, the MCP server and `vb serve --caps` import this on every call.
+    from vibatchium.secrets import agent_surface_violation
+    for cmd, args in (("status", {}), ("go", {"url": "https://x.test"}), ("status", None),
+                      ("fill", {"target": "#a", "text": "b"})):
+        assert agent_surface_violation(cmd, args) is None
+    # Its daemon may still have the vault: what the old check refused stays refused.
+    for args in REFS:
+        assert "Nothing was filled" in agent_surface_violation("fill", {"target": "#a", **args})
+    for cmd in SIGN_IN:
+        assert agent_surface_violation(cmd, {"site": "x"}) == GONE[cmd]
+
+
+@pytest.mark.parametrize("args", REFS)
+async def test_new_servers_send_no_vault_option_to_an_old_daemon(monkeypatch, args):
+    from fastapi.testclient import TestClient
+
+    from vibatchium import client, mcp_server, rest
+    sent = []
+
+    def call(*a, **k):
+        sent.append(a)
+        return {}
+    monkeypatch.setattr(client, "call", call)
+    monkeypatch.setattr(client, "daemon_is_running", lambda: True)
+    monkeypatch.setattr(mcp_server, "daemon_call", call)
+    monkeypatch.setattr(mcp_server, "daemon_is_running", lambda: True)
+    monkeypatch.setattr(mcp_server, "_ACTIVE_CAPS", None)
+    out = await mcp_server.call_tool("fill", {"target": "#p", **args})
+    assert out.isError and "Nothing was filled" in out.content[0].text
+    for spec in (None, "input"):
+        web = TestClient(rest.build_app(require_auth=False, caps=spec))
+        r = web.post("/v1/fill", json={"target": "#p", **args})
+        assert r.status_code == 410 and "Nothing was filled" in r.json()["detail"]
+    assert sent == []
+
+
+async def test_a_vault_fill_over_mcp_is_not_answered_with_text_is_missing():
+    # That answer comes from the MCP library and invites a retry with an empty text.
+    from mcp import types
+
+    from vibatchium import mcp_server
+    ask = types.CallToolRequest(method="tools/call", params=types.CallToolRequestParams(
+        name="fill", arguments={"target": "#p", "use_secret": "x.test:password"}))
+    out = (await mcp_server.server.request_handlers[types.CallToolRequest](ask)).root
+    assert out.isError and "vb login" in out.content[0].text
+
+
+async def test_fill_without_text_says_what_is_missing(monkeypatch):
+    d = _daemon(monkeypatch)
+    with pytest.raises(ValueError, match="fill needs `text`"):
+        await d._handlers["fill"](d, {"target": "#p"})
+
+
+@pytest.mark.parametrize("spec", ["nav,secrets", "nav,goals"])
+def test_serve_starts_with_old_caps(spec):
+    from vibatchium.rest import _allowed_verbs
+    assert _allowed_verbs(spec) == _allowed_verbs("nav")
+    assert _allowed_verbs("secrets") == {"status"}      # not "no filter"
+
+
 def test_old_caps_in_an_agents_config_still_start_the_server():
     assert caps.verb_in_caps("go", caps.resolve_caps("lean,secrets,goals"))
     only = caps.resolve_caps("secrets")          # must not turn into "no filter"
     assert only is not None and not caps.verb_in_caps("go", only)
     with pytest.raises(caps.CapsError):
         caps.resolve_caps("secretz")
+
+
+def test_the_suite_never_looks_at_the_real_vault():
+    from vibatchium import old_vault
+    assert "vbtest-vault-" in str(old_vault.VAULT_PATH)
 
 
 # ─── vb secret show ─────────────────────────────────────────────────────
@@ -136,7 +208,7 @@ def test_secret_show_prints_nothing_after_a_no(vault):
 
 
 @pytest.mark.parametrize("extra", [
-    {"CLAUDE_CODE_SESSION_ID": "1"}, {"CODEX_THREAD_ID": "1"}, {"CURSOR_AGENT": "1"},
+    {"CLAUDE_CODE_SESSION_ID": "1"}, {"CLAUDECODE": "1"}, {"CODEX_THREAD_ID": "1"}, {"CURSOR_AGENT": "1"},
     {"GEMINI_CLI": "1"}, {"CLAUDE_CODE_SESSION_ATTENDED": "0"}])
 def test_secret_show_refuses_an_agent_even_at_a_terminal(vault, extra):
     code, out = _at_a_terminal({**vault[1], **extra})

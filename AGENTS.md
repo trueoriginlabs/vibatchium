@@ -394,8 +394,9 @@ is in your context.
 **Removed in 0.23.0:** the vault (`vb secret`, `fill --use-secret`), one-time codes and
 `wait-email-code`, and all `vb goal` commands. They answer with one line that says so. The files
 `secrets.enc` and `goals.db` in `~/.config/vibatchium` stay where they are. A user who still has
-passwords in the vault can print them with `vb secret show`, in a terminal of their own: it
-refuses to run in an agent session or a pipe, and there is no MCP or REST version.
+passwords in the vault can print them with `vb secret show`, in a terminal of their own. It
+refuses to run in a pipe or in an agent session that vb recognizes, and there is no MCP or REST
+version. Don't run it for them: the passwords would end up in your context.
 
 ## Untrusted content — prompt-injection safety
 
