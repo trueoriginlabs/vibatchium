@@ -923,8 +923,7 @@ class Daemon:
                     raise
                 if cmd in self.PAGE_VERBS and await _page_lives(entry, tab.page):
                     raise _dead_frame(cmd) from exc
-                # `keys` has no log, but it does nothing before the key.
-                acted = (cmd in self.PAGE_VERBS - self.READ_VERBS and (cmd == "keys" or _had_acted(exc))
+                acted = (cmd in self.PAGE_VERBS - self.READ_VERBS and _had_acted(exc)
                          and tab.page not in entry.session.crashed)
                 gone = await self._lost(cmd, entry, name, tab, exc)
                 if acted and tab.page.is_closed():

@@ -161,8 +161,7 @@ def test_go_says_so_if_the_page_crashes_while_it_settles(site, monkeypatch):  # 
     _run(site, monkeypatch, steps)
 
 
-@pytest.mark.parametrize("cmd, args", [("click", {"target": "#x"}), ("press", {"target": "#k", "keys": "Enter"}),
-                                       ("keys", {"keys": "Enter"})])
+@pytest.mark.parametrize("cmd, args", [("click", {"target": "#x"}), ("press", {"target": "#k", "keys": "Enter"})])
 def test_a_popup_that_the_command_itself_closes_is_a_success(site, monkeypatch, cmd, args):  # noqa: F811
     """Playwright is often still in its call when the tab goes away, and gives an error."""
     async def steps(do, entry):
@@ -170,7 +169,6 @@ def test_a_popup_that_the_command_itself_closes_is_a_success(site, monkeypatch, 
         behind = entry.session.page
         for n in range(10):
             popup = await _popup(do, entry, "/closer")
-            assert (await do("focus", target="#k"))["ok"]
             out = await do(cmd, **args)
             assert out["ok"], (n, out)
             for _ in range(40):         # the answer can come before the tab is gone
@@ -228,6 +226,21 @@ def test_a_covered_button_was_not_clicked(site, monkeypatch, wait):  # noqa: F81
         out = await click
         assert out["ok"] is False and "/covered closed during 'click'" in out["error"], out
         assert await behind.evaluate("window.hit") is None
+    _run(site, monkeypatch, steps)
+
+
+@pytest.mark.parametrize("cmd, args", [("keys", {"keys": "Enter"}), ("press", {"target": "#i", "keys": "Enter"})])
+def test_a_key_is_no_success_if_the_browser_was_gone_before(site, monkeypatch, cmd, args):  # noqa: F811
+    async def steps(do, entry):
+        await do("go", path="/form")
+        real = entry.daemon._handlers[cmd]
+
+        async def too_late(daemon, args):
+            await entry.session.context.close()
+            return await real(daemon, args)
+        entry.daemon._handlers[cmd] = too_late
+        out = await do(cmd, **args)
+        assert out["ok"] is False and out.get("recovered") is True and "/form" in out["error"], out
     _run(site, monkeypatch, steps)
 
 
