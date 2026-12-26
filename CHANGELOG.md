@@ -6,6 +6,74 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+## [0.23.0] — 2026-12-26
+
+Security, and a **breaking** release: the password vault, one-time codes and goals are gone. For
+logins, sign in by hand once with `vb login NAME --url URL`; the profile now keeps that login
+when the session closes. Update if you use `vb fetch` with a proxy or with the cookies of a
+session.
+
+### BREAKING: the vault, one-time codes and goals are removed
+
+They were deprecated in 0.22.0 and 0.22.1. An agent could still read a password that the vault
+had filled in, so the vault didn't keep its promise.
+
+- **Gone:** `vb secret` (except `show`, below), `vb fill --use-secret`, `vb wait-email-code`, all
+  `vb goal` commands, their MCP tools and REST endpoints, the REST event stream of a goal, and the
+  variables `VIBATCHIUM_SECRET_ALLOW_CROSS_ORIGIN` and `VIBATCHIUM_SECRET_ALLOW_READBACK`.
+- **An old command answers with one line** that says it is gone, and does nothing. `POST
+  /v1/<command>` answers with status 410. `secrets` and `goals` in an old `--caps` list are
+  accepted and add no tools.
+- **Agent sessions that are open during the update go on working.** Their MCP server keeps
+  running the old version until you restart them.
+- **For logins, use `vb login NAME --url URL`** and sign in by hand. The agent then works in the
+  signed-in profile and doesn't need the password.
+- **Your files stay.** vb doesn't delete `secrets.enc` or `goals.db` in `~/.config/vibatchium`.
+- **To get your passwords out of the vault, run `vb secret show`** in a terminal of your own. It
+  prints them after you say yes. It refuses to run in a pipe or in an agent session that vb
+  recognizes, and it isn't available over MCP or REST. It is not a protection against a program
+  that already runs as your user: that can read the vault without vb. The command goes away in a
+  later version.
+- The extra `[all]` no longer installs `pynacl` and `keyring`. If `vb secret show` says that they
+  are missing, install `vibatchium[secrets]`.
+- **Docker:** to read a vault there, build the image with
+  `--build-arg EXTRAS=annotate,llm,liveview,rest,secrets` and run
+  `docker run -it -e VIBATCHIUM_SECRETS_KEY IMAGE vb secret show` with the volume that holds
+  the vault.
+
+What went with the vault: `eval`, `value` and `record` are no longer refused after a fill,
+`map` no longer blanks out filled passwords, and `route clear` no longer removes the service
+workers of a site that you had faked an answer for. A password typed with `vb fill` or `vb type`
+was not covered by any of this before either.
+
+### fix: a login was lost each time the session closed
+
+Many sites keep a login in a cookie without an expiry date. Chrome deletes those cookies when
+it starts again, so such a login ended with `session close`, with `vb explore --session NAME`
+(which closes the session after each call), with a restart of the daemon and when vb started a
+crashed Chrome again. vb now turns on Chrome's own setting "Continue where you left off" in its
+profiles, and Chrome keeps these cookies in the profile, with the others. The old tabs don't
+come back: vb deletes Chrome's list of them before each start. A `vb show` window also no longer
+offers to restore them after a crash.
+
+Limits:
+
+- **After a crash or a power cut, the newest cookies can be missing.** Chrome writes cookies to
+  disk about every 30 seconds. This was already so for cookies with a date.
+- **`sessionStorage` still ends with the tab,** as in any browser. A site that keeps its login
+  only there asks again. `localStorage` was kept before and still is.
+- **Not for a folder of your own** (`start --profile /some/folder`), because vb would have to
+  delete the list of your open tabs there. The same goes for a profile folder that is a link to
+  somewhere outside vb's profiles folder. Also not for `attach` and the `nodriver` backend.
+- **Not in Brave** (`start --browser-binary`): it deletes these cookies in spite of the setting.
+- **Not on macOS,** which vb doesn't support: our test for it fails there, so such logins still
+  end with the session.
+- A site can still end a login on its side at any time.
+
+Sites count on these cookies going away when the browser closes. To make sure that a login is
+gone, sign out on the site, delete the session with `vb session delete NAME`, or start it with
+`--ephemeral` in the first place.
+
 ### new: ask whether a session is still signed in
 
 Tell vb once which page needs the login, and what only a signed-in user sees there:
@@ -52,7 +120,6 @@ and shown in the message, a key in it included; vb refuses an address with a log
   `profile_delete` by default,** because these reach other agents' sessions and saved logins.
   They moved from the `session` bucket to a new one: `--caps lean,cleanup`. The CLI has them as
   before.
-
 - **Deleting a session right after `session new` no longer leaves a Chrome running** that nobody
   knows of. vb now waits until that Chrome has started and closes it.
 
@@ -75,67 +142,6 @@ a host name without a dot, such as `localhost`, or to an IPv6 address.
 If the daemon was started with `NO_PROXY` set and the address matched it, `vb fetch` and
 `vb search` skipped the proxy and showed your real address. This also applied to a proxy saved
 for the session. They no longer read proxy settings from the environment.
-
-### fix: a login was lost each time the session closed
-
-Many sites keep a login in a cookie without an expiry date. Chrome deletes those cookies when
-it starts again, so such a login ended with `session close`, with `vb explore --session NAME`
-(which closes the session after each call), with a restart of the daemon and when vb started a
-crashed Chrome again. vb now turns on Chrome's own setting "Continue where you left off" in its
-profiles, and Chrome keeps these cookies in the profile, with the others. The old tabs don't
-come back: vb deletes Chrome's list of them before each start. A `vb show` window also no longer
-offers to restore them after a crash.
-
-Limits:
-
-- **After a crash or a power cut, the newest cookies can be missing.** Chrome writes cookies to
-  disk about every 30 seconds. This was already so for cookies with a date.
-- **`sessionStorage` still ends with the tab,** as in any browser. A site that keeps its login
-  only there asks again. `localStorage` was kept before and still is.
-- **Not for a folder of your own** (`start --profile /some/folder`), because vb would have to
-  delete the list of your open tabs there. The same goes for a profile folder that is a link to
-  somewhere outside vb's profiles folder. Also not for `attach` and the `nodriver` backend.
-- **Not in Brave** (`start --browser-binary`): it deletes these cookies in spite of the setting.
-- **Not on macOS,** which vb doesn't support: our test for it fails there, so such logins still
-  end with the session.
-- A site can still end a login on its side at any time.
-
-Sites count on these cookies going away when the browser closes. To make sure that a login is
-gone, sign out on the site, delete the session with `vb session delete NAME`, or start it with
-`--ephemeral` in the first place.
-
-### BREAKING: the vault, one-time codes and goals are removed
-
-They were deprecated in 0.22.0 and 0.22.1. An agent could still read a password that the vault
-had filled in, so the vault didn't keep its promise.
-
-- **Gone:** `vb secret` (except `show`, below), `vb fill --use-secret`, `vb wait-email-code`, all
-  `vb goal` commands, their MCP tools and REST endpoints, the REST event stream of a goal, and the
-  variables `VIBATCHIUM_SECRET_ALLOW_CROSS_ORIGIN` and `VIBATCHIUM_SECRET_ALLOW_READBACK`.
-- **An old command answers with one line** that says it is gone, and does nothing. `POST
-  /v1/<command>` answers with status 410. `secrets` and `goals` in an old `--caps` list are
-  accepted and add no tools.
-- **Agent sessions that are open during the update go on working.** Their MCP server keeps
-  running the old version until you restart them.
-- **For logins, use `vb login NAME --url URL`** and sign in by hand. The agent then works in the
-  signed-in profile and doesn't need the password.
-- **Your files stay.** vb doesn't delete `secrets.enc` or `goals.db` in `~/.config/vibatchium`.
-- **To get your passwords out of the vault, run `vb secret show`** in a terminal of your own. It
-  prints them after you say yes. It refuses to run in a pipe or in an agent session that vb
-  recognizes, and it isn't available over MCP or REST. It is not a protection against a program
-  that already runs as your user: that can read the vault without vb. The command goes away in a
-  later version.
-- The extra `[all]` no longer installs `pynacl` and `keyring`. If `vb secret show` says that they
-  are missing, install `vibatchium[secrets]`.
-- **Docker:** to read a vault there, build the image with
-  `--build-arg EXTRAS=annotate,llm,liveview,rest,secrets` and run
-  `docker run -it -e VIBATCHIUM_SECRETS_KEY IMAGE vb secret show` with the volume that holds
-  the vault.
-
-What went with the vault: `eval`, `value` and `record` are no longer refused after a fill,
-`map` no longer blanks out filled passwords, and `route clear` no longer removes the service
-workers of a site that you had faked an answer for. A password typed with `vb fill` or `vb type`
-was not covered by any of this before either.
 
 ## [0.22.1] — 2026-12-26
 
