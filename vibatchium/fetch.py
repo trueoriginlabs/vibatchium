@@ -30,7 +30,8 @@ import re
 import shlex
 import socket
 import sys
-from urllib.parse import quote, urlsplit, urlunsplit
+import unicodedata
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 log = logging.getLogger("vibatchium.fetch")
 
@@ -317,7 +318,8 @@ def proxy_cfg_to_curl(cfg: dict | None) -> dict | None:
     if not server:
         return None
     # With plain `socks5` curl looks names up on this machine; the h leaves that to the proxy.
-    server = re.sub(r"^socks5://", "socks5h://", server)
+    # Chrome reads `socks` as `socks5` and leaves them to the proxy too; for curl it is socks4.
+    server = re.sub(r"^socks5?://", "socks5h://", server)
     parts = urlsplit(server if "://" in server else "http://" + server)
     user = cfg.get("username")
     if user:
@@ -375,11 +377,31 @@ def _ip_is_internal(ip: ipaddress._BaseAddress) -> bool:
     )
 
 
+# Characters without a shape of their own (Unicode's Default_Ignorable_Code_Point).
+_INVISIBLE = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
+    "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3"
+    "\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
+
+
+def _plain_host(host: str) -> str | None:
+    """`host` as curl reads it: %31 is 1, and so are the many other forms of a digit or
+    letter in Unicode; invisible characters are dropped. None if it can't be a host name.
+    For checks only. Python's idna codec alone knows no characters newer than Unicode 3.2."""
+    try:
+        text = unicodedata.normalize("NFKC", _INVISIBLE.sub("", unquote(host)))
+        return text.encode("idna").decode().lower()
+    except UnicodeError:
+        return None
+
+
 def names_this_network(host: str) -> bool:
     """`host_is_internal` without a lookup: addresses, in any spelling, and localhost. For a
     request through a proxy, which looks up the names; doing it here too would tell this
     machine's DNS which site it is."""
-    host = (host or "").rstrip(".").lower()
+    if (host := _plain_host(host or "")) is None:
+        return True
+    host = host.rstrip(".")
     if host == "localhost" or host.endswith(".localhost"):
         return True
     try:
@@ -407,10 +429,13 @@ def host_is_internal(host: str) -> bool:
     """True if ``host`` is (or resolves to) a loopback / link-local / private /
     reserved address — the SSRF-sensitive ranges, including the cloud metadata
     endpoint 169.254.169.254. An unresolvable host returns False (let the
-    request fail naturally rather than masking a DNS error as an SSRF block).
+    request fail naturally rather than masking a DNS error as an SSRF block);
+    one that can't be a host name returns True.
     """
     if not host:
         return False
+    if (host := _plain_host(host)) is None:
+        return True
     try:
         return _ip_is_internal(ipaddress.ip_address(host))   # literal IP
     except ValueError:

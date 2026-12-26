@@ -20,7 +20,8 @@ from . import elements
 from . import freeze as _freeze
 from . import lease as _lease
 from ..gone import refusal
-from ..proxy import mask_userinfo
+from ..proxy import mask_logins, mask_userinfo, site_of
+from .browser import is_crash_error
 from .settle import INPUT_TIMEOUT_S, RequestWatch, bounded, wait_settled
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, PROFILES_DIR, get_active_session_name,
@@ -124,6 +125,28 @@ def _origin_of(url) -> tuple | None:
     except ValueError:
         return None
     return (u.scheme, u.hostname, port) if u.hostname and port else None
+
+
+PROBE_WAIT_S = 2
+RESTORE_SITE_MS = 15_000
+
+
+@contextlib.asynccontextmanager
+async def _awake(entry):
+    """The session for a look at its live page, from a verb that holds `mutate_lock`.
+    Everyone who opens, closes or lists a session waits for that verb, so it doesn't wait
+    long for a busy one. No inversion: session verbs never take `mutate_lock` while they
+    hold `entry.lock`. A parked page is woken: it would never answer."""
+    try:
+        async with asyncio.timeout(PROBE_WAIT_S):
+            await entry.lock.acquire()
+    except TimeoutError:
+        raise RuntimeError("the session is busy; try again when its command is done") from None
+    try:
+        await _freeze.lift(entry)
+        yield
+    finally:
+        entry.lock.release()
 
 
 def _mask_url(url: str) -> str:
@@ -998,10 +1021,7 @@ def register_all(daemon) -> None:
             try:
                 import time as _t
                 t0 = _t.time()
-                # As in geo_info: this holds mutate_lock, so a parked session has to be
-                # woken and no call may wait forever.
-                async with entry.lock:
-                    await _freeze.lift(entry)
+                async with _awake(entry):
                     # Use a fresh page to avoid polluting the user's active page
                     page = await bounded(entry.session.context.new_page(), "new tab", 15)
                     try:
@@ -1074,18 +1094,8 @@ def register_all(daemon) -> None:
         out = {"session": sname, "configured": bool(geo),
                "timezone_id": (geo or {}).get("timezone_id")}
         if entry is not None:
-            # geo_info is a registry verb (holds only mutate_lock), but this
-            # touches the live page — take the per-session lock so we don't race
-            # a concurrent session-scoped verb on the same page. No inversion:
-            # session verbs never acquire mutate_lock while holding entry.lock.
             try:
-                async with entry.lock:
-                    # 0.18.6: thaw a parked (idle-frozen) session before probing
-                    # its live page — page.evaluate has no timeout, so on a
-                    # SIGSTOPped renderer it would hang forever holding BOTH
-                    # mutate_lock and entry.lock and wedge the whole daemon
-                    # (session_close, another registry verb, would block too).
-                    await _freeze.lift(entry)
+                async with _awake(entry):
                     live = await bounded(entry.session.page.evaluate(
                         "() => ({tz: Intl.DateTimeFormat().resolvedOptions().timeZone,"
                         " offset: new Date().getTimezoneOffset()})"), "timezone probe")
@@ -1175,13 +1185,9 @@ def register_all(daemon) -> None:
         if entry is not None:
             out["launched_gpu"] = bool(getattr(entry.session, "gpu", False))
             out["launched_gpu_node"] = getattr(entry.session, "gpu_node", None)
-            # Live renderer probe — same lock discipline as geo_info.
+            # Live renderer probe.
             try:
-                async with entry.lock:
-                    # 0.18.6: thaw first — an idle-frozen renderer would hang
-                    # this (untimed) evaluate forever under both locks. See
-                    # geo_info.
-                    await _freeze.lift(entry)
+                async with _awake(entry):
                     r = await bounded(entry.session.page.evaluate(WEBGL_PROBE), "WebGL probe")
                 out["renderer"] = r.get("renderer")
                 out["renderer_vendor"] = r.get("vendor")
@@ -3085,6 +3091,8 @@ def register_all(daemon) -> None:
         We RESTORE the original page URL afterwards unless it was about:blank
         OR the current URL is already one of the origins (in which case we
         don't navigate at all — caller is on a real page and we leave them there).
+
+        A site that can't be restored is listed in `failed` and doesn't stop the others.
         """
         import json as _json
         path = args.get("path")
@@ -3095,66 +3103,101 @@ def register_all(daemon) -> None:
             state = args.get("state") or {}
 
         s = _need_session(d)
-        await s.context.add_cookies(state.get("cookies", []))
-
         origins = state.get("origins") or []
         # Origins come from caller-supplied state: each one is navigated to.
         for origin in origins:
             fspolicy.check_nav_url(origin.get("origin"), verb="storage_restore")
+        await s.context.add_cookies(state.get("cookies", []))
+
         active, original_url = s.page, s.page.url
-        in_place = _origin_of(original_url) in {_origin_of(o.get("origin")) for o in origins} - {None}
+        here = _origin_of(original_url)
+        todo = [o for o in origins if _origin_of(o.get("origin"))
+                and (o.get("localStorage") or o.get("sessionStorage"))]
+        todo.sort(key=lambda o: _origin_of(o["origin"]) != here)       # the open page's first
+        in_place = here is not None and here in {_origin_of(o.get("origin")) for o in origins}
         wrote = {"localStorage": 0, "sessionStorage": 0}
+        failed = []
 
         async def put(page, origin, *stores):
-            """Write into `page`, but only if it is at that very site: a similar address, or
-            one that the site redirects to, must not get the login."""
+            """Write into `page`. The script itself checks that it runs at that very site: a
+            similar address, or one the page has moved on to, must not get the login."""
             for store in stores:
                 items = origin.get(store) or []
-                if items and _origin_of(page.url) == _origin_of(origin["origin"]):
-                    await bounded(page.evaluate(
-                        f"""(items) => {{
-                            for (const {{name, value}} of items) {{
-                                try {{ {store}.setItem(name, value); }} catch(e) {{}}
-                            }}
-                        }}""", items), f"{store} restore", 30)
-                    wrote[store] += len(items)
+                if not items:
+                    continue
+                n = await bounded(page.evaluate(
+                    f"""([site, items]) => {{
+                        if (location.origin !== new URL(site).origin) return null;
+                        let n = 0;
+                        for (const {{name, value}} of items) {{
+                            try {{ {store}.setItem(name, value); n++; }} catch(e) {{}}
+                        }}
+                        return n;
+                    }}""", [origin["origin"], items]), f"{store} restore", 30)
+                if n is None:
+                    raise RuntimeError(f"the page went to {site_of(page.url)}")
+                wrote[store] += n
+                if n < len(items):
+                    raise RuntimeError(f"the site took {n} of {len(items)} items for {store}")
 
-        for origin in origins:
-            url = origin.get("origin")
-            if _origin_of(url) is None or not (origin.get("localStorage") or origin.get("sessionStorage")):
-                continue
-            if not in_place:
-                await active.goto(url, wait_until="domcontentloaded")
-                await put(active, origin, "localStorage", "sessionStorage")
-            elif _origin_of(url) == _origin_of(original_url):
-                await put(active, origin, "localStorage", "sessionStorage")
-            elif origin.get("localStorage"):
-                # The caller's page stays where it is. sessionStorage belongs to a tab, so
-                # that of another site can't be put back from here.
-                s.checking_login += 1       # keeps the new tab from becoming the active one
+        async def in_own_tab(origin):
+            """The caller's page stays where it is. sessionStorage belongs to a tab, so that
+            of another site can't be put back from here."""
+            s.checking_login += 1       # keeps the new tab from becoming the active one
+            try:
+                tab = await bounded(s.context.new_page(), "new tab", 30)
+                s.check_tabs.add(tab)
                 try:
-                    tab = await bounded(s.context.new_page(), "new tab", 30)
-                    s.check_tabs.add(tab)
-                    try:
-                        await tab.goto(url, wait_until="domcontentloaded")
-                        await put(tab, origin, "localStorage")
-                    finally:
-                        with contextlib.suppress(Exception):
-                            await bounded(tab.close(), "closing the tab")
-                        s.check_tabs.discard(tab)
+                    await tab.goto(origin["origin"], wait_until="domcontentloaded",
+                                   timeout=RESTORE_SITE_MS)
+                    await put(tab, origin, "localStorage")
                 finally:
-                    s.checking_login -= 1
-        # Restore caller's original URL if it was meaningful
-        if origins and not in_place and original_url and original_url not in ("about:blank", ""):
-            await active.goto(original_url, wait_until="domcontentloaded")
-            _invalidate_snapshot(d)
-        return {
+                    with contextlib.suppress(Exception):
+                        await bounded(tab.close(), "closing the tab")
+                    s.check_tabs.discard(tab)
+            finally:
+                s.checking_login -= 1
+
+        for origin in todo:
+            own_tab = in_place and _origin_of(origin["origin"]) != here
+            try:
+                if not in_place:
+                    await active.goto(origin["origin"], wait_until="domcontentloaded",
+                                      timeout=RESTORE_SITE_MS)
+                if not own_tab:
+                    await put(active, origin, "localStorage", "sessionStorage")
+                elif origin.get("localStorage"):
+                    await in_own_tab(origin)
+            except Exception as exc:  # noqa: BLE001 — the other sites are still to come
+                if not own_tab and is_crash_error(exc):
+                    raise               # the session's own page is gone: the dispatcher heals it
+                failed.append({"origin": mask_logins(origin["origin"]),
+                               "error": mask_logins(str(exc).partition("\n")[0])})
+        out = {
             "cookies": len(state.get("cookies", [])),
             "origins": len(origins),
             "localStorage_items": wrote["localStorage"],
             "sessionStorage_items": wrote["sessionStorage"],
             "in_place": in_place,
         }
+        # Restore caller's original URL if it was meaningful
+        if origins and not in_place and original_url and original_url not in ("about:blank", ""):
+            _invalidate_snapshot(d)
+            try:
+                await active.goto(original_url, wait_until="domcontentloaded")
+            except Exception as exc:  # noqa: BLE001 — what was restored stays restored
+                if is_crash_error(exc):
+                    raise
+                out["page_error"] = "the page from before did not load again: " + mask_logins(
+                    str(exc).partition("\n")[0])
+        if failed:
+            out["failed"] = failed
+            if len(failed) == len(todo) and not any(wrote.values()):
+                raise RuntimeError(
+                    "none of the saved sites could be restored"
+                    + (", only the cookies" if out["cookies"] else "") + ": "
+                    + "; ".join(f"{f['origin']}: {f['error']}" for f in failed))
+        return out
 
     @daemon.handler("cookies")
     async def _cookies(d, args):

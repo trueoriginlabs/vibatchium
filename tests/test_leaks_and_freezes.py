@@ -116,17 +116,27 @@ async def test_a_stuck_page_does_not_block_a_state_check_for_good(daemon, quick,
 
 
 class _Tab:
-    """A tab that notes what is written into which site."""
+    """A tab that notes what is written into which site. `moves` maps an address to where it
+    leads, or to an error. `leaves_for`: where the page goes just before a script runs."""
+    leaves_for = None
 
     def __init__(self, wrote, url="about:blank", moves=None):
         self.wrote, self.url, self.moves = wrote, url, moves or {}
 
     async def goto(self, url, **kw):
-        self.url = self.moves.get(url, url)
+        to = self.moves.get(url, url)
+        if isinstance(to, Exception):
+            raise to
+        self.url = to
 
-    async def evaluate(self, js, items):
+    async def evaluate(self, js, arg):
+        self.url = self.leaves_for or self.url
+        site, items = arg if len(arg) == 2 and isinstance(arg[0], str) else (None, arg)
+        if site and "location.origin" in js and handlers._origin_of(site) != handlers._origin_of(self.url):
+            return None
         store = "sessionStorage" if "sessionStorage" in js else "localStorage"
         self.wrote += [(self.url, store, i["name"]) for i in items]
+        return len(items)
 
     async def close(self):
         pass
@@ -164,7 +174,80 @@ async def test_a_saved_login_is_not_written_into_a_site_with_a_similar_address(d
 async def test_a_saved_login_is_not_written_where_the_site_redirects_to(daemon):
     wrote = _browse(daemon, "about:blank", {"https://site.com": "https://other.net/"})
     out = await daemon.do("storage_restore", state=_saved("https://site.com"))
-    assert wrote == [] and out["result"]["localStorage_items"] == 0
+    assert wrote == [] and out["ok"] is False and "went to https://other.net" in out["error"]
+
+
+async def test_a_saved_login_is_not_written_if_the_page_leaves_in_between(daemon):
+    wrote = _browse(daemon, "https://site.com/")
+    daemon.entry.session.page.leaves_for = "https://other.net/"
+    out = await daemon.do("storage_restore", state=_saved("https://site.com"))
+    assert wrote == [] and out["ok"] is False
+
+
+@pytest.mark.parametrize("open_page", ["https://a.test/page", "about:blank"])
+async def test_a_site_that_does_not_load_does_not_stop_the_others(daemon, open_page):
+    dead = "http://localhost:3000"
+    wrote = _browse(daemon, open_page, {dead: RuntimeError(f"net::ERR_CONNECTION_REFUSED at {dead}/\nCall log:")})
+    out = await daemon.do("storage_restore", state=_saved(dead, "https://a.test", "https://b.test"))
+    assert out["ok"], out
+    assert {"key1", "tab1", "key2"} <= {name for *_, name in wrote}
+    assert out["result"]["failed"] == [
+        {"origin": dead, "error": f"net::ERR_CONNECTION_REFUSED at {dead}/"}]
+
+
+async def test_a_restore_fails_if_no_site_could_be_restored_or_the_file_is_bad(daemon):
+    dead, added = "http://localhost:3000", []
+    _browse(daemon, "https://a.test/", {dead: RuntimeError("net::ERR_CONNECTION_REFUSED")})
+
+    async def add_cookies(cookies):
+        added.extend(cookies)
+    daemon.entry.session.context.add_cookies = add_cookies
+    state = {"cookies": [{"name": "sid"}], **_saved("chrome://settings")}
+    out = await daemon.do("storage_restore", state=state)
+    assert out["ok"] is False and added == []
+    out = await daemon.do("storage_restore", state={**state, **_saved(dead)})
+    assert out["ok"] is False and dead in out["error"] and "only the cookies" in out["error"]
+    assert added == [{"name": "sid"}]
+
+
+def test_a_restore_in_chrome_counts_what_was_written(tmp_path):
+    """Default ports, a full store and a dead address, against the real thing."""
+    import http.server
+    import threading
+
+    from vibatchium.client import call
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<p>hi")
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    one, two = (f"http://{h}:{srv.server_port}" for h in ("127.0.0.1", "localhost"))
+    state = {"origins": [
+        {"origin": "http://127.0.0.1:1", "localStorage": [{"name": "a", "value": "b"}]},
+        {"origin": two + "/", "localStorage": [{"name": "k", "value": "two"}]},
+        {"origin": one, "localStorage": [{"name": "k", "value": "one"}, {"name": "big", "value": "x" * 6_000_000}]}]}
+    name = "vbtest-restore"
+    call("start", {"ephemeral": True, "headless": True}, session=name)
+    try:
+        call("go", {"url": one + "/page", "wait_for_render": False}, session=name)
+        out = call("storage_restore", {"state": state}, session=name)
+        assert out["localStorage_items"] == 2 and out["in_place"] is True
+        assert {f["origin"]: f["error"].removeprefix("Page.goto: ").split(" at ")[0] for f in out["failed"]} == {
+            "http://127.0.0.1:1": "net::ERR_UNSAFE_PORT", one: "the site took 1 of 2 items for localStorage"}
+        assert call("url", {}, session=name)["url"] == one + "/page"
+        for url, value in ((one, "one"), (two, "two")):
+            call("go", {"url": url, "wait_for_render": False}, session=name)
+            assert call("eval", {"expr": "localStorage.k"}, session=name)["value"] == value
+    finally:
+        call("session_close", {"name": name})
+        srv.shutdown()
 
 
 async def test_the_other_sites_are_restored_too_and_the_open_page_stays(daemon):
@@ -185,6 +268,8 @@ async def test_the_other_sites_are_restored_too_and_the_open_page_stays(daemon):
 def test_names_are_looked_up_by_the_proxy():
     out = fetch.proxy_cfg_to_curl(proxy.parse("socks5://al:pw@p.test:1080"))
     assert out["https"] == "socks5h://al:pw@p.test:1080"
+    # Chrome reads `socks` as `socks5`; curl on its own would take it for socks4.
+    assert fetch.proxy_cfg_to_curl(proxy.parse("socks://p.test:1080"))["https"] == "socks5h://p.test:1080"
     assert fetch.proxy_cfg_to_curl(proxy.parse("http://p.test:80"))["https"] == "http://p.test:80"
 
 
@@ -209,7 +294,7 @@ def curl(monkeypatch):
 
     def lookup(host, *a, **k):
         seen.looked_up.append(host)
-        return [(2, 1, 6, "", ("93.184.216.34", 0))]
+        return [(2, 1, 6, "", ("127.0.0.1" if host == "localhost" else "93.184.216.34", 0))]
     monkeypatch.setattr(fetch, "load_curl_cffi", lambda verb: types.SimpleNamespace(AsyncSession=Session))
     monkeypatch.setattr(socket, "getaddrinfo", lookup)
     return seen
@@ -235,6 +320,32 @@ async def test_with_a_proxy_internal_addresses_are_still_refused(daemon, curl, h
     out = await daemon.do("fetch", url=f"http://{host}/", cookies=False, user_agent="x", proxy="http://p.test:80")
     assert out["ok"] is False and "SSRF guard" in out["error"]
     assert curl.asked == []
+
+
+# Each of these reaches this machine with curl.
+SPELLINGS = ["%31%32%37.0.0.1", "１２７.0.0.1", "127。0。0。1", "ⓛocalhost", "local\u00adhost",
+             "\U0001fbf1\U0001fbf2\U0001fbf7.0.0.1", "\U0001f13bocalhost", "local\u2064host",
+             "local\U000e0100host", "%EF%BC%91%EF%BC%92%EF%BC%97.0.0.1"]
+
+
+@pytest.mark.parametrize("host", SPELLINGS)
+@pytest.mark.parametrize("args", [
+    {"url": "http://%s/", "proxy": "http://p.test:80"}, {"url": "http://%s/"},
+    {"url": "http://x.test/", "proxy": "http://%s:80"}])
+async def test_other_spellings_of_internal_addresses_are_refused(daemon, curl, host, args):
+    args = {k: v.replace("%s", host) for k, v in args.items()}
+    out = await daemon.do("fetch", cookies=False, user_agent="x", **args)
+    assert out["ok"] is False and "SSRF guard" in out["error"]
+    assert curl.asked == []
+
+
+@pytest.mark.parametrize("host", ["münchen.de", "例え.jp", "\U0001f600.example", "_dmarc.x.test", "x.test.",
+                                  "[2606:4700::1111]", "93.184.216.34", "xn--mnchen-3ya.de"])
+async def test_other_names_pass_and_are_asked_for_as_given(daemon, curl, host):
+    for proxied in ({}, {"proxy": "http://p.test:80"}):
+        out = await daemon.do("fetch", url=f"http://{host}/", cookies=False, user_agent="x", **proxied)
+        assert out["ok"], out
+    assert [url for url, _ in curl.asked] == [f"http://{host}/"] * 2
 
 
 @pytest.mark.parametrize("url, user", [
@@ -276,6 +387,31 @@ async def test_proxy_info_wakes_a_parked_session_and_does_not_block_others(daemo
     assert lifted == [True] and not daemon.registry.mutate_lock.locked()
 
 
+@pytest.mark.parametrize("verb, key", [
+    ("proxy_info", "exit_ip_error"), ("geo_info", "browser_probe_error"), ("gpu_info", "renderer_probe_error")])
+async def test_a_busy_session_does_not_hold_up_the_others(daemon, monkeypatch, verb, key):
+    monkeypatch.setattr(handlers, "PROBE_WAIT_S", 0.1, raising=False)
+    monkeypatch.setattr(daemon.registry, "_warm_tasks", {})
+    done = asyncio.Event()
+
+    async def long_command(*_a, **_k):
+        await done.wait()
+        return {}
+    daemon.entry.session.context.storage_state = long_command
+    busy = asyncio.ensure_future(daemon.do("storage_export"))
+    await asyncio.sleep(0.05)
+    assert daemon.entry.lock.locked()
+    asked = asyncio.ensure_future(daemon.do(verb))
+    await asyncio.sleep(0.01)
+    try:
+        assert (await asyncio.wait_for(daemon.do("session_list"), 1))["ok"]
+        assert "busy" in (await asyncio.wait_for(asked, 1))["result"][key]
+        assert daemon.entry.lock.locked()           # still the other command's
+    finally:
+        done.set()
+    assert (await busy)["ok"] and not daemon.entry.lock.locked()
+
+
 @pytest.mark.parametrize("args", [
     {"url": "https://slow.test/"}, {"url": "https://x.test/", "proxy": "http://slow.test:80"}])
 async def test_a_slow_name_lookup_does_not_stop_the_daemon(daemon, curl, monkeypatch, args):
@@ -301,6 +437,21 @@ async def test_a_slow_name_lookup_does_not_stop_the_daemon(daemon, curl, monkeyp
 
 
 # ─── attach ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("mode, killed", [("attach", 0), ("launch", 1)])
+async def test_a_stuck_close_after_attach_kills_no_other_chrome(daemon, monkeypatch, mode, killed):
+    from vibatchium import login
+    from vibatchium.daemon import backends
+    kills = []
+
+    async def stuck(session):
+        raise TimeoutError
+    monkeypatch.setattr(backends, "close", stuck)
+    monkeypatch.setattr(login, "_kill_singleton_owner", lambda p: kills.append(p))
+    daemon.entry.session.mode = mode
+    await daemon.registry.close("t")
+    assert len(kills) == killed
 
 
 async def test_after_attach_the_users_own_chrome_runs_on_and_answers_its_own_dialogs():

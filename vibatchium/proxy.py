@@ -110,7 +110,7 @@ def _login(parsed) -> tuple[str | None, str | None]:
 
 
 def _generic(url: str, parsed) -> dict:
-    """http://, https://, socks5:// — pass through unchanged."""
+    """http://, https://, socks5:// (or socks://, the same) — pass through unchanged."""
     if not parsed.hostname:
         raise ProxyParseError(_BAD_HOST)
     if any(c.isspace() for c in parsed.hostname):

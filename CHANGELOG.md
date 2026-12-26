@@ -16,18 +16,28 @@ deleted that folder, logins included. vb now refuses that. The error names the p
 - **`vb storage export --path` left the file readable for other users of the machine.** It holds
   all logins of the session. The file is now for its owner only (0600). Check older export files.
 - **`vb storage restore` could write a saved login into another site.** It took an open page at
-  `https://site.com.evil.net` for `https://site.com`. It now compares scheme, host and port, and
-  writes nothing if the site redirects to another address.
+  `https://site.com.evil.net` for `https://site.com`. It now compares scheme, host and port at the
+  moment of writing, and writes nothing if the page is at another address by then.
 - With a page of one saved site open, only that site was restored, although the answer counted
   them all. The others are now restored too, in a tab of their own. Limit: `sessionStorage` belongs
-  to a tab, so only that of the open page comes back. The answer counts what was written.
+  to a tab, so only that of the open page comes back. The answer counts the items the sites took.
+- A saved site that didn't load ended the command, and the sites after it were not restored. Each
+  site now has 15 seconds to load, and `failed` in the answer names those that could not be
+  restored in full, with the reason. If that is all of them and nothing was written, the command
+  fails. The addresses in the file are checked before the first cookie is set.
 
 ### security: with a proxy, `vb fetch` and `vb search` still looked names up themselves
 
 This told the machine's own DNS server which sites you visit. With a `socks5` proxy, the proxy
 now does the lookup, and with any proxy the check for internal addresses looks nothing up. Limit:
 with a proxy, that check sees only addresses and `localhost`, not a name that leads to an internal
-address. The name of the proxy itself is still looked up here.
+address. The name of the proxy given with `--proxy` is still looked up here. A proxy written as
+`socks://` now means `socks5` in `fetch` too, as it does in Chrome; before, it was `socks4`.
+
+### security: `vb fetch` took other spellings of internal addresses
+
+`http://%31%32%37.0.0.1`, or digits and letters from other parts of Unicode, passed the check and
+reached this machine. The check now reads a host name the way the request does.
 
 ### fix: a proxy login with `%2F` or other escaped characters didn't work
 
@@ -38,7 +48,9 @@ in it, write it as `%25`.**
 ### fix: commands that could block a session or the whole daemon
 
 - `proxy info` on a parked session, and a slow DNS server during `fetch` or `search`, stopped other
-  sessions too. They now have a time limit.
+  sessions too. The page calls and the lookup now have a time limit.
+- `geo info` and `gpu info` waited for a busy session, and opening, closing or listing the others
+  waited with them. These two and `proxy info` now wait 2 seconds, then say that it is busy.
 - `storage export`, `checkpoint save` and `is` waited for a stuck page without a limit.
 - Thousands of blank lines or spaces in a page made the text scan and `extract` very slow.
 - A command larger than 64 KB, such as a long text for `fill`, was dropped without an answer. The
@@ -47,7 +59,8 @@ in it, write it as `%25`.**
 ### fix: after `attach`, vb kept answering the dialogs of your own Chrome
 
 It stayed connected when the session was closed, and dismissed questions such as "Leave site?".
-Closing the session now disconnects. Your Chrome and its tabs stay open.
+Closing the session now disconnects. Your Chrome and its tabs stay open. And if that hangs, vb no
+longer ends another Chrome that uses the profile of the same name, such as a `vb login` window.
 
 ### fix: `vb login --signed-in` took mistyped addresses
 

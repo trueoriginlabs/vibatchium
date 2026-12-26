@@ -1278,7 +1278,9 @@ class SessionRegistry:
             # later, unrelated run. Log-and-move-on was how orphans accumulated.
             # `_kill_singleton_owner` never signals a pid it cannot confirm is
             # Chrome from /proc, so a recycled pid is never at risk.
-            if entry.profile_dir is not None:
+            # After `attach` the browser is the user's, and whoever holds the profile of
+            # this name is another one, such as an open `vb login` window.
+            if entry.profile_dir is not None and entry.session.mode == "launch":
                 try:
                     from ..login import _kill_singleton_owner
                     if _kill_singleton_owner(entry.profile_dir):
