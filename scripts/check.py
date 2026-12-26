@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""The checks every change and every release goes through, the same here and on GitHub.
+
+    python scripts/check.py                   # lint, versions, changelog, skill text (seconds)
+    python scripts/check.py --release 0.23.0  # may this commit go out as 0.23.0? (needs `gh`)
+    python scripts/check.py --notes 0.23.0    # that version's changelog, for the release page
+
+The tests are not run here: they start Chrome and take long. GitHub runs them on every pull
+request, and `--release` refuses a commit on which they aren't green.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+GITHUB = "trueoriginlabs/vibatchium"
+NOT_REQUIRED = {"pytest-macos"}     # a probe that has never been green
+LINUX_JOBS = 5                      # lint and four Python versions
+
+
+def run(*cmd: str) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, cwd=REPO, capture_output=True, text=True)
+
+
+def number(version: str) -> tuple[int, ...]:
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise SystemExit(f"not a version like 0.23.0: {version!r}")
+    return tuple(int(n) for n in version.split("."))
+
+
+def versions(repo: Path = REPO) -> dict[str, str]:
+    """Every place that names the version. The first one is what gets built."""
+    init = (repo / "vibatchium/__init__.py").read_text()
+    server = json.loads((repo / "server.json").read_text())
+    released = re.search(r"^## \[(\d[^\]]*)\] — \d{4}-\d\d-\d\d$",
+                         (repo / "CHANGELOG.md").read_text(), re.M)
+    return {
+        "vibatchium/__init__.py": re.search(r'^__version__ = "([^"]+)"', init, re.M)[1],
+        "plugin.json": json.loads((repo / ".claude-plugin/plugin.json").read_text())["version"],
+        "server.json": server["version"],
+        "server.json, package": server["packages"][0]["version"],
+        "CHANGELOG.md, newest dated section": released[1] if released else "none",
+    }
+
+
+def section(changelog: str, name: str) -> str:
+    """The text below `## [name]`, up to the next version."""
+    found = re.search(rf"^## \[{re.escape(name)}\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog, re.M | re.S)
+    return found[1].strip() if found else ""
+
+
+def basic() -> list[str]:
+    bad = []
+    lint = run(sys.executable, "-m", "ruff", "check", "vibatchium/", "tests/", "scripts/")
+    if lint.returncode:
+        bad.append("lint:\n" + lint.stdout + lint.stderr)
+    skill = run(sys.executable, "scripts/sync_skill.py", "--check")
+    if skill.returncode:
+        bad.append("skill text:\n" + skill.stderr)
+    found = versions()
+    if len(set(found.values())) > 1:
+        bad.append("versions differ:\n" + "\n".join(f"  {v}  {k}" for k, v in found.items()))
+    return bad
+
+
+def tests_green(commit: str) -> str | None:
+    """None if one run of the tests on this very commit passed, else what is wrong."""
+    listed = run("gh", "run", "list", "-R", GITHUB, "--workflow", "tests", "--commit", commit,
+                 "--json", "databaseId")
+    if listed.returncode:
+        return "can't ask GitHub about the tests: " + listed.stderr.strip()
+    seen = []
+    for one in json.loads(listed.stdout):
+        view = run("gh", "run", "view", str(one["databaseId"]), "-R", GITHUB, "--json", "jobs")
+        if view.returncode:
+            return "can't ask GitHub about the tests: " + view.stderr.strip()
+        jobs = {j["name"]: j["conclusion"] or "running" for j in json.loads(view.stdout)["jobs"]
+                if j["name"] not in NOT_REQUIRED}
+        if len(jobs) >= LINUX_JOBS and set(jobs.values()) == {"success"}:
+            return None
+        seen.append(", ".join(f"{name}: {how}" for name, how in jobs.items()))
+    return f"tests are not green on {commit[:7]}: " + (" | ".join(seen) or "no run")
+
+
+def release(version: str) -> list[str]:
+    bad = []
+    commit = run("git", "rev-parse", "HEAD").stdout.strip()
+    if run("git", "status", "--porcelain").stdout.strip():
+        bad.append("there are unsaved changes")
+    if versions()["vibatchium/__init__.py"] != version:
+        bad.append(f"the code is {versions()['vibatchium/__init__.py']}, not {version}")
+    changelog = (REPO / "CHANGELOG.md").read_text()
+    if not section(changelog, version):
+        bad.append(f"no changelog for {version}")
+    if section(changelog, "Unreleased"):
+        bad.append("the changelog still has entries under [Unreleased]")
+    tags = [t[1:] for t in run("git", "tag", "--list", "v*").stdout.split()
+            if re.fullmatch(r"v\d+\.\d+\.\d+", t) and t != f"v{version}"]
+    if not tags:
+        bad.append("no earlier tags here: fetch them first")
+    elif number(version) <= max(map(number, tags)):
+        bad.append(f"{version} isn't newer than {max(tags, key=number)}")
+    if problem := tests_green(commit):
+        bad.append(problem)
+    return bad
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--release", metavar="VERSION")
+    ap.add_argument("--notes", metavar="VERSION")
+    args = ap.parse_args(argv)
+    if args.notes:
+        text = section((REPO / "CHANGELOG.md").read_text(), args.notes)
+        print(text or f"no changelog for {args.notes}", file=sys.stdout if text else sys.stderr)
+        return 0 if text else 1
+    bad = basic()
+    if args.release:
+        number(args.release)
+        bad += release(args.release)
+    for problem in bad:
+        print("✗", problem, file=sys.stderr)
+    if not bad:
+        print("✓ all checks passed")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

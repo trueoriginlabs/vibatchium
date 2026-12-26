@@ -5,11 +5,32 @@ on:
     tags:
       - "v*"
 
+# Only the jobs that need more get it: the others run other people's code (pip install),
+# which must not be able to ask PyPI for an upload token.
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
+  # A tag alone releases nothing. The commit must be on master, all Linux tests must be green
+  # on this very commit, and version and changelog must agree. See scripts/check.py.
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with: { python-version: "3.12" }
+      - run: pip install ruff
+      - name: The commit is on master
+        run: git merge-base --is-ancestor HEAD origin/master
+      - name: Checks and green tests on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/check.py --release "${GITHUB_REF_NAME#v}"
+
   # 0.9.0: stealth gate — a tagged release must NOT ship if the Runtime.enable
   # leak / stealth posture has regressed. Runs the same probes as CI but blocks
   # the build/publish, not just a PR.
@@ -19,8 +40,8 @@ jobs:
   stealth-gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with: { python-version: "3.12" }
       - name: Install system deps (Xvfb + Chrome runtime)
         run: |
@@ -47,10 +68,10 @@ jobs:
             -v --tb=short --timeout=180
 
   build:
-    needs: stealth-gate
+    needs: [gate, stealth-gate]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9  # v9.0.0
@@ -58,35 +79,25 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
 
-      - name: Verify tag matches package version
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          # The version is dynamic — hatch reads it from vibatchium/__init__.py
-          # ([tool.hatch.version]), so that file is the source of truth, NOT a
-          # static `version = "..."` line in pyproject (which no longer exists;
-          # grepping for it returned empty and failed every tagged build).
-          pyver=$(grep -E '^__version__' vibatchium/__init__.py | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
-          if [ "$tag" != "$pyver" ]; then
-            echo "::error::Git tag v$tag does not match vibatchium/__init__.py __version__ $pyver"
-            exit 1
-          fi
-
       - name: Build sdist + wheel
         run: uv build
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dist
           path: dist/
 
+  # The environment holds the upload back for 30 minutes, so that a release can still be
+  # stopped: gh run cancel <id>
   pypi:
     needs: build
     runs-on: ubuntu-latest
+    environment: pypi
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: dist
           path: dist/
@@ -98,8 +109,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: dist
           path: dist/
@@ -107,7 +118,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          python3 scripts/check.py --notes "${GITHUB_REF_NAME#v}" > /tmp/notes.md
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
-            --generate-notes \
+            --notes-file /tmp/notes.md \
             dist/*
