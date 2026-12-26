@@ -42,7 +42,7 @@ from patchright.async_api import Playwright, async_playwright
 from . import driver_guard as _driver_guard
 from . import lease as _lease
 from ..proxy import site_of
-from .browser import BrowserSession, attach_session
+from .browser import BrowserSession, arm_downloads, attach_session
 from .paths import (
     DEFAULT_SESSION_NAME,
     PROFILES_DIR,
@@ -1133,6 +1133,8 @@ class SessionRegistry:
                 f"re-start it")
         sess.flags = getattr(sess, "flags", {}) if hasattr(sess, "flags") else {}
         sess.file_chooser = old.file_chooser
+        if getattr(old, "downloads_armed", False):
+            arm_downloads(sess)
         entry.session = sess
         # A `mouse down` held on the dead browser is not held on the new one:
         # drop the flag, or ambient would refuse to move for the session's life.

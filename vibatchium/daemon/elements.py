@@ -43,6 +43,7 @@ class Snapshot:
     url: str
     raw_yaml: str  # playwright's raw output, with [ref=eN] markers
     refs: list[str] = field(default_factory=list)  # ['e1', 'e2', ...] in document order
+    page: object = field(default=None, repr=False, compare=False)   # the tab it was taken in
 
     def text(self, indent: bool = True) -> str:
         """Render in Vibium-friendly form (`@eN` notation).
@@ -59,21 +60,28 @@ class Snapshot:
         return {"url": self.url, "yaml": self.text(indent=True), "refs": self.refs}
 
 
+def _tab_of(surface):
+    return getattr(surface, "page", surface)    # a frame knows its page
+
+
 async def take_snapshot(page, depth: int | None = None) -> Snapshot:
     # A Frame has no aria_snapshot of its own; its <body> locator does.
     surface = page if hasattr(page, "aria_snapshot") else page.locator("body")
     raw = await surface.aria_snapshot(mode="ai", depth=depth)
     refs = REF_RE.findall(raw)
-    return Snapshot(url=page.url, raw_yaml=raw, refs=refs)
+    return Snapshot(url=page.url, raw_yaml=raw, refs=refs, page=_tab_of(page))
 
 
 def resolve(page, snap: Snapshot | None, ref: str):
     """Return a Playwright Locator for an `@eN`/`eN`/`[ref=eN]` reference.
 
-    The snapshot arg is kept for API symmetry but isn't strictly required —
-    Playwright's `aria-ref=` selector engine resolves against the page's
-    current accessibility tree directly.
+    Playwright's `aria-ref=` selector engine resolves against the page's current
+    accessibility tree directly, and each tab counts its refs from e1. So a ref of
+    another tab would name some other element here.
     """
+    if snap is not None and snap.page is not None and snap.page is not _tab_of(page):
+        raise RuntimeError(f"ref {ref!r} is from another tab than the active one. "
+                           f"Run `map_compact` (`vb map`) for fresh refs.")
     canonical = _normalize_ref(ref)
     return page.locator(f"aria-ref={canonical}")
 
@@ -274,8 +282,9 @@ def diff(prev: Snapshot | None, new: Snapshot) -> str:
     """Unified diff of two snapshots' YAML text.
 
     Format: standard `+`/`-` line markers. Empty string if identical.
+    Next to a snapshot of another tab, everything is new.
     """
-    prev_text = _to_vibium(prev.raw_yaml).splitlines() if prev else []
+    prev_text = _to_vibium(prev.raw_yaml).splitlines() if prev and prev.page is new.page else []
     new_text = _to_vibium(new.raw_yaml).splitlines()
     out_lines = []
     for line in difflib.unified_diff(prev_text, new_text, lineterm="", n=2):

@@ -302,6 +302,7 @@ class BrowserSession:
     # armed (daemon/file_chooser.py).
     file_chooser: dict = field(default_factory=_file_chooser.new_state)
     downloads: list = field(default_factory=list)
+    downloads_armed: bool = False
     network: dict = field(default_factory=lambda: {"capturing": False, "events": [], "max": 500})
     # 0.8.0 (Vibium lesson): browser console + log capture via a CDP session.
     # Patchright suppresses page.on('console')/('pageerror') for stealth (the
@@ -332,13 +333,38 @@ class BrowserSession:
     def target(self):
         """Return the active page-or-frame for verbs that should respect a
         currently-switched frame."""
-        return self.frame_ref if self.frame_ref is not None else self.page
+        frame = self.frame_ref
+        if frame is None or getattr(frame, "page", self.page) is not self.page:
+            return self.page        # none chosen, or it is in another tab
+        return frame
 
 
 def _live_tabs(session: BrowserSession) -> list:
     """The open tabs, without those of a sign-in check."""
     return [p for p in session.context.pages
             if not p.is_closed() and p not in session.check_tabs]
+
+
+def _other_tab_active(session: BrowserSession, closed) -> bool:
+    return session.page is not closed and not session.page.is_closed()
+
+
+def arm_downloads(session: BrowserSession) -> None:
+    """Record the downloads of all tabs, open ones and new ones. Idempotent."""
+    if session.downloads_armed:
+        return
+    session.downloads_armed = True
+
+    def on_download(dl):
+        session.downloads.append({"index": len(session.downloads), "url": dl.url,
+                                  "suggested_filename": dl.suggested_filename, "download": dl})
+
+    def watch(page):
+        page.on("download", on_download)
+
+    session.context.on("page", watch)
+    for p in session.context.pages:
+        watch(p)
 
 
 def _wire_page_tracking(session: BrowserSession) -> None:
@@ -362,6 +388,8 @@ def _wire_page_tracking(session: BrowserSession) -> None:
         log.info("new page opened — switched session.page to %s", page.url or "(blank)")
 
         def on_close(_):
+            if _other_tab_active(session, page):
+                return
             try:
                 live = _live_tabs(session)
                 if live:
@@ -378,8 +406,10 @@ def _wire_page_tracking(session: BrowserSession) -> None:
     session.context.on("page", on_new_page)
     # Hook close on existing pages too
     for p in session.context.pages:
-        def make_handler():
+        def make_handler(p=p):
             def on_close(_):
+                if _other_tab_active(session, p):
+                    return
                 try:
                     live = _live_tabs(session)
                     if live:

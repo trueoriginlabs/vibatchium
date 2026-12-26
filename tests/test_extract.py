@@ -6,6 +6,8 @@ markdown TEXT (never base64) with boilerplate stripped.
 """
 from __future__ import annotations
 
+import pytest
+
 from vibatchium.extract import html_to_markdown
 from vibatchium.client import call
 
@@ -251,3 +253,31 @@ def test_screenshot_short_page_no_height_signal(tmp_path):
     out = str(tmp_path / "s.png")
     r = call("screenshot", {"full_page": True, "path": out})
     assert "height_truncated" not in r and r.get("path") == out
+
+
+# ─── PURE: boxes don't run into each other ──────────────────────────────
+
+
+@pytest.mark.parametrize("html, md", [
+    ("<div>$19</div><div>99 reviews</div>", "$19\n99 reviews"),
+    ("<div><div><div>$19</div></div></div>\n<div>\n <div>99 reviews</div></div>", "$19\n99 reviews"),
+    ("<dl><dt>Price</dt><dd>$19</dd><dt>Size</dt><dd>9</dd></dl>", "Price\n$19\nSize\n9"),
+    ("<details><summary>More</summary>text</details>after", "More\ntext\nafter"),
+    ("<main>a</main><address>b</address><fieldset>c</fieldset>d", "a\nb\nc\nd"),
+    ("<figure><img alt=x src=/x.png><figcaption>cap</figcaption></figure>", "![x](/x.png)\ncap"),
+    # The marker of a list item, heading or cell keeps its text on the line.
+    ("<ul><li><div>one</div></li><li><div>two</div><div>more</div></li></ul>", "- one\n- two\nmore"),
+    ("<h2><div>Title</div></h2><div>x</div>", "## Title\n\nx"),
+    ("<table><tr><td><div>a</div><div>b</div></td><td><div>c</div></td></tr></table>", "| a b | c"),
+    # A card that is one link stays one link on one line.
+    ("<a href=/p><div>Shoe</div><div>$19</div></a><a href=/q><div>Hat</div></a>",
+     "[Shoe $19](/p)\n[Hat](/q)"),
+    ("<div><b>19</b></div><div><b>20</b></div>", "**19**\n**20**"),
+    ("<p>one <span>two</span> three</p>", "one two three"),
+])
+def test_boxes_start_on_a_line_of_their_own(html, md):
+    assert html_to_markdown(html) == md
+
+
+def test_a_box_inside_a_code_block_changes_nothing():
+    assert html_to_markdown("<pre>a\n  b<div>c</div>d</pre>") == "```\na\n  bcd\n```"
