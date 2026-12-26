@@ -21,6 +21,17 @@ REPO = Path(__file__).resolve().parent.parent
 GITHUB = "trueoriginlabs/vibatchium"
 NOT_REQUIRED = {"pytest-macos"}     # a probe that has never been green
 LINUX_JOBS = 5                      # lint and four Python versions
+# How much review a change needs, by the files it touches. See CONTRIBUTING.md.
+HARMLESS = re.compile(r"\.md$|^(tests|docs|assets|bench)/")
+RISKY = (
+    ".github/workflows/publish.yml", ".github/workflows/publish-mcp.yml", "scripts/check.py",
+    "pyproject.toml",
+    *(f"vibatchium/{name}.py" for name in (
+        "secrets", "login", "proxy", "fetch", "fspolicy", "client", "updates", "caps", "rest",
+        "mcp_server", "setup_cmd", "browser_binary")),
+    *(f"vibatchium/daemon/{name}.py" for name in (
+        "secret_guard", "driver_guard", "file_guard", "server", "paths", "backends")),
+)
 
 
 def run(*cmd: str) -> subprocess.CompletedProcess:
@@ -66,6 +77,15 @@ def basic() -> list[str]:
     if len(set(found.values())) > 1:
         bad.append("versions differ:\n" + "\n".join(f"  {v}  {k}" for k, v in found.items()))
     return bad
+
+
+def review(files: list[str]) -> str:
+    if risky := [f for f in files if f in RISKY]:
+        return ("risky: a test that fails without the change, and up to three reviewers ("
+                + ", ".join(risky) + ")")
+    if all(HARMLESS.search(f) for f in files):
+        return "none, the checks are enough"
+    return "one reviewer who didn't write it"
 
 
 def tests_green(commit: str) -> str | None:
@@ -127,6 +147,9 @@ def main(argv: list[str] | None = None) -> int:
         print("✗", problem, file=sys.stderr)
     if not bad:
         print("✓ all checks passed")
+        changed = run("git", "diff", "--name-only", "origin/master...HEAD").stdout.split()
+        if changed and not args.release:
+            print("review:", review(changed))
     return 1 if bad else 0
 
 

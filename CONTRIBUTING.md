@@ -17,6 +17,19 @@ ruff check vibatchium/ tests/
 Run the suite under an **isolated** `HOME` + `XDG_RUNTIME_DIR` if you have a
 real daemon running locally, so the test daemon can't disturb it.
 
+## How a change goes in
+
+1. A branch and a pull request. GitHub runs the tests.
+2. `python scripts/check.py` checks lint, versions and the skill text, and says how much
+   review the change needs: none for docs and tests, one reviewer for normal code, and for
+   risky files (logins, proxy, file access, daemon start, updates, releases, texts for agents)
+   a test that fails without the change and up to three reviewers. One round, then only the
+   fixes are looked at again.
+3. A release is a `v*` tag on a commit of master whose tests are green. `publish.yml` checks
+   that and waits before it uploads to PyPI.
+
+A new check is added only after something real slipped through, and it must fail on that case.
+
 ## Deliberate non-goals (do NOT "fix" these)
 
 These are strategy, distilled from a competitive scan of the field. vibatchium's

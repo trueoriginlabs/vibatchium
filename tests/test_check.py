@@ -93,3 +93,19 @@ def test_release_refuses_an_old_version_and_leftover_entries(monkeypatch, tmp_pa
     monkeypatch.setattr(check, "run", lambda *c: types.SimpleNamespace(stdout=answers[c[1]]))
     bad = check.release("1.2.3")
     assert ["Unreleased" in b for b in bad] == [True, False] and "isn't newer than 1.10.0" in bad[1]
+
+
+@pytest.mark.parametrize("files,size", [
+    (["README.md", "tests/test_x.py"], "none"),
+    (["README.md", "vibatchium/daemon/elements.py"], "one reviewer"),
+    (["README.md", "vibatchium/proxy.py"], "risky"),
+    ([".github/workflows/publish.yml"], "risky"),
+    (["vibatchium/daemon/server.py"], "risky"),
+])
+def test_review_size_follows_the_files(files, size):
+    assert check.review(files).startswith(size)
+
+
+def test_every_risky_file_still_exists():
+    """A renamed file would silently lose its review."""
+    assert [f for f in check.RISKY if not (SCRIPT.parent.parent / f).is_file()] == []
