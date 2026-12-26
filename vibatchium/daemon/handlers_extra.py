@@ -1208,11 +1208,9 @@ def register_extra(daemon) -> None:
             # route one request differently without touching the session config.
             proxies = _proxy_arg(args)
             if proxies is None and getattr(s, "profile_dir", None) is not None:
-                try:
-                    purl = load_session_proxy(s.profile_dir)
-                    proxies = _f.proxy_cfg_to_curl(_proxy_parse(purl)) if purl else None
-                except Exception:  # noqa: BLE001 — proxy read/parse failure → direct
-                    proxies = None
+                # An unreadable proxy is an error: a direct request would show the real address.
+                purl = load_session_proxy(s.profile_dir)
+                proxies = _f.proxy_cfg_to_curl(_proxy_parse(purl)) if purl else None
 
         impersonate = _f.pick_impersonate(ua, args.get("impersonate"))
         headers = {}

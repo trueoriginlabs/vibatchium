@@ -83,6 +83,16 @@ _REDACTED_ARG_FIELDS: dict[str, set[str]] = {
 }
 
 
+# These take an address typed without a scheme too (`user:pass@host/x`), so their login is
+# masked even without "://".
+_URL_ARG_FIELDS: dict[str, set[str]] = {
+    "go":         {"url"},
+    "verify_url": {"url"},
+    "wait_url":   {"pattern"},
+    "fetch":      {"url"},
+}
+
+
 def _redact_for_log(cmd: str, args: dict) -> dict:
     """Strip sensitive fields from args before they hit the log file.
 
@@ -102,7 +112,7 @@ def _redact_for_log(cmd: str, args: dict) -> dict:
     # host stays readable. (proxy_set is in the map above: its whole URL is replaced.)
     from ..proxy import mask_userinfo
     for k, v in out.items():
-        if isinstance(v, str) and "://" in v:
+        if isinstance(v, str) and ("://" in v or k in _URL_ARG_FIELDS.get(cmd, ())):
             out[k] = mask_userinfo(v)
     # 0.7.0: a lease token can ride ANY verb as args['_lease'] — never log it.
     if "_lease" in out:
@@ -1285,6 +1295,14 @@ class Daemon:
         self._release_singleton_lock()
 
 
+class _MaskingFormatter(logging.Formatter):
+    """No login of an address reaches the log, also not through a library's error text."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        from ..proxy import mask_logins
+        return mask_logins(super().format(record))
+
+
 class _SecureRotatingFileHandler(RotatingFileHandler):
     """RotatingFileHandler that keeps the active log AND every rotated backup at
     0600 — the daemon log can carry site names / URLs (low-but-real
@@ -1329,7 +1347,7 @@ def main() -> None:
         handler = _SecureRotatingFileHandler(
             str(CACHE_DIR / "daemon.log"), maxBytes=max_bytes, backupCount=backups)
     handler.setFormatter(
-        logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
+        _MaskingFormatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
     logging.basicConfig(level=level, handlers=[handler])
     if drop_display_if_flagged(os.environ):
         log.info("starting without a display (%s)", NO_DISPLAY_FLAG)

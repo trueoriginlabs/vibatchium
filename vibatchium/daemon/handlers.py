@@ -20,7 +20,7 @@ from . import elements
 from . import freeze as _freeze
 from . import lease as _lease
 from . import secret_guard as _secret_guard
-from ..proxy import mask_userinfo
+from ..proxy import mask_userinfo, site_of
 from .settle import INPUT_TIMEOUT_S, RequestWatch, bounded, wait_settled
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, PROFILES_DIR, get_active_session_name,
@@ -1460,11 +1460,11 @@ def register_all(daemon) -> None:
         entry = d.registry.get(sname)
         pdir = entry.profile_dir if entry else _sd(sname)
         url = load_session_proxy(pdir)
-        out = {"session": sname, "configured": bool(url),
-               "url_preview": _mask_url(url) if url else None}
+        out = {"session": sname, "configured": bool(url), "url_preview": None}
         if url:
             try:
                 cfg = _parse(url)
+                out["url_preview"] = _mask_url(url)
                 out["server"] = cfg.get("server")
                 out["has_auth"] = bool(cfg.get("username"))
             except Exception as exc:  # noqa: BLE001
@@ -2672,7 +2672,7 @@ def register_all(daemon) -> None:
         entry = d.registry.get(name)
         allow_csv = entry.flags.get("goal_domains") if entry else None
         if allow_csv:
-            from ..goals.allowlist import origin_allowed, parse_allowlist, site_of
+            from ..goals.allowlist import origin_allowed, parse_allowlist
             if not origin_allowed(url, parse_allowlist(allow_csv)):
                 log.warning("navigation to %r blocked by goal domain allowlist "
                             "(%s) on session %s", site_of(url), allow_csv, name)

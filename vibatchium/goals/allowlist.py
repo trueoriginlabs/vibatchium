@@ -59,11 +59,6 @@ def host_of_url(url: str) -> str:
         return ""
 
 
-def site_of(url: str) -> str:
-    """Scheme and host only, for logs: a path or query can hold a login code."""
-    return f"{url.partition(':')[0]}://{host_of_url(url)}"
-
-
 def origin_allowed(url: str, allowed: set[str]) -> bool:
     """True iff navigating to ``url`` is permitted under ``allowed`` (a set of
     normalized bare hosts). An empty ``allowed`` set means no restriction → True.

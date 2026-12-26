@@ -7,9 +7,16 @@ tests pin the map to the ACTUAL arg field names.
 """
 from __future__ import annotations
 
+import logging
+
 import pytest
 
-from vibatchium.daemon.server import _REDACTED_ARG_FIELDS, _redact_for_log
+from vibatchium.daemon import browser
+from vibatchium.daemon.server import (
+    _REDACTED_ARG_FIELDS,
+    _MaskingFormatter,
+    _redact_for_log,
+)
 
 
 def test_route_add_redacts_headers_and_body_not_phantom_json():
@@ -127,3 +134,46 @@ def test_no_verb_logs_the_login_in_a_url(cmd, field, url):
     logged = _redact_for_log(cmd, {field: url})[field]
     assert "s3cr3t" not in logged
     assert "example.com" in logged or cmd == "attach"
+
+
+@pytest.mark.parametrize("cmd, field", [
+    ("go", "url"), ("verify_url", "url"), ("wait_url", "pattern"), ("fetch", "url")])
+def test_a_login_typed_without_a_scheme_is_masked(cmd, field):
+    assert _redact_for_log(cmd, {field: "user:s3cr3t@example.com/x"})[field] == "***@example.com/x"
+
+
+def _log_line(msg, *args, exc_info=None):
+    record = logging.LogRecord("x", logging.INFO, __file__, 1, msg, args, exc_info)
+    return _MaskingFormatter("%(name)s %(message)s").format(record)
+
+
+def test_no_login_of_an_address_reaches_the_log_file():
+    line = _log_line("a=%s b=%s c=%s", "wss://user:s3cr3t@h.test/x", "https://s3cr3t@h.test",
+                     "https://user:p@s3cr3t@h.test:1/y")
+    assert "s3cr3t" not in line and line.count("://***@h.test") == 3
+    try:
+        raise RuntimeError("Page.goto: failed at https://user:s3cr3t@h.test/x\nCall log:\n"
+                           '  - navigating to "https://user:s3cr3t@h.test/x"')
+    except RuntimeError as exc:
+        line = _log_line("failed", exc_info=(type(exc), exc, exc.__traceback__))
+    # The first hits are this file's own source line in the traceback: masked as well.
+    assert "Traceback" in line and "s3cr3t" not in line and "://***@h.test/x" in line
+    plain = "went to https://h.test/a@b?mail=c@d.test and mailto:e@f.test"
+    assert _log_line(plain) == f"x {plain}"
+
+
+async def test_attach_shows_only_scheme_and_host(caplog):
+    url = "wss://user:s3cr3t@h.test/s3cr3t?token=s3cr3t"
+
+    class Chromium:
+        async def connect_over_cdp(self, _url):
+            raise RuntimeError(f"connect_over_cdp: 401 at {url}\nCall log:\n  - <ws connecting> {url}")
+
+    class Pw:
+        chromium = Chromium()
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as e:
+        await browser.attach_session(url, pw=Pw())
+    assert str(e.value) == "can't attach to wss://h.test: connect_over_cdp: 401 at wss://h.test"
+    assert e.value.__suppress_context__              # the log's traceback leaves the original out
+    assert "attach over CDP to wss://h.test" in caplog.text and "s3cr3t" not in caplog.text

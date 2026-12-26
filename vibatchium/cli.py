@@ -477,6 +477,8 @@ def install(ctx, skip_chrome):
         click.echo("[!] some CORE checks failed — see notes above")
     if ctx.obj["json"]:
         click.echo(json.dumps(out, indent=2))
+    if any(c["name"] == "chrome" and not c["ok"] for c in out["checks"]):
+        ctx.exit(1)
 
 
 # ─── session (Wave 5: multi-session first-class group) ───────────────

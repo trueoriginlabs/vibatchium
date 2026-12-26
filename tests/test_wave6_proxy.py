@@ -377,8 +377,24 @@ def test_proxy_url_persists_across_close_open(local_server):
     "http://user:se/cret@host:8080", "http://user:se?cret@host:8080", "http://user:se#cret@host:8080",
     "http://user:se[cret@host:8080", "http://user:se]cret@host:8080", "http://user:secret@",
     "http://user:secret@host:cret", "http://user:secret@bad host:80", "nope://user:secret@host:1",
+    "http://user:12/secret@host:8080", "http://user:12?secret@host:8080", "http://user:12#secret@host:8080",
+    "http://user/secret@host:8080",
 ])
 def test_no_parse_error_shows_a_part_of_the_password(url):
     with pytest.raises(ProxyParseError) as e:
         parse(url)
     assert not any(part in str(e.value) for part in ("cret", "'se", "user:se"))
+
+
+@pytest.mark.parametrize("saved", ['{"url": "http://user:12/secret@host:8080"}', '{"url"', "{}"])
+async def test_an_unreadable_saved_proxy_never_means_a_direct_connection(tmp_path, monkeypatch, saved):
+    from vibatchium.daemon.registry import SessionRegistry
+    (tmp_path / "proxy.json").write_text(saved)
+    reg, launched = SessionRegistry(), []
+
+    async def launch(*a, **kw):
+        launched.append(a)
+    monkeypatch.setattr("vibatchium.daemon.backends.launch", launch)
+    with pytest.raises(RuntimeError, match="saved proxy that can't be used") as e:
+        await reg.create("S", profile_dir=tmp_path)
+    assert not launched and "secret" not in str(e.value)

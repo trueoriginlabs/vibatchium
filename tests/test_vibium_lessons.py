@@ -296,7 +296,9 @@ def test_vb_install_runs_its_own_patchright_and_reports_a_failure(monkeypatch, r
     calls = []
     monkeypatch.setattr(subprocess, "run",
                         lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=rc))
-    out = CliRunner().invoke(cli.cli, ["install"]).output
+    result = CliRunner().invoke(cli.cli, ["install"])
+    out = result.output
+    assert result.exit_code == rc                    # a missing display doesn't count
     assert calls[0] == [sys.executable, "-m", "patchright", "install", "chrome"]
     assert f"{mark} chrome:" in out
 

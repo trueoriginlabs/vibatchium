@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -382,7 +383,8 @@ async def ensure_nav_guard(session: BrowserSession) -> None:
         req = route.request
         allowed = session.nav_allowlist
         if allowed and req.is_navigation_request() and _is_top_level(req):
-            from ..goals.allowlist import origin_allowed, site_of
+            from ..goals.allowlist import origin_allowed
+            from ..proxy import site_of
             if not origin_allowed(req.url, allowed):
                 log.warning("blocked off-allowlist navigation to %s", site_of(req.url))
                 try:
@@ -432,7 +434,8 @@ def _is_top_level(req) -> bool:
 async def _watch_redirects(session: BrowserSession) -> None:
     """Pause every document request in the network layer, where each hop of a
     redirect shows up, and stop top-level ones that leave the allowlist."""
-    from ..goals.allowlist import origin_allowed, site_of
+    from ..goals.allowlist import origin_allowed
+    from ..proxy import site_of
 
     async def _decide(ev: dict) -> None:
         url, allowed = ev["request"]["url"], session.nav_allowlist
@@ -873,11 +876,16 @@ async def attach_session(cdp_url: str, *, pw: Playwright | None = None) -> Brows
     happened. Patchright's runtime-context isolation still applies on the client
     side regardless of how the browser was launched.
     """
-    log.info("attach over CDP cdp_url=%s", cdp_url)
+    from ..proxy import site_of
+    log.info("attach over CDP to %s", site_of(cdp_url))
     owns_pw = pw is None
     if pw is None:
         pw = await async_playwright().start()
-    browser = await pw.chromium.connect_over_cdp(cdp_url)
+    try:
+        browser = await pw.chromium.connect_over_cdp(cdp_url)
+    except Exception as exc:  # noqa: BLE001 — its text repeats the address, key included
+        reason = re.sub(r"\w+://\S+", lambda m: site_of(m[0]), str(exc).partition("\n")[0])
+        raise RuntimeError(f"can't attach to {site_of(cdp_url)}: {reason}") from None
     if not browser.contexts:
         raise RuntimeError("attached browser has no contexts — open a tab in Chrome first")
     context = browser.contexts[0]

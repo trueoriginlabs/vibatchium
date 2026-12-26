@@ -40,6 +40,7 @@ from patchright.async_api import Playwright, async_playwright
 
 from . import driver_guard as _driver_guard
 from . import lease as _lease
+from ..proxy import site_of
 from .browser import BrowserSession, attach_session
 from .paths import (
     DEFAULT_SESSION_NAME,
@@ -895,15 +896,13 @@ class SessionRegistry:
         """
         from ..proxy import load_session_proxy, parse as _parse_proxy
         proxy_cfg = None
-        proxy_url = load_session_proxy(profile_dir)
-        if proxy_url:
-            try:
+        try:
+            if proxy_url := load_session_proxy(profile_dir):
                 proxy_cfg = _parse_proxy(proxy_url)
-            except Exception as exc:  # noqa: BLE001
-                # Wave 7.5d: proxy.parse's message can contain `user:pass@host`
-                # — log only the exception class, never the raw URL.
-                log.warning("ignoring malformed proxy for %s: %s",
-                            name, type(exc).__name__)
+        except ValueError as exc:    # going on would show the real address
+            raise RuntimeError(
+                f"session {name!r} has a saved proxy that can't be used ({exc}). Set it "
+                f"again with `vb proxy set`, or remove it with `vb proxy clear`") from None
         from ..geo import country_from_proxy_url, load_session_geo, resolve_geo
         geo_cfg = load_session_geo(profile_dir)
         if proxy_cfg is not None and geo_cfg is None:
@@ -1169,7 +1168,7 @@ class SessionRegistry:
                         name)
         entry = SessionEntry(name=name, profile_dir=session_dir(name), session=sess)
         await self._admit(entry)
-        log.info("session attached name=%s cdp_url=%s", name, cdp_url)
+        log.info("session attached name=%s to=%s", name, site_of(cdp_url))
         return entry
 
     async def close(self, name: str) -> bool:

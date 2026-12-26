@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import stat
 from pathlib import Path
 from collections.abc import Callable
@@ -40,8 +41,22 @@ class ProxyParseError(ValueError):
     """Raised when a proxy URL is malformed or addresses an unknown adapter."""
 
 
-_BAD_HOST = ("missing or invalid host or port in proxy URL. In a login, write / as %2F, "
-             "? as %3F, # as %23 and @ as %40")
+_BAD_HOST = ("missing or invalid host or port in proxy URL. A login with / ? or # in it "
+             "can't be read")
+_LOGIN_IN_ADDRESS = re.compile(r"://[^\s/?#]*@")
+
+
+def mask_logins(text: str) -> str:
+    """`text` with the login of every address in it replaced by ``***``."""
+    return _LOGIN_IN_ADDRESS.sub("://***@", text)
+
+
+def site_of(url: str) -> str:
+    """Scheme and host only: a path or query can hold a login code or a key."""
+    try:
+        return f"{url.partition(':')[0]}://{(urlparse(url).hostname or '').lower()}"
+    except ValueError:
+        return "an unreadable address"
 
 
 def mask_userinfo(url: object) -> str:
@@ -220,6 +235,8 @@ def parse(url: str) -> dict:
         int(parsed.port or 0)    # raises on a port that is not a number
     except ValueError:
         raise ProxyParseError(_BAD_HOST) from None
+    if any("@" in part for part in (parsed.path, parsed.params, parsed.query, parsed.fragment)):
+        raise ProxyParseError(_BAD_HOST)    # user:12/secret@host reads as host "user"
     scheme = parsed.scheme.lower()
     adapter = _ADAPTERS.get(scheme)
     if adapter is None:
@@ -273,9 +290,9 @@ def load_session_proxy(profile_dir: Path) -> str | None:
     if not p.exists():
         return None
     try:
-        return json.loads(p.read_text()).get("url")
-    except Exception:  # noqa: BLE001
-        return None
+        return json.loads(p.read_text())["url"]
+    except Exception:  # noqa: BLE001 — not None: that means "no proxy"
+        raise ProxyParseError(f"can't read the saved proxy in {p}") from None
 
 
 # ─── stealth flags (WebRTC leak guard) ────────────────────────────────

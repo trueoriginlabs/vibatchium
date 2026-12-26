@@ -9,15 +9,16 @@ minor bumps may include breaking changes; we'll always call them out here.
 ## [0.22.1] — 2026-12-26
 
 Security: update if you use goals with a list of allowed sites (`--allow-domains`) or with
-`--caps`, a proxy with a login, or the verb log (`VIBATCHIUM_LOG_VERBS=1`). The first install
-also works again as the README describes it. **Goals are deprecated, and 0.23.0 removes them.**
+`--caps`, a proxy, or addresses with a login or key in them, for example with `vb attach`. The
+first install also works again as the README describes it. **Goals are deprecated, and 0.23.0
+removes them.**
 
 ### fix: the README's second install step failed
 
 After `pipx install` or `uv tool install`, `patchright install chrome` ended in "command not
 found", because only `vb` is on your PATH. The step is now `vb install`. It installs Google
 Chrome if it is missing (on Linux it asks for your password), shows what the installer says,
-and no longer reports success when the installer failed. Starting vb without Chrome now tells
+and ends with an error when the installer failed. Starting vb without Chrome now tells
 you to run `vb install`.
 
 ### security: a goal's list of allowed sites had gaps
@@ -45,19 +46,33 @@ The daemon log now names only the blocked site, not the whole address.
 This covers all `vb goal` commands. vb gets no replacement: to keep an agent on certain sites,
 limit the network outside vb, for example with a proxy or a firewall.
 
+### security: a saved proxy that vb couldn't read was ignored
+
+The session then opened without a proxy and showed your real address; `vb fetch` did the same.
+Now neither goes on, and the error says how to set the proxy again. vb also refuses a proxy
+address that it used to misread, such as `http://user:12/secret@host:8080`, where the password
+contains a `/`.
+
 ### security: an error about a proxy address could show part of the password
 
-If a password had an unescaped `/`, `?` or `#`, or the port wasn't a number, the error repeated
-a part of it. These errors no longer repeat anything from the address, and say which characters
-to escape.
+If a password had a `/`, `?` or `#`, or the port wasn't a number, the error repeated a part of
+it. These errors no longer repeat anything from the address. vb still can't use a login with
+one of these three characters in it.
 
-### security: the verb log kept the login of some addresses
+### security: the daemon log kept logins and keys of some addresses
 
-With `VIBATCHIUM_LOG_VERBS=1` (off by default), addresses like `https://user:password@host` were
-logged in full for `explore`, `page_new`, `fingerprint`, `attach`, `wait_response`, `route_add`
-and `skill_import`. The login is now masked for every verb, and the address given to `attach` is
-left out completely. If you used this log with such addresses, delete the old
-`~/.local/state/vibatchium/daemon.log*` files or change those passwords.
+- `vb attach` logged the whole address of the browser, with a login or a key like `?token=…`,
+  every time. It now logs only scheme and host, and so does the error of a failed attach.
+- A failed command could log an address with its login through the error text of the browser
+  driver. The log now masks the login (`user:password@`) in every address it writes.
+- With `VIBATCHIUM_LOG_VERBS=1` (off by default), the login was logged for `explore`,
+  `page_new`, `fingerprint`, `wait_response`, `route_add` and `skill_import` too. It is now
+  masked in every address that is an argument of its own.
+
+A password with a `/`, `?` or `#` in it is not recognised, and keys in the query of other
+addresses stay in the log. If you used `vb attach` or other commands with a login or a key in
+the address, delete the old `~/.local/state/vibatchium/daemon*.log*` files, or change those
+passwords and keys.
 
 ### deps: Pillow 13 is allowed
 
