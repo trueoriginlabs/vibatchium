@@ -3338,7 +3338,8 @@ def register_all(daemon) -> None:
         i = int(args["index"])
         s.page = s.context.pages[i]
         s.frame_ref = None        # it belongs to the tab before
-        await s.page.bring_to_front()
+        if s.page not in s.crashed:     # a dead tab never answers
+            await bounded(s.page.bring_to_front(), "switching to the tab")
         return {"url": s.page.url, "index": i}
 
     @daemon.handler("page_close")

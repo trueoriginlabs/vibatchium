@@ -323,6 +323,7 @@ class BrowserSession:
     # `login_check`: how many are opening or using a tab of their own, and those tabs.
     checking_login: int = 0
     check_tabs: set = field(default_factory=set)
+    crashed: CrashedTabs = field(default_factory=lambda: CrashedTabs())
     # Set by close_session: the pages it closes must not be revived.
     _closing: bool = False
     # 0.19.4: the browser-level CDP session of the file: load guard
@@ -337,6 +338,34 @@ class BrowserSession:
         if frame is None or getattr(frame, "page", self.page) is not self.page:
             return self.page        # none chosen, or it is in another tab
         return frame
+
+
+class CrashedTabs:
+    """Tabs whose page has crashed. Chrome leaves them open, and Playwright still answers for
+    them from what it knew before: the address, the frames, "loaded"."""
+
+    def __init__(self) -> None:
+        self._tabs: list = []
+        self._watched: list[tuple] = []
+
+    def add(self, page) -> None:
+        self._tabs.append(page)
+        for tab, crashed in self._watched:
+            if tab is page and not crashed.done():
+                crashed.set_result(None)
+
+    def __contains__(self, page) -> bool:
+        return any(tab is page for tab in self._tabs)
+
+    @contextlib.contextmanager
+    def watch(self, page):
+        """A future that is done when `page` crashes."""
+        entry = (page, asyncio.get_running_loop().create_future())
+        self._watched.append(entry)
+        try:
+            yield entry[1]
+        finally:
+            self._watched.remove(entry)
 
 
 def _live_tabs(session: BrowserSession) -> list:
@@ -379,7 +408,11 @@ def _wire_page_tracking(session: BrowserSession) -> None:
     of `s.page` if the caller hasn't explicitly switched tabs recently. Page
     close events trigger fallback to the newest remaining live page.
     """
+    def note_crash(page):
+        page.on("crash", lambda *_: session.crashed.add(page))
+
     def on_new_page(page):
+        note_crash(page)
         if session.checking_login:      # its own tab must not take over a job's
             return
         # Make the new page the active one. Callers that want the old page
@@ -406,6 +439,8 @@ def _wire_page_tracking(session: BrowserSession) -> None:
     session.context.on("page", on_new_page)
     # Hook close on existing pages too
     for p in session.context.pages:
+        note_crash(p)
+
         def make_handler(p=p):
             def on_close(_):
                 if _other_tab_active(session, p):

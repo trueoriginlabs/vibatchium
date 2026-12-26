@@ -6,6 +6,24 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+### fix: some commands took a crashed or closed tab for a page
+
+0.23.1 named most of this as limits.
+
+- **As the first command after a crash,** `back`, `forward`, `url`, `title`, `frame`, `frames`,
+  `expect`, `checkpoint save`, `upload --next`, `wait load`, `wait url` and others reported
+  success, from what vb still knew about the page. `expect` could even say `passed: true`. They now
+  get the error that says it is gone (`recovered: true`), the `wait` commands too. Limit: `console
+  start` on a crashed page still never returns.
+- **When the page crashed during a command,** such as `click`, `fill`, `expect` or `wait selector`,
+  the command sometimes ran on past its time limit, and the session was blocked. It now ends when
+  Chrome reports the crash.
+- **When a tab closed during a command,** `back`, `forward`, `reload`, `text --settle` and `expect`
+  could answer for the page behind it, `is` could say false, and `count` gave the browser's own
+  error. A command that only reads now gets an error that names the tab that closed. A command
+  that acts, such as a click on "Close", stays a success.
+- **`page switch` to a crashed tab** never returned, and the session was blocked.
+
 ## [0.23.1] — 2026-12-26
 
 Security, and other fixes; nothing new. Update if you use `vb storage`, or `vb fetch` with a

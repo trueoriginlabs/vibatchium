@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from vibatchium.daemon.browser import CrashedTabs
 from vibatchium.daemon import ambient
 from vibatchium.daemon.registry import SessionEntry
 
@@ -108,7 +109,7 @@ def _daemon(monkeypatch, page=None, *, mode="launch", backend="patchright"):
     d = Daemon()
     page = page or FakePage()
     sess = types.SimpleNamespace(
-        context=types.SimpleNamespace(pages=[page]), page=page, frame_ref=None,
+        context=types.SimpleNamespace(pages=[page]), page=page, crashed=CrashedTabs(), frame_ref=None,
         mode=mode, headless=True)
     e = SessionEntry(name="t", profile_dir=Path("/tmp/vbtest-ambient"), session=sess)
     e.flags["backend"] = backend

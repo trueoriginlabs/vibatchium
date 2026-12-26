@@ -15,6 +15,7 @@ import time
 import types
 from pathlib import Path
 
+from vibatchium.daemon.browser import CrashedTabs
 from vibatchium.daemon import freeze
 from vibatchium.daemon.registry import SessionEntry
 
@@ -51,8 +52,8 @@ def _wire(monkeypatch, procs: dict[int, int]) -> FakeProc:
 def _entry(mode="launch", headless=True, backend="patchright"):
     sess = types.SimpleNamespace(
         context=types.SimpleNamespace(pages=[]),
-        page=types.SimpleNamespace(url="about:blank"),
-        frame_ref=None, mode=mode, headless=headless)
+        page=types.SimpleNamespace(url="about:blank", is_closed=lambda: False),
+        frame_ref=None, mode=mode, headless=headless, crashed=CrashedTabs())
     e = SessionEntry(name="t", profile_dir=Path("/tmp/vbtest-freeze"),
                      session=sess)
     e.flags["backend"] = backend

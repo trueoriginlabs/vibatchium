@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -13,6 +14,7 @@ import types
 import pytest
 from click.testing import CliRunner
 
+from vibatchium.daemon.browser import CrashedTabs
 from vibatchium import extract, fetch, proxy, safety
 from vibatchium.daemon import handlers
 from vibatchium.daemon import registry as R
@@ -33,10 +35,10 @@ def daemon(monkeypatch, tmp_path):
     d = Daemon()
     async def cookies():
         return []
-    page = types.SimpleNamespace(url="about:blank")
+    page = types.SimpleNamespace(url="about:blank", is_closed=lambda: False)
     s = types.SimpleNamespace(page=page, target=page, frame_ref=None, mode="launch", headless=True,
                               context=types.SimpleNamespace(pages=[page], cookies=cookies), profile_dir=tmp_path,
-                              checking_login=0, check_tabs=set())
+                              checking_login=0, check_tabs=set(), crashed=CrashedTabs())
     d.entry = d.registry._entries["t"] = SessionEntry(name="t", profile_dir=tmp_path, session=s)
 
     async def do(cmd, **args):
@@ -541,6 +543,7 @@ async def test_a_stuck_close_after_attach_kills_no_other_chrome(daemon, monkeypa
     assert len(kills) == killed
 
 
+@pytest.mark.skipif(not shutil.which("google-chrome"), reason="starts Chrome by its Linux name")
 async def test_after_attach_the_users_own_chrome_runs_on_and_answers_its_own_dialogs():
     websockets = pytest.importorskip("websockets.asyncio.client")
     from vibatchium.daemon.browser import attach_session, close_session

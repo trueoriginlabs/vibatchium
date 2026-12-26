@@ -165,9 +165,26 @@ def _path_id(path: Any) -> tuple[int, int] | None:
     return (st.st_dev, st.st_ino)
 
 
+def _self_heal() -> bool:
+    return os.environ.get("VIBATCHIUM_SELF_HEAL", "1").lower() not in ("0", "false", "no", "off")
+
+
+class _Tab:
+    """The active tab at the beginning of a command, and the others that were open then."""
+
+    def __init__(self, entry) -> None:
+        self.page = entry.session.page
+        self.url = getattr(self.page, "url", "")
+        self.others = [p for p in entry.session.context.pages if p is not self.page]
+
+
+def _tab_is_lost(entry, page) -> bool:
+    return page in entry.session.crashed or page.is_closed()
+
+
 async def _only_the_tab_closed(entry, page, exc) -> bool:
     """True if the page closed, like a popup when it is done, and the browser runs on."""
-    if "crashed" in str(exc).lower():
+    if page in entry.session.crashed or "crashed" in str(exc).lower():
         return False
     for _ in range(5):          # the event can come just after the error
         if page.is_closed():
@@ -300,6 +317,17 @@ class Daemon:
         "map_compact", "mouse", "observe", "pdf", "press", "reload", "screenshot",
         "screenshot_annotate", "scroll", "select", "text", "title", "type", "uncheck",
         "upload", "upload_next", "url", "value", "vision_click", "vision_find", "vision_type",
+        "wait_fn", "wait_load", "wait_ref", "wait_selector", "wait_url",
+    })
+
+    # Those that only read. If their tab crashes or closes meanwhile, the answer is thrown
+    # away: it may be about the tab that became the active one. The others act, and closing
+    # the tab may be what they were for.
+    READ_VERBS = frozenset({
+        "attr", "back", "candidates", "count", "detect_forms", "diff_map", "expect", "extract",
+        "extract_fields", "find", "forward", "frame", "frames", "html", "is", "map",
+        "map_compact", "observe", "pdf", "reload", "screenshot", "screenshot_annotate", "text",
+        "title", "url", "value", "vision_find",
         "wait_fn", "wait_load", "wait_ref", "wait_selector", "wait_url",
     })
 
@@ -676,7 +704,10 @@ class Daemon:
                                 # behind a concurrent locked action.
                                 async with entry.lock:
                                     await _freeze.lift(entry)
-                            result = await self._handlers[cmd](self, args)
+                            if cmd in self.PAGE_VERBS and _self_heal():
+                                result = await self._wait_on_a_tab(cmd, args, entry, session_name)
+                            else:
+                                result = await self._handlers[cmd](self, args)
                         finally:
                             entry.inflight -= 1
                     else:
@@ -825,8 +856,7 @@ class Daemon:
         want a crash to fail loudly and stop a bot).
         """
         handler = self._handlers[cmd]
-        if os.environ.get("VIBATCHIUM_SELF_HEAL", "1").lower() in (
-                "0", "false", "no", "off"):
+        if not _self_heal():
             async with _captcha.locked(entry, cmd, name) as waited:
                 return _captcha.annotate(await handler(self, args), waited)
         from .browser import is_crash_error
@@ -836,21 +866,15 @@ class Daemon:
             if cmd in self.PAGE_VERBS and (gone := entry.page_is_lost()):
                 return gone
             # Now, not after: when a tab closes, another one becomes the active one.
-            page, tabs = entry.session.page, list(entry.session.context.pages)
-            url = getattr(page, "url", "")
+            tab = _Tab(entry)
+            if cmd in self.PAGE_VERBS and tab.page in entry.session.crashed:
+                return await self._lost(cmd, entry, name, tab)
             try:
-                result = _captcha.annotate(await handler(self, args), waited)
+                result = _captcha.annotate(await self._until_a_crash(cmd, args, entry, tab), waited)
             except Exception as exc:  # noqa: BLE001
-                if not is_crash_error(exc):
+                if not is_crash_error(exc) and not (cmd in self.PAGE_VERBS and _tab_is_lost(entry, tab.page)):
                     raise
-                log.warning("self-heal: crash on %s (session=%s): %s — recovering",
-                            cmd, name, type(exc).__name__)
-                closed = cmd != "go" and await _only_the_tab_closed(entry, page, exc)
-                await self._recover(entry, name, keep_tab=closed)
-                gone = _gone(cmd, name, url, closed)
-                if not closed or not any(p in tabs and not p.is_closed()
-                                         for p in entry.session.context.pages):
-                    entry.lost = (entry.session.page, gone)
+                gone = await self._lost(cmd, entry, name, tab, exc)
                 if cmd != "go":
                     return gone
                 try:
@@ -864,9 +888,65 @@ class Daemon:
                             f"`vb session close {name}` then re-`vb start`"
                         ) from exc2
                     raise
+            else:
+                if cmd in self.READ_VERBS and _tab_is_lost(entry, tab.page):
+                    return await self._lost(cmd, entry, name, tab)
             if cmd in ("go", "content"):
                 entry.lost = None
             return result
+
+    async def _until_a_crash(self, cmd, args, entry, tab):
+        """Run the handler. If its page crashes meanwhile, stop it: a Playwright call that is
+        under way then doesn't always end, not even at its time limit, and the session would
+        be blocked."""
+        if cmd not in self.PAGE_VERBS:
+            return await self._handlers[cmd](self, args)
+        run = asyncio.ensure_future(self._handlers[cmd](self, args))
+        try:
+            with entry.session.crashed.watch(tab.page) as crashed:
+                await asyncio.wait({run, crashed}, return_when=asyncio.FIRST_COMPLETED)
+            if run.done():
+                return run.result()
+        finally:
+            if not run.done():
+                run.cancel()
+                run.add_done_callback(lambda r: r.cancelled() or r.exception())
+                await asyncio.wait({run}, timeout=2)
+        raise RuntimeError("Page crashed")
+
+    async def _wait_on_a_tab(self, cmd, args, entry, name):
+        """A ``wait_*`` verb. It runs without ``entry.lock``, so only what follows a lost tab
+        takes it."""
+        from .browser import is_crash_error
+        tab = _Tab(entry)
+        exc = None
+        if tab.page not in entry.session.crashed:
+            try:
+                result = await self._until_a_crash(cmd, args, entry, tab)
+            except Exception as e:  # noqa: BLE001
+                if not is_crash_error(e) and not _tab_is_lost(entry, tab.page):
+                    raise
+                exc = e
+            else:
+                if not _tab_is_lost(entry, tab.page):
+                    return result
+        async with entry.lock:
+            return await self._lost(cmd, entry, name, tab, exc)
+
+    async def _lost(self, cmd: str, entry, name: str, tab: _Tab, exc=None) -> dict:
+        """The tab that `cmd` was about crashed or closed. Give the session one that works and
+        return the error to answer with. The caller holds ``entry.lock``."""
+        log.warning("self-heal: tab lost on %s (session=%s): %s", cmd, name,
+                    type(exc).__name__ if exc else "noted by its event")
+        closed = cmd != "go" and await _only_the_tab_closed(entry, tab.page, exc)
+        gone = _gone(cmd, name, tab.url, closed)
+        active = entry.session.page
+        if active is tab.page or _tab_is_lost(entry, active):
+            await self._recover(entry, name, keep_tab=closed)
+        elif not closed or any(p in tab.others and not p.is_closed() for p in entry.session.context.pages):
+            return gone         # another tab was chosen meanwhile, or it was a popup
+        entry.lost = (entry.session.page, gone)
+        return gone
 
     async def _recover(self, entry, name: str, *, keep_tab: bool) -> None:
         """Give the session a tab that works: with `keep_tab` an open one if there is any."""

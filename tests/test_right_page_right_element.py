@@ -12,6 +12,7 @@ import types
 
 import pytest
 
+from vibatchium.daemon.browser import CrashedTabs
 from vibatchium.client import DaemonError, call
 
 DROPDOWN = """<button id=b onclick="l.hidden=false">Pick</button><span id=got></span>
@@ -263,7 +264,7 @@ async def test_the_banner_check_has_a_limit_and_lets_a_crash_through(monkeypatch
                                  locator=lambda sel: types.SimpleNamespace(evaluate=evaluate))
     d = Daemon()
     s = types.SimpleNamespace(page=page, target=page, frame_ref=None, mode="launch", headless=True,
-                              context=types.SimpleNamespace(pages=[page]), check_tabs=set())
+                              context=types.SimpleNamespace(pages=[page]), check_tabs=set(), crashed=CrashedTabs())
     d.registry._entries["t"] = SessionEntry(name="t", profile_dir=None, session=s)
     if found is None:
         from vibatchium.daemon.registry import current_session_ctx
@@ -409,12 +410,13 @@ def _in_a_daemon(site, steps):
         d = Daemon()
         name = "vbtest-lost"
         entry = await d.registry.create(name, headless=True, ephemeral=True)
+        entry.daemon = d
 
         async def do(cmd, **args):
             if cmd == "go":
                 args = {"url": site + args["path"], "wait_until": "load", "wait_for_render": False}
             return await asyncio.wait_for(
-                d.dispatch({"cmd": cmd, "id": "1", "args": {"_session": name, **args}}), 20)
+                d.dispatch({"cmd": cmd, "id": "1", "args": {"_session": name, **args}}), 30)
         try:
             await steps(do, entry)
         finally:
@@ -445,7 +447,7 @@ def test_a_crashed_page_leaves_no_dump(site, monkeypatch):
 
 
 def _is_lost(out, *words):
-    return (out["ok"] is False and out["recovered"] is True and "Open it again with" in out["error"]
+    return (out["ok"] is False and out.get("recovered") is True and "Open it again with" in out["error"]
             and all(w in out["error"] for w in words))
 
 

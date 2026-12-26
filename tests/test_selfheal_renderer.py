@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from vibatchium.daemon.browser import CrashedTabs
 from vibatchium.client import call, DaemonError
 from vibatchium.daemon.browser import is_crash_error
 
@@ -103,8 +104,8 @@ def _make_daemon_entry():
     d = Daemon()
     ctx = _FakeContext()
     sess = types.SimpleNamespace(
-        context=ctx, page=types.SimpleNamespace(url="about:blank"),
-        frame_ref=None, mode="launch", headless=True,
+        context=ctx, page=types.SimpleNamespace(url="about:blank", is_closed=lambda: False),
+        frame_ref=None, crashed=CrashedTabs(), mode="launch", headless=True,
         flags={"backend": "patchright"})
     entry = SessionEntry(name="t", profile_dir=Path("/tmp/vbtest-t"), session=sess)
     d.registry._entries["t"] = entry

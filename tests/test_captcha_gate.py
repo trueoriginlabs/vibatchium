@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from vibatchium.daemon.browser import CrashedTabs
 from vibatchium.client import DaemonError, call
 from vibatchium.daemon import captcha_gate
 from vibatchium.daemon.server import Daemon
@@ -90,7 +91,7 @@ class _Page:
 
 def _entry(page, *, headless=False):
     context = SimpleNamespace(pages=[page])
-    return SimpleNamespace(session=SimpleNamespace(page=page, headless=headless, context=context),
+    return SimpleNamespace(session=SimpleNamespace(page=page, headless=headless, context=context, crashed=CrashedTabs()),
                            profile_dir=None, name="s", lock=asyncio.Lock(),
                            inflight=0, frozen=False, freeze_pids=[], page_is_lost=lambda: None)
 
@@ -224,8 +225,10 @@ def test_daemon_runs_the_verb_after_the_wait(human_daemon, monkeypatch, self_hea
         ran.append(page.verdicts == [])  # only once the challenge is gone
         return {"clicked": args["target"]}
 
-    fake = SimpleNamespace(_handlers={"click": click}, PAGE_VERBS=Daemon.PAGE_VERBS)
-    out = asyncio.run(Daemon._run_session_verb_with_recovery(
-        fake, "click", {"target": "#go"}, _entry(page), "s"))
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    d = Daemon()
+    d._handlers["click"] = click
+    out = asyncio.run(d._run_session_verb_with_recovery(
+        "click", {"target": "#go"}, _entry(page), "s"))
     assert ran == [True]
     assert out["clicked"] == "#go" and out["captcha_waited"]["kind"] == "recaptcha"

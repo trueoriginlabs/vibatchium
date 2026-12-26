@@ -300,6 +300,7 @@ def _page_daemon(monkeypatch, page, **context):
     from vibatchium.daemon.server import Daemon
     d = Daemon()
     e = _entry()
+    page.is_closed = lambda: False
     e.session.page = page
     e.session.context = types.SimpleNamespace(pages=[page], **context)
     d.registry._entries["t"] = e
