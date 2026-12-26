@@ -16,7 +16,7 @@ CAP_BUCKETS: dict[str, set[str]] = {
     "core":     {"start", "attach", "stop", "status", "set_log_verbs",
                  "explore"},
     "session":  {"session_new", "session_list", "session_use", "session_switch",
-                 "session_close",
+                 "session_close", "login_check",
                  "session_lease", "session_release", "session_lease_info",
                  "profile_list", "profile_new", "profile_use"},
     # These reach sessions and saved logins of others, so they are not in LEAN_CAPS.

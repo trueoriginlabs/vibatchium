@@ -2156,6 +2156,73 @@ def register_all(daemon) -> None:
                 if d.registry.get(name) is None:
                     await d._handlers["start"](d, {"headless": resolve_headless({})})
 
+    @daemon.handler("login_check")
+    async def _login_check(d, args):
+        """Is this session still signed in? Looks once at the page that
+        `vb login NAME --url URL --signed-in TARGET` remembered, in a tab of its own.
+        Returns {session, status, reason}, and for needs_login and wrong_account the
+        `message` for the person, with `notified`: now | earlier | failed."""
+        from .. import signin
+        from ..login import chrome_running
+        name = current_session_ctx.get()
+        entry = d.registry.peek(name)
+        profile = entry.profile_dir if entry else PROFILES_DIR / name
+        conf = signin.load(profile)
+        if conf is None:
+            raise ValueError(
+                f"session {name!r} has no sign-in check yet. Set it once with "
+                f"`vb login {name} --url URL --signed-in TARGET`, where TARGET is something "
+                f"on that page that only a signed-in user sees")
+        fspolicy.check_nav_url(conf["url"], verb="login --check")
+        if entry is None and chrome_running(profile):
+            status, reason = "unknown", (
+                f"the profile is open in another window; if you are done there, close it "
+                f"with `vb login --close {name}`")
+        else:
+            status, reason = await _look_at_login_page(d, name, conf)
+        out = {"session": name, "status": status, "reason": reason}
+        if status == "ok":
+            signin.set_told(profile, False)
+        elif status != "unknown":
+            text = signin.message(name, conf, status, running=d.registry.has(name))
+            out.update(message=text, notified="earlier")
+            if not (signin.load(profile) or {}).get("told"):
+                signin.set_told(profile, True)      # first, so that two checks send one
+                failed = "interrupted"
+                try:
+                    failed = await signin.deliver(text)
+                finally:
+                    if failed:
+                        signin.set_told(profile, False)
+                out["notified"] = "failed" if failed else "now"
+                if failed:
+                    out["not_delivered"] = failed
+        return out
+
+    async def _look_at_login_page(d, name, conf):
+        from .. import signin
+        started = not d.registry.has(name)
+        await _autostart(d)
+        _need_session(d)
+        entry = d.registry.peek(name)
+        s, used = entry.session, entry.last_used_at
+        s.checking_login = True
+        page = None
+        try:
+            before = set(s.context.pages)
+            page = await bounded(s.context.new_page(), "new tab", 30)
+            return await signin.judge(page, conf)
+        finally:
+            for p in set(s.context.pages) - before:     # ours, and what the site opened from it
+                with contextlib.suppress(Exception):
+                    if p is page or await bounded(p.opener(), "popup") is page:
+                        await bounded(p.close(), "closing the tab")
+            s.checking_login = False
+            # Unless someone else has begun to use it meanwhile.
+            if started and entry.last_used_at == used and not entry.lock.locked():
+                async with d.registry.mutate_lock:
+                    await d.registry.close(name)
+
     @daemon.handler("go")
     async def _go(d, args):
         """Navigate. Wave 5.4: detect Cloudflare/DataDome walls and surface

@@ -1053,8 +1053,15 @@ def _headed_window_cmd(ctx, name, url, close_, *, verb):
                    "account's login page, https://example.com/login).")
 @click.option("--close", "close_", is_flag=True,
               help="Tear down NAME's login window/daemon instead of opening one.")
+@click.option("--signed-in", "signed_in", metavar="TARGET", default=None,
+              help="With --url: something on that page that only a signed-in user sees, "
+                   "such as '@text:Sign out' or '#avatar'. vb remembers it for --check.")
+@click.option("--account", metavar="TEXT", default=None,
+              help="With --signed-in: the account name as the page shows it.")
+@click.option("--check", "check_", is_flag=True,
+              help="Look whether NAME is still signed in; opens no window.")
 @click.pass_context
-def login(ctx, name, url, close_):
+def login(ctx, name, url, close_, signed_in, account, check_):
     """Open a HEADED window to log into session NAME's profile by hand.
 
     For a shared box whose default daemon is HEADLESS (e.g. other agents use it):
@@ -1066,10 +1073,53 @@ def login(ctx, name, url, close_):
       vb login work --url https://example.com/login   # window opens; log in
       vb login --close work                           # tear it down
 
+    To ask later whether the session is still signed in, name a page that needs the
+    login and something on it that only a signed-in user sees:
+
+      vb login work --url https://example.com/account --signed-in "@text:Sign out"
+      vb login --check work && run-the-job
+
+    --check looks once and ends with 0 (ok), 3 (needs login), 4 (wrong account) or
+    5 (unknown, with the reason). For 3 and 4 it also sends the owner one message, until
+    a check finds the session signed in again: to the program ~/.config/vibatchium/notify
+    if there is one (the text is its input), else as a desktop notification.
+
     Same as `vb show` (use whichever reads better). On a headless host (no
     DISPLAY) use cookie import instead — see `vb attach`.
     """
+    if check_ and (url or close_ or signed_in or account):
+        raise click.UsageError("--check goes with NAME only")
+    if signed_in and (close_ or not url):
+        raise click.UsageError("--signed-in needs --url")
+    if account and not signed_in:
+        raise click.UsageError("--account needs --signed-in")
+    if signed_in and _REF.match(signed_in.strip()):
+        raise click.UsageError("--signed-in can't be a ref like @e3: it changes with every page")
+    if check_:
+        _check_login(ctx, name)
     _headed_window_cmd(ctx, name, url, close_, verb="login")
+    if signed_in:
+        from . import signin
+        signin.save(PROFILES_DIR / name, url, signed_in, account)
+        click.echo(f"  Afterwards, `vb login --check {name}` tells whether it is still "
+                   f"signed in.", err=True)
+
+
+_REF = re.compile(r"@?(f\d+)?e\d+$|\[ref=")
+
+
+def _check_login(ctx, name):
+    from .signin import EXIT_CODES
+    out = call("login_check", session=name)
+    if ctx.obj["json"]:
+        _emit(out, True)
+    else:
+        click.echo(f"{out['status']}: {out['reason']}")
+        if out.get("message"):
+            click.echo(out["message"])
+        if out.get("notified") == "failed":
+            click.echo(f"The message was not delivered: {out['not_delivered']}", err=True)
+    sys.exit(EXIT_CODES[out["status"]])
 
 
 @cli.command()

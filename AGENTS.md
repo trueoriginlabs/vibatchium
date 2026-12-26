@@ -391,6 +391,17 @@ $VB --session shop go https://example.com        # the agent works signed in
 The login stays in the profile when the session closes, also when the site keeps it in a
 cookie without an expiry date. A site that keeps it only in `sessionStorage` asks again.
 
+Before a job that needs the login, ask whether it still holds, if the user has set the check
+(`vb login shop --url URL --signed-in TARGET`, where TARGET is something on that page that only
+a signed-in user sees):
+
+```bash
+$VB login --check shop && run-the-job    # 0 ok, 3 needs login, 4 wrong account, 5 unknown
+```
+
+Over MCP it is the tool `login_check`. For `needs_login` and `wrong_account`, show the user the
+`message`: it has the command to run. Don't repeat the check in a loop: it opens the site.
+
 Don't ask for a password in the chat. `fill` types whatever you give it, but then the password
 is in your context.
 
@@ -867,7 +878,7 @@ VIBATCHIUM_FILE_ROOTS=<a>:<b>   # daemon env: every caller path must resolve ins
 
 **MCP output limits.** `text`, `html`, `map`, `map_compact` and `explore` return at most 40,000 characters over MCP, with `truncated: true` and `total_chars`; pass `max_chars` for more. The CLI is uncapped.
 
-**MCP tool surface (0.8.0).** `vb mcp` exposes the **lean** profile (85 verbs — the 80%-case: browse, extract, interact, screenshot, tabs, multi-session, the agent loop incl. `explore`/`expect`) by default, not all 143. Pass `vb mcp --caps=full` (or `all`) for everything, or a custom bucket CSV. The long tail (network, devtools incl. `console_*`, secrets, safety, liveview, goals, storage, **and plugin verbs**) is one re-registration away — note the lean default also hides dotted plugin verbs, so pass `--caps=full` or `--caps=lean,plugins` if an agent needs them over MCP.
+**MCP tool surface (0.8.0).** `vb mcp` exposes the **lean** profile (86 verbs — the 80%-case: browse, extract, interact, screenshot, tabs, multi-session, the agent loop incl. `explore`/`expect`) by default, not all 144. Pass `vb mcp --caps=full` (or `all`) for everything, or a custom bucket CSV. The long tail (network, devtools incl. `console_*`, secrets, safety, liveview, goals, storage, **and plugin verbs**) is one re-registration away — note the lean default also hides dotted plugin verbs, so pass `--caps=full` or `--caps=lean,plugins` if an agent needs them over MCP.
 
 **Not in the default tools:** `clean`, `session_close_all`, `session_delete` and
 `profile_delete`, because they reach other agents' sessions and saved logins. If a user wants
@@ -875,8 +886,8 @@ an agent to have them, add the bucket: `--caps lean,cleanup`.
 
 **`--caps min` — for clients without tool search.** Claude Code defers MCP tools
 behind tool search, so `lean` costs it little. A client that loads every schema
-on every turn pays for all 85 — about 71 KB, ~17.6k tokens of `tools/list`
-(`full`: 143 tools, ~118 KB, ~29.5k). `vb mcp --caps min` (or `vb setup --caps
+on every turn pays for all 86 — about 72 KB, ~17.8k tokens of `tools/list`
+(`full`: 144 tools, ~119 KB, ~29.7k). `vb mcp --caps min` (or `vb setup --caps
 min`) exposes 12 tools in ~15 KB, ~3.7k tokens: `explore`, `go`, `extract`,
 `screenshot`, `text`, `map_compact`, `click`, `fill`, `press`, `expect`,
 `session_close` and the always-on `status`. That covers reading a walled page and a short

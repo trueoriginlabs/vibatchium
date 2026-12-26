@@ -738,6 +738,12 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
          "force": _bool("Break the lease without the token.", False),
      }},
      "session_release", None),
+    ("login_check",
+     "Is this session still signed in to its site? Call it before a job that needs the login. "
+     "status: ok | needs_login | wrong_account | unknown. For needs_login and wrong_account, "
+     "show the user `message`: a person has to sign in. Works only if the user has set the "
+     "check with `vb login NAME --url URL --signed-in TARGET`.",
+     {"type": "object", "properties": {}}, "login_check", None),
     ("session_lease_info",
      "Report the lease state for a session (never returns the token).",
      {"type": "object", "properties": {"name": _str("Session name.")}},

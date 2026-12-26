@@ -6,6 +6,29 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+### new: ask whether a session is still signed in
+
+Tell vb once which page needs the login, and what only a signed-in user sees there:
+
+    vb login shop --url https://example.com/account --signed-in "@text:Sign out"
+
+From then on, `vb login --check shop` opens that page once, in a tab of its own, and answers
+`ok`, `needs_login`, `wrong_account` (with `--account TEXT`) or `unknown` with the reason. It
+ends with 0, 3, 4 or 5, so a job can start with `vb login --check shop && ...`. Agents have it
+as the tool `login_check`; they can't set the page over MCP or REST.
+
+For `needs_login` and `wrong_account`, the owner gets one message with the command to run, and
+no second one until a check has found the session signed in again. The message goes to your own
+program `~/.config/vibatchium/notify` if there is one (it gets the text on its input), else to
+the desktop. If that fails or takes longer than 10 seconds, the output says so and the next
+check tries again. `unknown` sends no message.
+
+Limits: vb checks only when asked, not on a schedule, and it doesn't sign in by itself. It
+decides from what the page shows: if a signed-out visitor is sent to another page, that counts
+as `needs_login`, also when the site did it for another reason, such as maintenance. While the
+check runs on an open session, other commands for that session wait. Without `--signed-in`,
+`vb login` works as before.
+
 ### fix: a saved login could be deleted or cut off by accident
 
 - **`start --ephemeral` on a saved profile is refused.** It used to delete the profile, logins

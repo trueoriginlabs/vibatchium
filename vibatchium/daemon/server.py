@@ -208,6 +208,7 @@ class Daemon:
     # mutations stay safe.
     SESSION_AUTOSTART_VERBS = frozenset({
         "go",  # auto-starts headless when called without a prior `start`
+        "login_check",
     })
 
     # 0.12.0: verbs that CAN run with no session at all (no auto-start, no

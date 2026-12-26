@@ -319,6 +319,8 @@ class BrowserSession:
     # can await it and reuse its fresh page instead of opening a second one.
     _reviving: bool = False
     _revive_task: object = None
+    # `login_check` has a tab of its own open.
+    checking_login: bool = False
     # Set by close_session: the pages it closes must not be revived.
     _closing: bool = False
     # 0.19.4: the browser-level CDP session of the file: load guard
@@ -345,6 +347,8 @@ def _wire_page_tracking(session: BrowserSession) -> None:
     close events trigger fallback to the newest remaining live page.
     """
     def on_new_page(page):
+        if session.checking_login:      # its own tab must not take over a job's
+            return
         # Make the new page the active one. Callers that want the old page
         # back can use `pages` + `page switch <index>`.
         session.page = page
