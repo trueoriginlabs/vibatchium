@@ -51,6 +51,14 @@ fill now refuse each other. `vb fill TARGET ""` works again, as the error text a
 If you used `fill --use-secret` together with an agent, change those passwords, and delete
 recordings made while you did.
 
+### going away in 0.23.0: the vault
+
+`vb secret`, `fill --use-secret`, one-time codes from the vault and `wait-email-code` will be
+removed. A password that a program types into a page can be read there, and guarding every way
+to it has not worked well enough. What stays is the simple way: `vb login NAME` opens a window,
+you sign in by hand, and vb keeps the login. vb will not delete your vault file, but it has no
+command that shows a stored password. Make sure you have them somewhere else too.
+
 ### fix: `vb update` said "updated" when nothing had changed
 
 An install held at one version (`uv tool install vibatchium==…`) stayed there, and vb still
