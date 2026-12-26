@@ -8,7 +8,8 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [0.22.0] — 2026-12-26
 
-vb now says when a newer version is out, and agents say that they use it.
+vb now says when a newer version is out, and agents say that they use it. **The vault is
+deprecated: an agent can still read a password it fills, and 0.23.0 removes it.**
 
 ### new: once a day, the daemon asks pypi.org for the newest version
 
@@ -62,7 +63,7 @@ with `vb login NAME` instead.
 If you used `fill --use-secret` together with an agent, change those passwords, and delete
 recordings made while you did.
 
-### going away in 0.23.0: the vault
+### deprecated: the vault, to be removed in 0.23.0
 
 `vb secret`, `fill --use-secret`, one-time codes from the vault and `wait-email-code` will be
 removed. A password that a program types into a page can be read there, and guarding every way

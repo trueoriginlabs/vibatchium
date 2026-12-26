@@ -49,7 +49,7 @@ purpose.
 |---|---|---|---|---|---|
 | N persistent logged-in sessions at once | **yes, free, one daemon** | 1 free (latest build) · more on Pro | one Chrome per agent session | yes, one daemon per session | one per profile dir |
 | Unattended ops: crash self-heal, leases, budgets, idle freeze, goals | **all of them** | — | partial (crash relaunch, idle timeout) | partial (idle timeout, restore) | idle timeout |
-| Vault fills a secret for the agent, only on its own site (origin-bound fill, TOTP) | yes, but an agent can still read it; goes away in 0.23.0 | — | — | vault, origin check | `--secrets` redaction |
+| Vault fills a secret for the agent, only on its own site (origin-bound fill, TOTP) | yes, but an agent can still read it; deprecated, removed in 0.23.0 | — | — | vault, origin check | `--secrets` redaction |
 | Prompt-injection scanning of page content | **yes** | — | — | boundary markers (opt-in), no scanning | — |
 | Browserless HTTP on the session's own cookies, Chrome TLS fingerprint · keyless web search | **yes** | — | — | — | — |
 | Browser | stock Chrome | own Chromium build | stock Chromium | Chrome for Testing default | stock Chrome |
@@ -85,11 +85,11 @@ vb --session alice act "open notifications" & vb --session bob extract & wait
 vb fleet-check --sessions alice,bob                                  # how twinned are they?
 ```
 
-**2. Credentials filled only into the site they belong to.** The vault fills a
+**2. Credentials filled only into the site they belong to (deprecated).** The vault fills a
 password or a live TOTP code into the page, and refuses on a lookalike site.
 **It does not keep the password from the agent:** there are known ways to read
-it back from the page (see the changelog for 0.22.0), and the vault goes away in
-0.23.0. For a login the agent must not know, use `vb login NAME` and sign in by
+it back from the page (see the changelog for 0.22.0). The vault is deprecated and
+0.23.0 removes it. For a login the agent must not know, use `vb login NAME` and sign in by
 hand. vb keeps the login.
 
 ```
@@ -480,8 +480,8 @@ Patchright's CDP-layer stealth still applies over `connect_over_cdp` — attach 
 
 vibatchium is built to drive *real* logins from an untrusted agent loop, so it
 tries to keep credentials away from the model, screenshots and logs. For passwords filled
-from the vault this has known gaps (see the changelog for 0.22.0), and the vault goes away
-in 0.23.0:
+from the vault this has known gaps (see the changelog for 0.22.0). The vault is
+deprecated and 0.23.0 removes it:
 
 - **Encrypted vault.** Passwords and TOTP secrets live in an XSalsa20-Poly1305
   vault keyed from the OS keyring or `VIBATCHIUM_SECRETS_KEY`.

@@ -381,8 +381,8 @@ the URL's hash-router fragment, so a cached plan won't replay on the wrong SPA v
 
 ## Authenticated flows — secrets, TOTP, email codes
 
-> **An agent can still read a password that the vault filled** (known ways: the changelog for
-> 0.22.0), and the vault goes away in 0.23.0. For a login the agent must not know, let the
+> **The vault is deprecated and 0.23.0 removes it.** An agent can still read a password that
+> it filled (known ways: the changelog for 0.22.0). For a login the agent must not know, let the
 > user sign in by hand: `vb login NAME --url URL`.
 
 Store credentials once in an encrypted vault and fill them from there:
