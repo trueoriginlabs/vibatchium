@@ -83,7 +83,7 @@ Issues = "https://github.com/trueoriginlabs/vibatchium/issues"
 Source = "https://github.com/trueoriginlabs/vibatchium"
 # Read by installed copies (vibatchium/updates.py). Raise it to the new version in
 # every release that closes a security hole; tests/test_updates.py checks that.
-"Oldest safe version: 0.23.0" = "https://github.com/trueoriginlabs/vibatchium/blob/master/CHANGELOG.md"
+"Oldest safe version: 0.23.1" = "https://github.com/trueoriginlabs/vibatchium/blob/master/CHANGELOG.md"
 
 [tool.hatch.version]
 path = "vibatchium/__init__.py"

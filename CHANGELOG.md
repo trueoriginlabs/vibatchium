@@ -6,10 +6,12 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
-### fix: `start --ephemeral` could delete a part of a saved profile
+## [0.23.1] — 2026-12-26
 
-With `--profile work/Default`, or the full path of a folder inside a profile, closing the session
-deleted that folder, logins included. vb now refuses that. The error names the profile.
+Security, and other fixes; nothing new. Update if you use `vb storage`, or `vb fetch` with a
+proxy or with addresses that others give you. Two things to check in your scripts: a `%` in a
+proxy password is now written as `%25`, and after a crash of the page, most reads return an
+error (`recovered: true`) until you open a page again.
 
 ### security: saved logins could end up in the wrong place
 
@@ -46,33 +48,10 @@ backslash or a space in the host, two `@`. In the login of a `--proxy` address, 
 as `%5C` and a space as `%20`. Limits: only the address you give is checked, not where a redirect
 leads, and a name can point to another machine by the time of the request.
 
-### fix: a proxy login with `%2F` or other escaped characters didn't work
+### fix: `start --ephemeral` could delete a part of a saved profile
 
-vb passed `p%2Fw` on as it is, or escaped it again. It now decodes the login once, so `/`, `?`
-and `#` work in a password when written as `%2F`, `%3F` and `%23`. **If your password has a `%`
-in it, write it as `%25`.**
-
-### fix: commands that could block a session or the whole daemon
-
-- `proxy info` on a parked session, and a slow DNS server during `fetch` or `search`, stopped other
-  sessions too. The page calls and the lookup now have a time limit.
-- `geo info` and `gpu info` waited for a busy session, and opening, closing or listing the others
-  waited with them. These two and `proxy info` now wait 2 seconds, then say that it is busy.
-- `storage export`, `checkpoint save` and `is` waited for a stuck page without a limit.
-- Thousands of blank lines or spaces in a page made the text scan and `extract` very slow.
-- A command larger than 64 KB, such as a long text for `fill`, was dropped without an answer. The
-  limit is now 64 MB, with an error above it.
-
-### fix: after `attach`, vb kept answering the dialogs of your own Chrome
-
-It stayed connected when the session was closed, and dismissed questions such as "Leave site?".
-Closing the session now disconnects. Your Chrome and its tabs stay open. And if that hangs, vb no
-longer ends another Chrome that uses the profile of the same name, such as a `vb login` window.
-
-### fix: `vb login --signed-in` took mistyped addresses
-
-An address such as `https:/user:password@site` was stored and shown in the message, login
-included. vb now accepts only `http` and `https` addresses with a host.
+With `--profile work/Default`, or the full path of a folder inside a profile, closing the session
+deleted that folder, logins included. vb now refuses that. The error names the profile.
 
 ### fix: vb could act on something else than you named, and report success
 
@@ -122,6 +101,34 @@ included. vb now accepts only `http` and `https` addresses with a host.
 - **Downloads were caught only in the first session** after a start of the daemon, and only in one
   tab. `download arm` now covers all tabs of its session, also new ones and after a relaunch.
   `download save` gives up waiting after 100 seconds; the download goes on in the background.
+
+### fix: commands that could block a session or the whole daemon
+
+- `proxy info` on a parked session, and a slow DNS server during `fetch` or `search`, stopped other
+  sessions too. The page calls and the lookup now have a time limit.
+- `geo info` and `gpu info` waited for a busy session, and opening, closing or listing the others
+  waited with them. These two and `proxy info` now wait 2 seconds, then say that it is busy.
+- `storage export`, `checkpoint save` and `is` waited for a stuck page without a limit.
+- Thousands of blank lines or spaces in a page made the text scan and `extract` very slow.
+- A command larger than 64 KB, such as a long text for `fill`, was dropped without an answer. The
+  limit is now 64 MB, with an error above it.
+
+### fix: a proxy login with `%2F` or other escaped characters didn't work
+
+vb passed `p%2Fw` on as it is, or escaped it again. It now decodes the login once, so `/`, `?`
+and `#` work in a password when written as `%2F`, `%3F` and `%23`. **If your password has a `%`
+in it, write it as `%25`.**
+
+### fix: after `attach`, vb kept answering the dialogs of your own Chrome
+
+It stayed connected when the session was closed, and dismissed questions such as "Leave site?".
+Closing the session now disconnects. Your Chrome and its tabs stay open. And if that hangs, vb no
+longer ends another Chrome that uses the profile of the same name, such as a `vb login` window.
+
+### fix: `vb login --signed-in` took mistyped addresses
+
+An address such as `https:/user:password@site` was stored and shown in the message, login
+included. vb now accepts only `http` and `https` addresses with a host.
 
 ## [0.23.0] — 2026-12-26
 
