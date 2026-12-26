@@ -640,11 +640,15 @@ def register_extra(daemon) -> None:
     @daemon.handler("record_start")
     async def _record_start(d, args):
         s = _session(d)
+        # A trace holds the value of every field, so it and a vault secret exclude
+        # each other (the fill checks `_recording`).
+        await _secret_guard.refuse_secret_readback(_entry(d), "record_start")
         await s.context.tracing.start(
             screenshots=bool(args.get("screenshots", True)),
             snapshots=bool(args.get("snapshots", True)),
             sources=bool(args.get("sources", False)),
         )
+        s._recording = True
         return {"recording": True}
 
     @daemon.handler("record_stop")
@@ -653,6 +657,7 @@ def register_extra(daemon) -> None:
         real = fspolicy.check_write(path, verb="record_stop")
         s = _session(d)
         await s.context.tracing.stop(path=real)
+        s._recording = False
         return {"path": path}
 
     # ─── highlight (visual debug) ─────────────────────────────────────────

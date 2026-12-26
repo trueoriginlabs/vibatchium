@@ -2159,7 +2159,7 @@ def fill(ctx, target, text_arg, timeout_ms, index, use_secret, allow_cross_origi
         if allow_cross_origin:
             args["allow_cross_origin"] = True
     else:
-        if not text_arg:
+        if text_arg is None:    # "" clears the field
             click.echo("error: TEXT or --use-secret required", err=True)
             sys.exit(2)
         args["text"] = text_arg

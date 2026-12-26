@@ -349,6 +349,14 @@ def test_line_breaks_never_reach_curl():
     assert src.count("_f.refuse_line_breaks(") == src.count("_cc.AsyncSession()")
 
 
+def test_an_empty_text_clears_a_field(vb, monkeypatch):
+    """The refusal of a read-back verb tells people to run `vb fill TARGET ""`."""
+    sent = []
+    monkeypatch.setattr(cli, "call", lambda cmd, args=None, **k: sent.append(args) or {"filled": "#f"})
+    assert vb("fill", "#f", "").exit_code == 0
+    assert sent[0]["text"] == ""
+
+
 def test_banner_fits_a_terminal():
     assert all(len(line) < 80 for line in updates.banner().splitlines())
     assert vibatchium.__version__ in updates.banner()

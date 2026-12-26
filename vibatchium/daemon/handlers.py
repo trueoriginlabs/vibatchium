@@ -293,6 +293,22 @@ _MASK_JS = """el => {
     el.style.setProperty('-webkit-text-security', 'disc', 'important');
     el.__vbSecret = true;
     if (!el.hasAttribute('data-masked')) el.setAttribute('data-masked', 'filled');
+    // React copies a field's value into its `value` attribute (into the text of a
+    // <textarea>). From there it reaches html, attr, Playwright's error messages and
+    // any selector on the value. Clearing the copy leaves the field itself alone; the
+    // observer runs before the next command can look.
+    const dropCopy = () => {
+      if (!el.__vbSecret || !el.value) return;
+      if (el.getAttribute('value')) el.removeAttribute('value');
+      if (el.tagName === 'TEXTAREA' && el.textContent) el.textContent = '';
+    };
+    if (el.__vbDropCopy) el.__vbDropCopy();     // the second call, after the write
+    else {
+      el.__vbDropCopy = dropCopy;
+      new MutationObserver(dropCopy).observe(el, {
+        attributes: true, attributeFilter: ['value'],
+        childList: true, characterData: true, subtree: true});
+    }
     // 0.19.4: no clipboard/drag route out either. `keys ctrl+a ctrl+c` on a
     // text-type secret field, then a paste on another site, would read the
     // value back without any read verb. Listeners added here (isolated world)
@@ -569,6 +585,10 @@ async def _fill_secret(args, loc, entry=None):
             getattr(entry, "session", None), site)
         if fulfill:
             raise _guard.CallerJsTaintError(fulfill)
+        if getattr(getattr(entry, "session", None), "_recording", False):
+            raise PermissionError(
+                f"refusing to fill a {site!r} secret: `record` is running, and a "
+                f"recording holds everything that is filled. `record stop` first.")
         # Wait for the field to be fillable WITHOUT focusing it (the write
         # below never uses focus or the keyboard).
         await handle.wait_for_element_state("visible", timeout=timeout)

@@ -40,6 +40,17 @@ read. The mark is now `data-masked`, and the guards no
 longer depend on it: a page that changes it can't switch them off. `vb verify-url --check-http` sent `vibatchium-verify/1.0`
 as its browser name and now sends a plain `Mozilla/5.0`.
 
+### security: on some login pages an agent could read a password filled from the vault
+
+React copies what is in a field into the page's HTML. There, `html`, `attr`, `extract-fields`,
+the error text of an ambiguous click (also in the daemon's log) and selectors that guess the
+value could reach it until the form was sent. vb now removes that copy as soon as it appears.
+A recording (`vb record`) holds every filled value on any page, so a recording and a vault
+fill now refuse each other. `vb fill TARGET ""` works again, as the error text advises.
+
+If you used `fill --use-secret` together with an agent, change those passwords, and delete
+recordings made while you did.
+
 ### fix: `vb update` said "updated" when nothing had changed
 
 An install held at one version (`uv tool install vibatchium==…`) stayed there, and vb still

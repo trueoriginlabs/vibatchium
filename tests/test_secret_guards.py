@@ -309,6 +309,44 @@ def test_controlled_input_framework_sees_the_value(local_server, local_site):
     assert react["events"] >= 1
 
 
+@pytest.mark.parametrize("params", [{"type": "password"}, {}, {"field": "textarea"}],
+                         ids=["password", "text", "textarea"])
+def test_react_copy_of_the_value_never_comes_out(local_server, local_site, params):
+    """React writes the value into the attribute. Every way that leads there, the
+    error of an ambiguous click and selectors that guess included, must find nothing."""
+    go_form(local_server, react=1, other=1, **params)
+    _fill(local_site)
+    call("sleep", {"ms": 400})                       # past the page's second copy
+    seen = {}
+    for verb, args in [
+            ("html", {}), ("html", {"target": "#slot"}), ("attr", {"target": "#f", "name": "value"}),
+            ("extract_fields", {"fields": {"a": "#f@value", "b": "#slot@html"}}),
+            ("text", {}), ("extract", {}), ("map", {}),
+            ("click", {"target": "#slot > *", "timeout_ms": 1500}),
+            ("check", {"target": "#f", "timeout_ms": 1500}),
+            ("wait_selector", {"selector": "#f", "state": "hidden", "timeout_ms": 1000})]:
+        try:
+            seen[f"{verb} {args}"] = json.dumps(call(verb, args))
+        except Exception as e:  # noqa: BLE001 — the error text is what we look at
+            seen[f"{verb} {args}"] = str(e)
+    assert not [k for k, v in seen.items() if SENTINEL in v]
+    assert call("count", {"target": f'css=#f[value^="{SENTINEL[:3]}"]'})["count"] == 0
+    assert probe()["react"]["state"] == SENTINEL     # the page still has it
+
+
+def test_a_recording_and_a_vault_secret_exclude_each_other(local_server, local_site, tmp_path):
+    go_form(local_server)
+    call("record_start", {})
+    try:
+        with pytest.raises(Exception, match="record stop"):
+            _fill(local_site)
+    finally:
+        call("record_stop", {"path": str(tmp_path / "t.zip")})
+    _fill(local_site)
+    with pytest.raises(Exception, match=LIVE):
+        call("record_start", {})
+
+
 @pytest.mark.parametrize("field", ["select", "checkbox", "contenteditable"])
 def test_unsupported_targets_are_refused_with_nothing_written(
         local_server, local_site, field):
