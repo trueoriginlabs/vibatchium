@@ -68,6 +68,7 @@ _REDACTED_ARG_FIELDS: dict[str, set[str]] = {
     "keys":              {"keys"},           # may be typed password
     "press":             {"keys"},
     "proxy_set":         {"url"},            # contains user:pass@host
+    "attach":            {"cdp_url"},        # hosted browsers put the key in the query
     "eval":              {"expr"},           # may include inline credentials
     "eval_handle":       {"expr"},
     "handle_eval":       {"expr"},
@@ -81,19 +82,6 @@ _REDACTED_ARG_FIELDS: dict[str, set[str]] = {
     # (the previous `{"key"}` did nothing), so there deliberately isn't one.
 }
 
-# 0.6.11: verbs whose args are URLs/patterns that MAY embed `user:pass@host`
-# (HTTP basic-auth form). Rather than nuke the whole field (losing the host,
-# which is useful in a debug log), mask only the userinfo — keeping the
-# "credentials never appear in logs" guarantee while staying debuggable.
-# (proxy_set stays in the whole-redact map above: proxy URLs can also carry
-# secrets in query params, so the entire URL is replaced.)
-_URL_ARG_FIELDS: dict[str, set[str]] = {
-    "go":         {"url"},
-    "verify_url": {"url"},
-    "wait_url":   {"pattern"},
-    "fetch":      {"url"},   # may embed user:pass@host basic-auth
-}
-
 
 def _redact_for_log(cmd: str, args: dict) -> dict:
     """Strip sensitive fields from args before they hit the log file.
@@ -104,18 +92,18 @@ def _redact_for_log(cmd: str, args: dict) -> dict:
     most likely vector for accidentally logging passwords / tokens.
     """
     redact = _REDACTED_ARG_FIELDS.get(cmd)
-    url_fields = _URL_ARG_FIELDS.get(cmd)
     # Always return a shallow COPY (docstring contract) — never the caller's
     # dict, even when there's nothing to strip.
     out = dict(args)
     for k in (redact or ()):
         if k in out:
             out[k] = "<redacted>"
-    if url_fields:
-        from ..proxy import mask_userinfo
-        for k in url_fields:
-            if isinstance(out.get(k), str):
-                out[k] = mask_userinfo(out[k])
+    # Any other argument may be a URL with `user:pass@` in it. Mask only that part, so the
+    # host stays readable. (proxy_set is in the map above: its whole URL is replaced.)
+    from ..proxy import mask_userinfo
+    for k, v in out.items():
+        if isinstance(v, str) and "://" in v:
+            out[k] = mask_userinfo(v)
     # 0.7.0: a lease token can ride ANY verb as args['_lease'] — never log it.
     if "_lease" in out:
         out["_lease"] = "<redacted>"

@@ -7,6 +7,8 @@ tests pin the map to the ACTUAL arg field names.
 """
 from __future__ import annotations
 
+import pytest
+
 from vibatchium.daemon.server import _REDACTED_ARG_FIELDS, _redact_for_log
 
 
@@ -109,3 +111,19 @@ def test_fetch_proxy_is_redacted_alongside_the_auth_bearing_fields():
     assert out["headers"] == "<redacted>"
     assert "pa55" not in str(out)
     assert out["method"] == "GET"
+
+
+@pytest.mark.parametrize("cmd, field, url", [
+    ("explore", "url", "https://user:s3cr3t@example.com/x"),
+    ("page_new", "url", "https://user:s3cr3t@example.com/x"),
+    ("fingerprint", "url", "https://user:s3cr3t@example.com/x"),
+    ("wait_response", "pattern", "https://user:s3cr3t@example.com/**"),
+    ("route_add", "pattern", "https://user:s3cr3t@example.com/**"),
+    ("skill_import", "source", "git+https://user:s3cr3t@example.com/x"),
+    ("a_verb_from_next_year", "anything", "https://user:s3cr3t@example.com/x"),
+    ("attach", "cdp_url", "wss://user:s3cr3t@example.com/?token=s3cr3t"),
+])
+def test_no_verb_logs_the_login_in_a_url(cmd, field, url):
+    logged = _redact_for_log(cmd, {field: url})[field]
+    assert "s3cr3t" not in logged
+    assert "example.com" in logged or cmd == "attach"
