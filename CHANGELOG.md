@@ -6,6 +6,10 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+## [0.23.3] — 2026-12-27
+
+Newer minimum versions for two libraries with known security holes. No changes to vb's commands.
+
 ### security: Pillow 13.0.0 and aiohttp 3.14.4 are now the oldest versions allowed
 
 `uv.lock` already had fixed versions, but `pip install vibatchium[all]` could keep an older one that
