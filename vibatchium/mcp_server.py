@@ -197,7 +197,8 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "screenshot), capped by max_chars. `mode`: markdown (default) | links "
      "(deduped {url,text}, absolute post-hydration URLs) | assets ({url,type,rel?}"
      ", data: dropped) | main (main-content only via density scorer). `plain_text: "
-     "true` = the page's visible text, because the Markdown came out nearly empty.",
+     "true` = the visible text follows, because the Markdown had none. `more_text: N` = the "
+     "page shows N more characters, mostly in menus: `text` reads them.",
      {"type": "object", "properties": {
          "target": _str("Optional @eN / @text: / @label: / CSS to scope extraction to a subtree "
                         "(honored by markdown/links/assets; mode=main is whole-page and rejects it)."),
@@ -602,9 +603,9 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "finds URLs, `fetch`/`explore` read them. Engines are tried in order "
      "(ddg → ddg-lite → browser, a throwaway one) until one answers; `attempts` "
      "says why the others didn't. ok=false: `reason` is all_declined (walls or "
-     "rate limits, NOT an empty web), unrelated (the results had nothing to do "
-     "with the query) or no_matches. Returns [{rank, title, url, snippet}] and "
-     "`match`, how well they fit (0 to 1). Never reuses a session's cookies. "
+     "rate limits, NOT an empty web), unrelated (Bing only: nothing to do with the "
+     "query), query_too_long or no_matches. Returns [{rank, title, url, snippet}] and "
+     "`match`, how well they fit (0 to 1), with a `hint` if badly. Never reuses a session's cookies. "
      "Needs `pip install vibatchium[fetch]`; gated behind the `search` cap "
      "(off by default). No date filter is exposed on purpose — DuckDuckGo's "
      "mislabels article dates badly enough to corrupt a timeline; confirm "

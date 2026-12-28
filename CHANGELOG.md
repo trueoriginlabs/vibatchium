@@ -6,151 +6,124 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
-vb reported things as done, right or finished that weren't. A click or key whose client has gone is
-called off or not repeated, keys go to the element that was named, and the answer says what else happened.
-Where that has limits, it says so below.
+vb reported things as done, right or finished that weren't. This release is about that.
 
-**What may change for your scripts:** `type` and `press` can refuse now, if the keys would go to something
-else than the target, and first wait up to 30 s for a field that is hidden or disabled. `expect` waits for
-text and address, up to `timeout_ms` (10 s). `text --settle` after a click can take longer, up to its 5 s.
-A click whose new page is slow is a success with `still_loading: true`, not an error. Any answer of a
-session command can have `page_events`, and the command line writes lines that start with `vb: ` to
-stderr. `search` tries `ddg`, `ddg-lite` and then DuckDuckGo in a browser of its own, no longer Bing, and
-`vb search` exits with 1 whenever it has no answer: also with `--json`, and also if there are no matches,
-which used to be 0.
+**What may change for your scripts**
+
+- `type` and `press` can refuse, if the keys would go to something else than the target. For a field that is
+  hidden or disabled they first wait up to 30 s.
+- `expect` waits for text and address, up to `timeout_ms` (10 s). `text --settle` after a click can take
+  longer, up to its 5 s.
+- A click whose new page is slow is a success with `still_loading: true`, not an error.
+- Any answer of a session command can have `page_events`. The command line writes lines that start with
+  `vb: ` to stderr.
+- `search` no longer goes on to Bing when DuckDuckGo refuses, but to DuckDuckGo in a browser of its own.
+- SDK: a lost connection used to be a JSON error. Now it is `client.NoAnswer`, and so is the time limit. It is a
+  `DaemonError` and still a `TimeoutError`.
 
 ### fix: a click happens once, and not at all if nobody waits for it any more
 
-- **Before,** a click that waited for its button went on when its client was killed, cancelled or
-  out of time. It went out seconds later, and the retry made two orders. **Now** `click`, `dblclick`,
-  `fill`, `type`, `press`, `check` and `uncheck` are called off if the client goes while they wait for
-  their element, and so is a session command whose client goes before its turn. The same over MCP
-  when the client cancels the call.
-- If a `click`, `dblclick`, `type`, `press` or `keys` went out although its client had gone, vb
-  refuses the same command once, for 2 minutes: `not done again`. Look at the page. The next
-  repetition is done, and so is one after any other command that reads or uses the page.
-- `click --auto-dismiss-banners` clicked a second time although the first click had gone out, if the
-  new page was slow. It no longer does.
-- A `click` or `press Enter` that went out, but whose new page didn't answer in time, was an
-  error saying that the element "never became ready". It is a success with `still_loading: true`. If
-  the page didn't even confirm the click, the error says that it may have gone out.
-- No answer in time, or a lost connection, is an error in one line, not a Python traceback. It says that
-  the command may be done or may still happen. The client waits at least 30 s longer than the command's
-  own `--timeout`.
+- **Before,** a click that waited for its button went on when its client was killed, cancelled or out of time. It
+  went out seconds later, and the retry made two orders. **Now** `click`, `dblclick`, `fill`, `type`, `press`,
+  `check` and `uncheck` are called off if the client goes while they wait for their element, and so is a
+  session command whose client goes before its turn.
+- If a `click`, `dblclick`, `type`, `press` or `keys` went out although its client had gone, the same command is
+  refused once, for 2 minutes: `not done again`. Look at the page. The next repetition is done, and so is one
+  after any other command that reads or uses the page.
+- `click --auto-dismiss-banners` clicked twice if the new page was slow. It no longer does.
+- If the page didn't even confirm the click, the error says that it may have gone out. No answer from vb in
+  time is an error in one line. The client waits at least 30 s longer than the command's own `--timeout`.
 - `eval "new Date()"` ended the connection without an answer. It gives the date as text.
-- Limits: a click that waits for something covering its button or box, also from outside its iframe, can't be
-  called off, only kept from being repeated. `hover`, `select` and `upload` still go on without their
-  client, and aren't kept from being repeated. A retry that names the element differently is another
-  command. REST clients that hang up aren't noticed, and neither is an MCP client that gives up without
-  sending a cancel: its retry makes two orders. All this was tried on Linux only.
+- Limits: a click that waits for something covering its button can't be called off, only kept from being repeated.
+  `hover`, `select` and `upload` go on without their client, and can be repeated. A retry that names the
+  element differently is another command. REST clients that hang up aren't noticed, nor is an MCP client that
+  gives up without a cancel. All this was tried on Linux only.
 
 ### fix: keys go to the element that was named
 
-- **Before,** `type` on a label, a plain box, a disabled field or a part of a rich text editor
-  reported success, and the text went to whatever had the keyboard: 7 typed at a note made 100 in
-  "Amount" 7100. `press Enter` on plain text could send a form. **Now** both check where the keyboard
-  is before the first key, and refuse with the name of what has it.
-- Fine as before: the field itself, its label, a box or web component whose field has the keyboard, and
-  the page itself (`press body Escape`). If nothing has the keyboard, `press` on any element reaches the
-  page (`press canvas ArrowLeft`). New: text inside a label, such as `@text:Email`, reaches the label's
-  field, and `type` on a dialog leaves the keyboard on the field in it that has it.
-- If a field is hidden or disabled, or for `type` read-only, vb waits up to 30 s for that to change, as
-  `fill` does. Then the error says which it was.
-- Limit: if a field passes the focus on to another one by itself, such as a search box that opens a panel
-  with a field of its own, `type` on it refuses, although that text used to land in the panel. A dialog
-  that holds on to the keyboard looks the same to vb. The error names the field that has it: type there.
+- **Before,** `type` on a label, a plain box or a disabled field reported success, and the text went to whatever
+  had the keyboard: 7 typed at a note made 100 in "Amount" 7100. `press Enter` on plain text could send a
+  form. **Now** both look where the keyboard is before the first key, and refuse with the name of what has it.
+- `type` works on the field itself, its label, text inside the label (`@text:Email`, new), and a box or web component whose
+  field has the keyboard. It refuses a read-only field. `press` also reaches the page itself (`press body
+  Escape`), and through any element that isn't a form control if nothing has the keyboard (`press canvas ArrowLeft`).
+- Limit: if a field passes the keyboard on to one outside of it, such as a search box that opens a panel, `type`
+  on it refuses, although that text used to land in the panel. The error names the field that has it: type there.
 
 ### fix: a read after an input sees its result, or says that it isn't finished
 
-- **Before,** `text --settle` looked only at the text: if the server took longer than about a second,
-  it gave the text from before the click, without a hint. **Now** it waits for what the page has asked
-  its server since the last input on that tab, and for a moment after the answer. If that takes over
-  5 s, it says `still_rendering: true`.
-- `text`, `extract`, `map` and other reads don't wait, but have `still_rendering: true` too while such
-  an answer is open, for its first 10 s.
-- After an input that leads to another page, both read it as after `go`: what the old page has asked for no
-  longer counts, and a request of the new one counts for its first 1.5 s, so that ads and statistics don't
-  cost the 5 s.
-- `expect` repeats its checks of text and address until they hold or the time is over. It takes the
-  first match of its target, like `wait selector`. A page that doesn't tell its title no longer counts
-  as "not walled".
-- A complete page with 100 characters or fewer cost 5 s and the flag. It counts as finished after
-  about 1.5 s if it has no scripts or shows a form field, and no request is open.
-- Time in which the page was too busy to answer no longer counts as quiet time, so a very busy page can
-  have `still_rendering: true` where it had none.
-- vb no longer keeps something in memory for every request of a page after `go` (about 67 MB in 4,800
-  requests here).
-- Limits: a page that changes by script, without loading another one, and holds a request open for something
-  else, such as a video, an ad or its own statistics, costs the 5 s and the flag. Requests from inside an
-  iframe of another site aren't seen, nor are answers over a WebSocket, an event stream or a worker.
+- **Before,** `text --settle` gave the text from before the click if the server took longer than about a second.
+  **Now** it waits for what the page has asked its server since the last input on that tab, and says
+  `still_rendering: true` if that takes over 5 s. Other reads don't wait, but have the same flag while such an
+  answer is open, for its first 10 s. After an input that leads to another page it is as after `go`.
+- `expect` repeats its checks of text and address until they hold or the time is over, and takes the first match
+  of its target. A page that doesn't tell its title no longer counts as "not walled".
+- A complete page with 100 characters or fewer cost 5 s and the flag. It counts as finished after about 1.5 s if
+  it has no scripts or shows a form field, and no request is open.
+- A page that was too busy to answer no longer counts as quiet, so it can have the flag where it had none.
+- vb no longer keeps something in memory for every request after `go` (about 67 MB in 4,800 requests here).
+- Limits: a page that changes by script, without loading another one, and holds a request open, such as a video,
+  an ad or its own statistics, costs the 5 s and the flag. Requests from inside an iframe of another site
+  aren't seen, nor are answers over a WebSocket, an event stream or a worker.
 
 ### feat: the answer says what else happened
 
-- `page_events`, first in the answer: a dialog with its text and vb's answer to it, a new tab with its
-  address, a download with its number. Up to 20 are kept until a session command succeeds.
-- A click that opens a tab ends when the session is on that tab and it has an address. Before, `url` and
-  `text` could answer for the old page. If the new page's server takes over 10 s, the click ends without
-  the address: `new_tab` is empty and has `still_loading: true`.
-- `click --accept-dialog` (MCP `accept_dialog`) says yes to the first question that the page asks during
-  the click, not while vb waits for the button or clicks a banner away. Without it, and without
-  `vb dialog accept`, the answer is no, as before. Limits: a question that comes only after an answer of
-  the server gets a no. While something covers the button, a question that the page asks by itself gets
-  the yes.
-- `click` and `press` give the new `url` if the address changed, and `refused_fields` if the browser
-  refused fields of that button's form (or of that field's, with Enter), with its reasons.
-- `download list` and `download save` work without `download arm`.
-- What comes from the page in these fields goes through the prompt-injection scan.
-- After `attach`: only dialogs of the active tab are reported, downloads only after `download arm`, and a
-  new tab can be missing until the next answer.
+- `page_events`, first in the answer: a dialog with its text and vb's answer to it, a new tab with its address, a
+  download with its number. Up to 20 are kept until a session command succeeds. `download list` and
+  `download save` work without `download arm`.
+- A click that opens a tab ends when the session is on that tab and it has an address. Before, `url` and `text`
+  could answer for the old page. After 10 s it ends without the address (`still_loading: true` in the event).
+- `click --accept-dialog` (MCP `accept_dialog`) says yes to the first question that the page asks during the click.
+  Without it, and without `vb dialog accept`, the answer is no, as before. Limits: a question that comes only
+  after an answer of the server gets a no. While something covers the button, any question gets the yes.
+- `click` and `press` give the new `url` if the address changed, and `refused_fields` with the browser's reasons if
+  it refused fields of the form.
+- `vb go`, `vb text`, `vb click` and others print one value, as before. What else matters goes to stderr, one line
+  each: a refusal by the site, still loading, dialogs, new tabs, downloads, refused fields, a new address, text
+  that reads like instructions to an agent, lost tables, cut-off text. The new address and that of a tab are there without
+  a login and without what follows `?` or `#`. With `--json`, and in commands that print their whole answer, it is
+  in the answer instead.
+- What a page puts into an error can't look like a line of vb's own on stderr, and `page_events` and
+  `refused_fields` go through the prompt-injection scan.
+- After `attach`: only dialogs of the active tab are reported, downloads only after `download arm`, and a new tab
+  can be missing until the next answer.
 - A `go` that starts the session itself no longer reports success if the page crashes while it settles.
-
-### feat: the command line says it too
-
-- `vb go`, `vb text`, `vb click` and others print one value. What else matters now goes to stderr, one
-  line each: refused by the site or a bot check (with the `advice`), still loading, dialogs, new tabs,
-  downloads, refused fields, a new address, text that reads like instructions to an agent, lost tables,
-  cut-off text. The address of the page or of a new tab ends at `?` or `#` there, because what follows can
-  be a secret.
-- What these commands print to stdout is as before. Commands that print their whole answer, such as
-  `vb pages`, and `--json` can have `page_events` and `still_rendering` in it. The exit codes are as before
-  (`vb search` has a new one, see below).
-- What a page puts into an error, such as the name of a field, can't look like a line of vb's own on
-  stderr.
 
 ### fix: `search` doesn't give out results that have nothing to do with the query
 
-- **Before,** when DuckDuckGo refused our light request, as it does after some queries, vb asked Bing,
-  which mostly answered with pages about something else, and vb said `ok: true`. **Now** the
-  last step is DuckDuckGo's page in a throwaway browser session. It uses the places that `explore` uses,
-  waits up to 20 s for one, and costs a browser start. With `--proxy` there is no such step, because the
-  browser would go out directly. Bing is there as `--engine bing`.
-- `match` in the answer and in `attempts` is the share of the query's words found in title, snippet or
-  address, on average over the best three results. Below 0.34 (Bing: 0.6) they are left out, and if
-  no engine does better, the answer is `ok: false` with `reason: "unrelated"`. Limit: it compares words. If a
-  search engine corrects a misspelled query by itself, or answers in other words or another language,
-  good results can be left out too.
-- `no_matches` is there only if DuckDuckGo's page says so itself, and vb then asks no further. A page that vb
-  can't read counts as declined. Limit: vb doesn't recognise Bing's page for "no results".
-- `vb search` without an answer exits with 1, also with `--urls` and `--json`. With `--urls` the reason
-  goes to stderr.
+- **Before,** when DuckDuckGo refused our light request, as it does after some queries, vb asked Bing, which mostly
+  answered with pages about something else, and vb said `ok: true`. **Now** the last step is DuckDuckGo's page in
+  a throwaway browser. It uses the places that `explore` uses, waits up to 20 s for one, and costs a browser
+  start. It always goes out directly, so there is no such step with `--proxy`. Bing is there as `--engine bing`.
+- `match` is the share of the query's words found in title, snippet or address, over the best three results. Bing's
+  results are left out below 0.6 (`ok: false`, `reason: "unrelated"`). DuckDuckGo's are always given, below 0.34
+  with a `hint`. Limit: it compares words, so good results in other words or another language match badly.
+- `did_you_mean` is what DuckDuckGo has searched for instead of a misspelled query.
+- DuckDuckGo gives no answer to a query of more than 500 characters (fewer in scripts other than Latin). vb
+  doesn't send it, and says `reason: "query_too_long"`.
+- `no_matches` is there only if DuckDuckGo's page says so itself. A page that vb can't read counts as declined.
+  Limit: vb doesn't recognise Bing's page for "no results".
+- `vb search --urls` and `--json` exit with 1 too if there is no answer. That there are no matches is an answer: 0.
+- A broken result page can no longer block the daemon for a minute or more.
 
-### fix: `extract` loses less text, and says when it had to give up structure
+### fix: `extract` loses less text, and says what is missing
 
 - Lost before, there now: what follows an `<embed>` or an `<img alt>` without a value, the headline in the
-  `<header>` of an article, main or section, and the text of a page that sits inside a form (more text in
-  forms than outside; without its buttons, selects and text areas).
-- A picture that is written into the page as `data:` is its alt text, not its data: one news site's front
-  page went from 93,000 to 70,000 characters.
-- If the Markdown comes out under 200 characters and the page shows much more, you get its visible text and
-  `plain_text: true`. If the HTML parser fails, the answer says `parse_failed: true`. The command line
-  says both on stderr.
-- On 34 real pages no word was lost. Limit: what a site puts into the header of its main part comes along
-  too, on Wikipedia the list of languages.
+  `<header>` of an article, main or section, and the text of a page that sits inside a form. A form stays if
+  there is more text in forms than outside, it can be seen, and it holds the main heading or there is little else.
+  For the others `forms_hint` says how much text they have.
+- A picture that is written into the page as `data:` is its alt text, not its data, or `[image](address)` if it is
+  all that a link has.
+- `plain_text: true`: the Markdown had no text, or the HTML parser failed (`parse_failed: true`), so the visible text
+  of the page follows it. `more_text: N`: the Markdown is short, and the page shows N more characters, mostly in
+  menus. The command line says both on stderr.
+- On 36 real pages no word and no address was lost, and 11 got longer. Limit: what a site puts into the header
+  of its main part comes along too, such as a list of languages.
 
 ### fix: two screenshots in the same second have two names
 
-- `vb screenshot` without `-o` named the file by the second, so two agents could get the same file, with
-  the page of the other one. The name now has the session and some random characters.
+- `vb screenshot` without `-o` named the file by the second, so two agents could get the same file. The name now has
+  the session and some random characters.
 
 ## [0.24.0] — 2026-12-29
 

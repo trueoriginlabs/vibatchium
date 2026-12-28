@@ -120,7 +120,7 @@ free slot.
 - `vb explore <url>` — look at a page: text + screenshot, auto-closes.
 - `vb research --target <url> --intent "..." --intent "..."` — parallel fan-out.
 - `vb observe` then `vb act "<instruction>"` — semantic see-then-do.
-- `vb search "<query>"` — find URLs. No browser, no API key, no host budget.
+- `vb search "<query>"` — find URLs. No session, no API key, no host budget.
 
 ## Four rules that decide whether this is fast or slow
 
@@ -182,10 +182,11 @@ WebSearch for what it can't serve.
 
 - Engine LADDER `ddg → ddg-lite → browser` (DuckDuckGo in a throwaway browser),
   tried until one answers. Pin with `--engine` when you need determinism.
-- Without an answer the exit code is 1. `reason` in `--json` says what to do:
-  `all_declined` (walls or rate limits: wait or use a proxy), `unrelated` (the
-  results had nothing to do with the query) or `no_matches`: rephrase it.
-  `attempts` has the answer of each engine.
+- Without results `reason` in `--json` says what to do: `all_declined` (walls or
+  rate limits: wait or use a proxy), `query_too_long` (over 500 characters),
+  `unrelated` (Bing only) or `no_matches`: rephrase it. The exit code is 1, and 0
+  for `no_matches`. `attempts` has the answer of each engine. A `hint` beside
+  results means that they fit the query badly: check them.
 - Engines rate-limit **per IP**. On a wide fan-out pass `--proxy <url>` rather
   than hammering one address. `HTTP(S)_PROXY` is never consulted — unset always
   means direct egress.
