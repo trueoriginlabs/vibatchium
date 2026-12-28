@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,8 @@ from patchright.async_api import async_playwright
 
 from vibatchium.daemon import browser, driver_guard
 from vibatchium.daemon.registry import SessionRegistry
+
+from .local_site import WORDS, Site, Vb
 
 USER, PASSWORD = "paiduser", "paidpass"
 
@@ -291,6 +294,62 @@ def test_only_a_driver_with_both_lines_once_gets_an_ok(tmp_path, lines, ok):
     r = _driver_node(_transport.get_driver_env(), "require(process.argv[1])", str(bundle))
     assert r.stdout == "started\n", r.stderr
     assert driver_guard.active() is ok
+
+
+# ─── a tab that closes at once ──────────────────────────────────────────
+
+TABS = "this._networkManager.setRequestInterception(true);"
+
+
+@pytest.mark.parametrize("tabs", [[TABS], [], [TABS, TABS]], ids=["tabs", "no-tabs", "tabs-twice"])
+@pytest.mark.parametrize("proxy", [[PAGES, CLIENT], [PAGES]], ids=["proxy", "no-proxy"])
+def test_the_change_for_tabs_and_those_for_a_login_are_on_their_own(tmp_path, caplog, proxy, tabs):
+    bundle = tmp_path / "coreBundle.js"
+    bundle.write_text("function made() {" + "\n".join(f"/* {x} */" for x in [*proxy, *tabs])
+                      + "}\nconsole.log(JSON.stringify(made.toString()))")
+    r = _driver_node(_transport.get_driver_env(), "require(process.argv[1])", str(bundle))
+    made = json.loads(r.stdout)
+    assert ("withhold" in made) is (len(proxy) == 2)
+    assert made.count(TABS[:-1] + ".catch(() => {});") == (len(tabs) == 1)
+    assert driver_guard.active() is (len(proxy) == 2)
+    said = [x.getMessage() for x in caplog.records]
+    assert [("tab that closes at once" in x, f"found {len(tabs)} times" in x) for x in said if "proxy login" not in x] == (
+        [] if len(tabs) == 1 else [(True, True)])
+    assert any("proxy login" in x for x in said) is (len(proxy) != 2)
+
+
+def test_the_installed_driver_has_all_the_lines_once(caplog):
+    """The change for tabs goes away with the update to Patchright 1.64.4, which has it."""
+    _, cli = _driver.compute_driver_executable()
+    text = (Path(cli).parent / "lib" / "coreBundle.js").read_text(encoding="utf-8")
+    assert [text.count(x) for x in (PAGES, CLIENT, TABS)] == [1, 1, 1]
+    _start_a_driver()
+    assert driver_guard.active() and not caplog.records
+
+
+def test_tabs_that_close_at_once_do_not_end_the_driver():
+    """The tab of a download closes while the driver still sets it up. That ended the driver,
+    and with it the open pages of all sessions. A daemon of its own: if it goes wrong here,
+    nothing else goes with it."""
+    page = "<title>t</title><a id=f target=_blank href=/file.txt>file</a>" + WORDS
+    site = Site({"/": page})
+    vb = Vb(site, VIBATCHIUM_SELF_HEAL="0")
+    names = [f"tabs-{n}" for n in range(4)]
+
+    def clicks(name):
+        def ask(cmd, **args):
+            return vb.daemon.call(cmd, args, session=name)
+        ask("start", headless=True)
+        ask("go", url=site.url + "/", wait_for_render=False)
+        for _ in range(100):
+            ask("click", target="#f")
+        return ask("title")["title"]
+    try:
+        with ThreadPoolExecutor(len(names)) as pool:
+            assert list(pool.map(clicks, names)) == ["t"] * len(names)
+    finally:
+        vb.close()
+        site.close()
 
 
 def test_a_lost_report_does_not_stop_the_driver(tmp_path):

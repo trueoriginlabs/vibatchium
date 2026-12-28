@@ -36,10 +36,11 @@ vb reported things as done, right or finished that weren't. This release is abou
 - If the page didn't even confirm the click, the error says that it may have gone out. No answer from vb in
   time is an error in one line. The client waits at least 30 s longer than the command's own `--timeout`.
 - `eval "new Date()"` ended the connection without an answer. It gives the date as text.
-- Limits: a click that waits for something covering its button can't be called off, only kept from being repeated.
-  `hover`, `select` and `upload` go on without their client. They and all others that aren't named above, such as
-  `mouse` and `act`, aren't kept from being repeated. A retry that names the element differently is another command. REST clients that hang up aren't noticed, nor is an MCP client that
-  gives up without a cancel. All this was tried on Linux only.
+- Limits: a click that waits for something covering its button can't be called off, only kept from being
+  repeated. `hover`, `select` and `upload` go on without their client. They and all others that aren't named
+  above, such as `mouse` and `act`, aren't kept from being repeated. A retry that names the element
+  differently is another command. REST clients that hang up aren't noticed, nor is an MCP client that gives
+  up without a cancel. All this was tried on Linux only.
 
 ### fix: keys go to the element that was named
 
@@ -87,9 +88,15 @@ vb reported things as done, right or finished that weren't. This release is abou
   in the answer instead.
 - What a page puts into an error can't look like a line of vb's own on stderr, and `page_events` and
   `refused_fields` go through the prompt-injection scan.
-- After `attach`, and with the nodriver backend: only dialogs of the active tab are reported, downloads only after `download arm`, and a new tab
-  can be missing until the next answer.
+- After `attach`, and with the nodriver backend: only dialogs of the active tab are reported, downloads only
+  after `download arm`, and a new tab can be missing until the next answer.
 - A `go` that starts the session itself no longer reports success if the page crashes while it settles.
+
+### fix: a tab that closes at once no longer ends all sessions
+
+- A download link with `target=_blank`, or a window that closes itself, could end the browser driver that all
+  sessions of a daemon share, so all their open pages were gone (25 times in 568 clicks on such a link here).
+  It no longer does. The cause is in Patchright 1.61.2.
 
 ### fix: `search` doesn't give out results that have nothing to do with the query
 

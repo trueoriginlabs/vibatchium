@@ -1,4 +1,4 @@
-"""Keep a proxy's login away from websites.
+"""Keep a proxy's login away from websites, and the driver alive when a tab closes at once.
 
 Patchright's driver answers every login prompt with the proxy's username and
 password, so any website that asks for a password gets them (playwright#43326;
@@ -6,7 +6,8 @@ fixed in Playwright 1.65, not yet in Patchright's Python builds). ``install()``
 has every driver this process starts load ``driver_guard.cjs``, which changes
 that. The script reports whether it found the lines to change. Whoever starts a
 driver keeps that answer with it (``login_safe``), and ``launch_session`` uses a
-proxy with a login only on a driver that said "ok".
+proxy with a login only on a driver that said "ok". The second line of the report is
+about the tabs. It only gets into the log.
 """
 from __future__ import annotations
 
@@ -67,12 +68,16 @@ def install() -> None:
 
 
 def active() -> bool:
-    """Did the newest driver load the script, and did it find the lines to change?
-    Ask right after starting it: the next driver's answer replaces this one."""
-    answer = "not loaded"
+    """Did the newest driver load the script, and did it find the lines to change that
+    keep a proxy login safe? Ask once, right after starting it: the next driver's answer
+    replaces this one, and what is missing goes to the log."""
+    answer = tabs = "not loaded"
     if _report is not None:
         _report.seek(0)
-        answer = _report.read().decode()
+        answer, _, tabs = _report.read().decode().partition("\n")
     if answer != "ok":
         log.warning("a proxy login would reach websites through this driver: %s", answer)
+    if tabs != "ok":
+        log.warning("a tab that closes at once can end this driver, and all sessions with it: %s",
+                    tabs or "no answer")
     return answer == "ok"

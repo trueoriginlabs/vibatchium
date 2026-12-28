@@ -283,21 +283,13 @@ async def test_a_tab_without_an_address_after_the_time_limit_is_said_as_it_is(mo
 
 @pytest.mark.parametrize("target, events", [("#once", []), ("#file", ["file.txt"])])
 def test_a_tab_that_closes_at_once_costs_no_time(vb, target, events):
-    for n in range(4):
-        vb.go("/tabs")
-        t0 = time.monotonic()
-        try:
-            out = vb("click", target=target)
-            took = time.monotonic() - t0
-            got = out.get("page_events", []) + _events(vb, 0.7)
-            assert vb("url")["url"].endswith("/tabs")
-        except DaemonError as exc:
-            # Patchright's driver sometimes dies of a tab that closes at once, with 0.24.0 too.
-            if n < 3 and "is gone" in str(exc):
-                continue
-            raise
-        assert took < 1 and [e.get("download") for e in got] == events
-        break
+    vb.go("/tabs")
+    t0 = time.monotonic()
+    out = vb("click", target=target)
+    took = time.monotonic() - t0
+    got = out.get("page_events", []) + _events(vb, 0.7)
+    assert vb("url")["url"].endswith("/tabs")
+    assert took < 1 and [e.get("download") for e in got] == events
 
 
 def test_a_tab_that_opens_later_is_in_the_next_answer_and_vbs_own_tabs_are_not(vb):
