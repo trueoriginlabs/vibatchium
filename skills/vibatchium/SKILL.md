@@ -42,7 +42,8 @@ common way sessions get slow or flaky.
     vb --session s wait selector "text=Add to cart" --state visible --timeout 20000
 
 To read the result of a click, `vb text --settle` waits for the page to stop
-changing (up to 5s), then reads it.
+changing (up to 5s), then reads it. `still_rendering: true` means that it isn't
+finished.
 
 A blind `sleep 8` is both slower and less reliable than a 0.2s wait that
 returns the moment the element is there. On one measured flow, deleting sleeps
@@ -74,6 +75,10 @@ working when the DOM shifts.
 
 **4. Assert the side effect, not the exit code.** A click that "succeeded" in
 4ms did not happen. Check the URL changed, the count rose, the element appeared.
+vb says on stderr (`vb: ...`), or with `--json` in `page_events`, `url` and
+`refused_fields`, if a dialog, a new tab or a download came up, or the browser
+refused to send the form. It answers dialogs with no: `click --accept-dialog`
+says yes.
 
 ## Finding pages (`vb search`)
 
@@ -138,7 +143,7 @@ no need to observe first:
 Filling things in:
 
     vb --session work fill @label:Email "me@example.com"   # set a value at once
-    vb --session work type @text:Search "desk lamp"        # keystroke-by-keystroke
+    vb --session work type @label:Search "desk lamp"       # keystroke-by-keystroke
     vb --session work select @label:Country "Canada"
     vb --session work press @label:Search Enter
     vb --session work upload @text:Attach ./file.pdf
@@ -168,8 +173,8 @@ behind at all, and `vb explore` (which auto-closes) whenever one look suffices.
 Slow, ad-heavy pages: plain `vb go <url>` is already the right call — it waits
 for `domcontentloaded` (60s cap), never for network idle, so don't weaken it
 to `--wait-until commit`; follow it with `wait selector` for the element you
-need. A killed or timed-out client does **not** cancel the verb — the click or
-navigation may still land — so re-check the page before retrying. If a session
+need. If a `click` was killed or timed out, look at the page before you repeat
+it: it may have gone out. `not done again` from vb means that it did. If a session
 looks hung, `vb session close <name>` gets through without queueing behind it.
 
 ## When a page is walled

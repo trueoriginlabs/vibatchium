@@ -6,6 +6,91 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+vb reported things as done, right or finished that weren't. An input now happens once or not at all,
+goes to the element that was named, and the answer says what else happened.
+
+**What may change for your scripts:** `type` and `press` can refuse now, where the keys used to go to
+another field. `expect` waits for text and address, up to `timeout_ms` (10 s). `text --settle` after a
+click can take longer, up to its 5 s. A click whose new page is slow is a success with
+`still_loading: true`, not an error. Any answer of a session command can have `page_events`, and the
+command line writes lines that start with `vb: ` to stderr.
+
+### fix: a click happens once, and not at all if nobody waits for it any more
+
+- **Before,** a click that waited for its button went on when its client was killed, cancelled or
+  out of time. It went out seconds later, and the retry made two orders. **Now** `click`, `dblclick`,
+  `fill`, `type`, `press`, `check` and `uncheck` are called off if the client goes while they wait for
+  their element, and so is a session command whose client goes before its turn. The same over MCP
+  when the client cancels the call.
+- If a `click`, `dblclick`, `type`, `press` or `keys` went out although its client had gone, vb
+  refuses the same command once, for 2 minutes: `not done again`. Look at the page. The next
+  repetition is done, and so is one after any other command that reads or uses the page.
+- `click --auto-dismiss-banners` clicked a second time although the first click had gone out, if the
+  new page was slow. It no longer does.
+- A `click` or `press Enter` that went out, but whose new page didn't answer in time, was an
+  error saying that the element "never became ready". It is a success with `still_loading: true`. If
+  the page didn't even confirm the click, the error says that it may have gone out.
+- No answer in time, or a lost connection, is an error in one line, not a Python traceback. The client
+  waits at least 30 s longer than the command's own `--timeout`.
+- `eval "new Date()"` ended the connection without an answer. It gives the date as text.
+- Limits: a click that waits for something covering its button or box, also from outside its iframe, can't be
+  called off, only kept from being repeated. `hover`, `select` and `upload` still go on without their
+  client, and aren't kept from being repeated. A retry that names the element differently is another
+  command. REST clients that hang up aren't noticed. All this was tried on Linux only.
+
+### fix: keys go to the element that was named
+
+- **Before,** `type` on a label, a plain box, a disabled field or a part of a rich text editor
+  reported success, and the text went to whatever had the keyboard: 7 typed at a note made 100 in
+  "Amount" 7100. `press Enter` on plain text could send a form. **Now** both check where the keyboard
+  is before the first key, and refuse with the name of what has it.
+- Fine as before: the field itself, its label, a box or web component whose field has the keyboard, and
+  the page itself (`press body Escape`). New: text inside a label, such as `@text:Email`, reaches the
+  label's field. `type` also refuses a read-only field.
+
+### fix: a read after an input sees its result, or says that it isn't finished
+
+- **Before,** `text --settle` looked only at the text: if the server took longer than about a second,
+  it gave the text from before the click, without a hint. **Now** it waits for what the page has asked
+  its server since the last input on that tab, and for a moment after the answer. If that takes over
+  5 s, it says `still_rendering: true`.
+- `text`, `extract`, `map` and other reads don't wait, but have `still_rendering: true` too while such
+  an answer is open, for its first 10 s.
+- `expect` repeats its checks of text and address until they hold or the time is over. It takes the
+  first match of its target, like `wait selector`. A page that doesn't tell its title no longer counts
+  as "not walled".
+- A complete page with 100 characters or fewer cost 5 s and the flag. It counts as finished after
+  about 1.5 s if it has no scripts or shows a form field, and no request is open.
+- Time in which the page was too busy to answer no longer counts as quiet time, so a very busy page can
+  have `still_rendering: true` where it had none.
+- vb no longer keeps something in memory for every request of a page after `go` (about 67 MB in 4,800
+  requests here).
+- Limits: a page that holds a request open for something else, such as a video, an ad or its own
+  statistics, costs the 5 s and the flag. Requests from inside an iframe of another site aren't seen.
+
+### feat: the answer says what else happened
+
+- `page_events`, first in the answer: a dialog with its text and vb's answer to it, a new tab with its
+  address, a download with its number. Up to 20 are kept until a session command succeeds.
+- A click that opens a tab ends when the session is on that tab and it has an address, 10 s at most.
+  Before, `url` and `text` could answer for the old page.
+- `click --accept-dialog` (MCP `accept_dialog`) says yes to the first question that this click opens.
+  Without it, and without `vb dialog accept`, the answer is no, as before.
+- `click` and `press` give the new `url` if the address changed, and `refused_fields` with the browser's
+  reasons if it doesn't send the form of that button (or of that field, with Enter).
+- `download list` and `download save` work without `download arm`.
+- What comes from the page in these fields goes through the prompt-injection scan.
+- After `attach`: only dialogs of the active tab are reported, downloads only after `download arm`, and a
+  new tab can be missing until the next answer.
+- A `go` that starts the session itself no longer reports success if the page crashes while it settles.
+
+### feat: the command line says it too
+
+- `vb go`, `vb text`, `vb click` and others print one value. What else matters now goes to stderr, one
+  line each: refused by the site or a bot check (with the `advice`), still loading, dialogs, new tabs,
+  downloads, refused fields, a new address, text that reads like instructions to an agent, lost tables,
+  cut-off text. What they print to stdout, `--json` and the exit codes are as before.
+
 ## [0.24.0] — 2026-12-29
 
 vb gave up too early at Cloudflare's check, and took Reddit's check for the page. If your scripts

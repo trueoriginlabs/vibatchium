@@ -130,14 +130,20 @@ value, returns `executed: 0` and `error`. It returns a `_durable` locator
 To disambiguate: `vb candidates "<sel>"` (0-based, max 50) then
 `vb click "<sel>" --index N`. `--index` works on `fill`/`type`/`hover` too.
 
-### Killing the `vb` client does not cancel anything
+### A command whose client is gone
 
-The daemon runs the handler to completion and only then notices the socket is
-gone. The lock is released normally (**correcting an earlier note** — it does
-not leak), but the click/fill/navigation **may still land in the browser**.
-Treat a killed or timed-out verb as *outcome unknown* and re-observe before
-retrying, or you will double-apply the side effect. The client's own read
-timeout is 120s.
+If the client is killed, cancelled or out of time, vb calls the command off as
+long as it hasn't done anything: a `click`, `fill`, `type`, `press` or `check`
+that waits for its element, and every session command that waits for its turn.
+What had gone out by then is done. If you repeat such a `click`, `dblclick`,
+`type`, `press` or `keys`, you get `not done again` once: **look at the page**,
+and repeat it only if you want it a second time.
+
+Limits: a click that waits for something covering its button can't be called
+off, only kept from being repeated. The same goes for `hover`, `select` and
+`upload`, which aren't kept from being repeated either. A retry that names the
+element differently is another command. REST clients that hang up aren't noticed.
+The client waits 120s, or 30s longer than the command's own `--timeout`.
 
 To break out of a genuinely hung handler use `vb session close <name>` — it
 takes a different lock and doesn't queue behind the wedged verb.
@@ -183,9 +189,14 @@ deliberately, can stall on ad/XHR-heavy pages (and is still capped by
 Every `go` also waits up to 5s after navigation for the page text to stop
 changing, so `commit` does not buy a fast return. This costs about a second on a
 static page. The result says `still_rendering: true` when the 5s ran out first:
-follow up with `vb text --settle`, `vb wait selector` or `vb expect`. A short
+follow up with `vb text --settle` or `vb wait selector`. A short
 page must hold still for 1.5s, because client-rendered sites show a header, sit
 level for a second, then fill in.
+
+After a click or another input, `vb text --settle` waits for what the page has
+asked its server since then, and says `still_rendering: true` if that takes over
+5s. Plain reads don't wait, but carry the same flag while such an answer is open.
+A site that keeps a request open, such as a video, costs the 5s and the flag.
 
 ### A deny that hits the browser by hand too is not a vb bug
 
@@ -629,6 +640,9 @@ not a native window.
 ## Output
 
 - `explore` → JSON to stdout `{url, title, text, screenshot_path?, screenshot_reason?, status, elapsed_ms, closed, blocked?, hint?, walled?, advice?, check_waited_ms?, still_rendering?, queued_ms?}`. `blocked: true` means a 401/403/429/503 or a bot check that vb recognises (`walled`), also with status 200: the text is most likely not the page, and for a check `advice` says what can be done. If Cloudflare checks the browser by itself ("Just a moment..."), `explore` waits up to 20 s for the real page (`check_waited_ms`), less if the check shows a box for a person to tick; `go` doesn't wait. **Text-first.** The MCP tool captures a screenshot *only* as a fallback when the page yields no usable text or is walled (`screenshot` = `auto`|`always`|`never`, `min_text_chars` tunes the auto threshold); when it does, the PNG comes back as a viewable image block, not base64. The CLI still screenshots by default, written to `~/.cache/vibatchium/explores/` (no base64 in stdout); `--auto-screenshot` makes the CLI text-first too, `-o <dir>` writes a chosen dir + markdown summary, `--inline-screenshot` returns base64 inline.
+- Any session command → `page_events`, first in the answer, if something happened beside it: `{"dialog": "confirm", "message": "Delete order 7?", "answered": "no"}`, `{"new_tab": "https://…", "active": true}` (the session is on it), `{"download": "a.pdf", "index": 0}` (`vb download save 0 PATH`; no `download arm` needed, except after `attach`). vb answers dialogs by itself: no, unless you pass `click --accept-dialog` or set `vb dialog accept`. `click` and `press` also give `url` if the address changed, `refused_fields` if the browser won't send the form, and `still_loading: true` if the click went out but the new page hasn't answered in time: don't click again. The CLI prints one value and says the rest on stderr, in lines that start with `vb: `.
+- `type` and `press` → an error if the keys would go elsewhere: it names what has the keyboard. Target the field itself, or its label.
+- `expect` (MCP and SDK, no `vb` command) → `{passed, failures[]}`. Waits up to `timeout_ms` (10 s) until the element, the text and the address are as asked.
 - `research` → per-thread markdown + landing screenshots + `index.md` in `--output-dir`.
 - `screenshot` → PNG via `--path`. `text`/`html`/`content` → stdout. `--tiles` slices a full-page capture into fixed-height (`--tile-height`, default 1024px) PNG tiles written to disk (0600) — returns `{tiles:[paths], count}`, never base64 — for layout-heavy pages a vision-capable agent then reads tile-by-tile. The session's real viewport is used (no exotic fixed width — that's a fingerprint signal). Needs Pillow (the `[annotate]` extra). Output is 1 image pixel per CSS pixel unless the session was started with `--scale N` (see *Retina / 2× captures*), which multiplies every capture path — plain, `--full-page`, `--tiles`, `--annotate` — by N.
 - `extract` → `{markdown, chars, url?, title?, truncated?, structure_loss?, structure_signals?, forms?, forms_hint?}`. Clean Markdown of the page (or a `target` subtree) with boilerplate stripped — the drop-in for "scrape this authenticated page to Markdown" that Crawl4AI/Firecrawl can't reach. Always text, never base64; `max_chars` (default 40000) caps it. Sets `structure_loss` when it had to flatten multi-column tables or drop `<svg>`/`<canvas>` charts — the cue to `screenshot --tiles` and read the tiles with your own vision. Reports `forms` (dropped from markdown) so you know to `map`/`extract_fields` them. `mode` (default `markdown`) also does `links` (deduped `{url,text}`, absolute post-hydration URLs), `assets` (`{url,type,rel?}`, `data:` dropped), and `main` (main-content only via a text-density scorer, whole-page fallback).
@@ -674,8 +688,8 @@ window closes under them, although they did their work. `vb press Enter` without
 `go` to a page that closes its own tab can give an error too.
 If only an iframe crashes, such as an ad, the page stays. A command that runs at that moment ends
 with an error about the frame. What is on the page can still be read and used, but from then on
-that tab can't wait for an element: a command whose element isn't there yet (`click`, `fill`,
-`wait selector`, ...) or isn't gone yet (`wait selector --state hidden`) fails at once, each time,
+that tab can't wait for an element: a command whose element isn't there yet (`hover`, `select`,
+`wait selector`, ..., but not `click`, `fill`, `type`, `press` and `check`) or isn't gone yet (`wait selector --state hidden`) fails at once, each time,
 whatever its timeout, and `expect` with such a target says `passed: false` without waiting. So don't
 repeat it: read or save what you need, then open the page again with `go`, which takes a new tab
 (the old one stays open). If you must stay, `wait fn "document.querySelector('#x')"` still waits;
@@ -684,8 +698,7 @@ timeout. `reload` reloads the page but ends with the same error, and `content` e
 and leaves you on a blank tab.
 A command whose page crashes ends when Chrome reports the crash, or up to 2 seconds later.
 `go` can take longer: until the time it waits for the text to settle is over (5 seconds by default).
-**Limits:** a `go` that starts the session itself reports success if the page crashes while its text
-settles; the next command about the page says that it is gone. `console start` on a crashed page
+**Limits:** `console start` on a crashed page
 never returns, `wait response` and plugin commands aren't covered, and with `VIBATCHIUM_SELF_HEAL=0` none of this applies: a command can then run on
 past its time limit.
 `vb status` and `vb session list --json` carry a per-session `recovered` count.
