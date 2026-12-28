@@ -196,7 +196,8 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "those stateless tools can't reach. Returns markdown TEXT (never a base64 "
      "screenshot), capped by max_chars. `mode`: markdown (default) | links "
      "(deduped {url,text}, absolute post-hydration URLs) | assets ({url,type,rel?}"
-     ", data: dropped) | main (main-content only via density scorer).",
+     ", data: dropped) | main (main-content only via density scorer). `plain_text: "
+     "true` = the page's visible text, because the Markdown came out nearly empty.",
      {"type": "object", "properties": {
          "target": _str("Optional @eN / @text: / @label: / CSS to scope extraction to a subtree "
                         "(honored by markdown/links/assets; mode=main is whole-page and rejects it)."),

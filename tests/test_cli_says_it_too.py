@@ -45,6 +45,10 @@ def vb(monkeypatch):
     ({"text": "hi", "prompt_injection_risk": "high", "signals": ["x"]}, ("map",), "hi", ["instructions"]),
     ({"markdown": "hi", "structure_loss": True}, ("extract",), "hi", ["tables or charts", "screenshot --tiles"]),
     ({"markdown": "hi", "truncated": True}, ("extract",), "hi", ["cut off", "--max-chars"]),
+    ({"markdown": "hi", "plain_text": True}, ("extract",), "hi", ["visible text", "nearly empty"]),
+    ({"markdown": "hi", "parse_failed": True}, ("extract",), "hi", ["could not read all", "may be missing"]),
+    ({"markdown": "hi", "parse_failed": True, "plain_text": True}, ("extract",), "hi", ["could not read all", "visible text"]),
+    ({"markdown": "hi", "still_rendering": True}, ("extract",), "hi", ["still loading"]),
     ({"text": "hi", "still_rendering": True}, ("diff", "map"), "hi", ["still loading"]),
 ])
 def test_what_matters_goes_to_stderr_and_stdout_stays(vb, result, argv, stdout, words):

@@ -13,15 +13,20 @@ structure — headings, links, lists, code — not byte-perfect rendering).
 """
 from __future__ import annotations
 
+import logging
 import re
 from html.parser import HTMLParser
+
+log = logging.getLogger("vibatchium.extract")
 
 # Tags whose entire subtree is boilerplate/non-content — dropped wholesale.
 _SKIP_SUBTREE = {
     "script", "style", "noscript", "template", "svg", "head", "title",
     "nav", "footer", "aside", "header", "form", "button", "select",
-    "option", "iframe", "object", "embed", "canvas",
+    "option", "iframe", "object", "canvas",
 }
+# In these a <header> holds the headline, not the menu of the site.
+_CONTENT = {"article", "main", "section"}
 # Boxes that a browser starts on a line of their own.
 _BOXES = {"div", "dl", "dt", "dd", "main", "figcaption", "details", "summary", "address", "fieldset",
           "legend", "hgroup", "search", "menu", "dialog", "center", "dir", "listing", "xmp", "marquee"}
@@ -51,8 +56,13 @@ def _svg_is_icon(attrs) -> bool:
 
 
 class _MarkdownExtractor(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, *, keep_forms: bool = False, inside_content: bool = False) -> None:
         super().__init__(convert_charrefs=True)
+        self._keep_forms = keep_forms
+        self._content_depth = int(inside_content)       # open article, main and section
+        # How much text is outside of forms, and how much in the forms that are dropped.
+        self._in_form = False
+        self.outside_chars = self.form_chars = 0
         self._out: list[str] = []
         self._skip_depth = 0          # >0 ⇒ inside a dropped subtree
         self._list_stack: list[list] = []   # each: [kind, counter]
@@ -122,13 +132,20 @@ class _MarkdownExtractor(HTMLParser):
         if self._marks:         # nothing in it, like <i class=icon></i>: still no text
             self._marks += 1
 
+    def _drops(self, tag: str) -> bool:
+        if tag == "header":
+            return not self._content_depth
+        if tag == "form":
+            return not self._keep_forms
+        return tag in _SKIP_SUBTREE or tag == "textarea" and self._keep_forms
+
     # ── tags ────────────────────────────────────────────────────────────
     def handle_starttag(self, tag, attrs):
         if self._skip_depth:
-            if tag in _SKIP_SUBTREE:
+            if tag in _SKIP_SUBTREE or tag == "textarea":
                 self._skip_depth += 1
             return
-        if tag in _SKIP_SUBTREE:
+        if self._drops(tag):
             # count the structure-bearing visuals we DROP (vector/canvas charts)
             # before discarding the subtree. A decorative icon-sized <svg> is
             # not content, so tally it separately and net it out of the signal.
@@ -143,9 +160,14 @@ class _MarkdownExtractor(HTMLParser):
             # content forms are tallied.
             elif tag == "form":
                 self.sig["forms"] += 1
+                self._in_form = True
             self._skip_depth += 1
             return
-        ad = dict(attrs)
+        if tag in _CONTENT:
+            self._content_depth += 1
+        elif tag == "form":
+            self.sig["forms_kept"] = self.sig.get("forms_kept", 0) + 1
+        ad = {k: v or "" for k, v in attrs}     # <img alt> has None
         # structure-loss accounting (independent of the emission chain below).
         if tag == "table":
             self.sig["tables"] += 1
@@ -160,7 +182,7 @@ class _MarkdownExtractor(HTMLParser):
             self._emit("#" * _HEADINGS[tag] + " ")
             self._around.append(self._one_line)
             self._one_line = True
-        elif tag in _BOXES or tag == "table":
+        elif tag in _BOXES or tag in ("table", "header", "form"):
             self._box_edge = True
             if tag == "table":
                 self._around.append(self._one_line)
@@ -194,14 +216,16 @@ class _MarkdownExtractor(HTMLParser):
             else:
                 self._emit(f"{indent}- ")
         elif tag == "a":
-            self._a_href = ad.get("href")
+            self._a_href = dict(attrs).get("href")
             self._a_text = []
             if self._a_href is not None:
                 self._outside = (self._box_edge, self._line_open, self._marks)
                 self._box_edge, self._marks = False, 0
         elif tag == "img":
             alt = ad.get("alt", "").strip()
-            src = ad.get("src", "")
+            src = ad.get("src", "").strip()
+            if src[:5].lower() == "data:":      # the picture itself, up to megabytes of it
+                src = ""
             if src or alt:
                 self._visible()
             if src:
@@ -218,13 +242,16 @@ class _MarkdownExtractor(HTMLParser):
 
     def handle_endtag(self, tag):
         if self._skip_depth:
-            if tag in _SKIP_SUBTREE:
+            if tag in _SKIP_SUBTREE or tag == "textarea":
                 self._skip_depth -= 1
+                self._in_form = self._in_form and self._skip_depth > 0
             return
+        if tag in _CONTENT:
+            self._content_depth = max(0, self._content_depth - 1)
         if tag in _HEADINGS:
             self._nl(2)
             self._one_line = self._around.pop() if self._around else False
-        elif tag in _BOXES:
+        elif tag in _BOXES or tag in ("header", "form"):
             self._box_edge = True
         elif tag == "table":
             self._one_line = self._around.pop() if self._around else False
@@ -272,7 +299,10 @@ class _MarkdownExtractor(HTMLParser):
 
     def handle_data(self, data):
         if self._skip_depth:
+            if self._in_form and self._skip_depth == 1:
+                self.form_chars += len(" ".join(data.split()))
             return
+        self.outside_chars += len(" ".join(data.split()))
         if self._pre_depth:
             if data.startswith("\n"):
                 self._box_edge = False
@@ -304,7 +334,8 @@ class _MarkdownExtractor(HTMLParser):
 
 def html_to_markdown(html: str) -> str:
     """Convert an HTML string to clean, LLM-ready Markdown. Boilerplate
-    subtrees (script/style/nav/footer/aside/header/form/…) are dropped."""
+    subtrees (script/style/nav/footer/aside/form/…) are dropped, and the header
+    of the site."""
     md, _sig = extract_with_signals(html)
     return md
 
@@ -383,24 +414,39 @@ def _structure_loss(sig: dict, text_chars: int, html_chars: int) -> bool:
     return bool(multicol_tables or dropped_visuals or image_heavy_thin_text)
 
 
-def extract_with_signals(html: str) -> tuple[str, dict]:
+def _parse(html: str, **how) -> tuple[_MarkdownExtractor, bool]:
+    """The parser after its work, and whether it failed on the way: then the rest is missing."""
+    parser = _MarkdownExtractor(**how)
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:  # noqa: BLE001 — never let a malformed page raise; best-effort
+        log.warning("the HTML parser failed; the text after that point is missing", exc_info=True)
+        return parser, True
+    return parser, False
+
+
+def extract_with_signals(html: str, *, inside_content: bool = False) -> tuple[str, dict]:
     """Like :func:`html_to_markdown`, but also return *structure-loss signals*
     so a caller can decide whether to escalate to a pixel (VLM) read.
 
     Returns ``(markdown, signals)`` where ``signals`` carries the element
     counts plus ``text_chars``, ``html_chars`` and a ``structure_loss`` bool.
-    Pure and cheap — a single parse pass, no extra dependency.
+    ``parse_failed`` is there if the parser gave up on the way, and ``forms_kept``
+    instead of ``forms`` if the text of the forms is in the Markdown, because
+    there is more of it than of other text: some sites wrap the whole page in one.
+    ``inside_content``: the HTML is from inside an article, main or section.
+    Pure and cheap, no extra dependency.
     """
     if not html:
         return "", dict(_EMPTY_SIGNALS)
-    parser = _MarkdownExtractor()
-    try:
-        parser.feed(html)
-        parser.close()
-    except Exception:  # noqa: BLE001 — never let a malformed page raise; best-effort
-        pass
+    parser, failed = _parse(html, inside_content=inside_content)
+    if parser.form_chars > parser.outside_chars:
+        parser, failed = _parse(html, inside_content=inside_content, keep_forms=True)
     md = parser.result()
     sig = dict(parser.sig)
+    if failed:
+        sig["parse_failed"] = True
     sig["text_chars"] = len(md)
     sig["html_chars"] = len(html)
     sig["structure_loss"] = _structure_loss(sig, len(md), len(html))

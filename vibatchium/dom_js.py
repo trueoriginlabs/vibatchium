@@ -269,6 +269,7 @@ MAIN_PAGE = r"""
   }
   if (!best) return { html: null, ratio: 0, bodyLen: bodyLen };
   const chosenLen = (best.innerText || best.textContent || '').replace(/\s+/g, ' ').trim().length;
-  return { html: best.innerHTML, ratio: bodyLen ? chosenLen / bodyLen : 0, bodyLen: bodyLen };
+  return { html: best.innerHTML, ratio: bodyLen ? chosenLen / bodyLen : 0, bodyLen: bodyLen,
+    inside: !!best.closest('article, main, section') };
 }
 """

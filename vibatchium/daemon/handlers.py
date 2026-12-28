@@ -596,7 +596,10 @@ _MAIN_MIN_RATIO = 0.10           # extract --mode main: densest block must be
                                  # >=10% of body text, else return the whole page
 
 
-def _markdown_response(md: str, sig: dict, max_chars: int) -> dict:
+_NEARLY_EMPTY = 200
+
+
+def _markdown_response(md: str, sig: dict, max_chars: int, plain: bool = False) -> dict:
     """Shape the shared markdown-verb response — truncation, structure-loss, and
     the forms hint. Used by both `extract` (default) and `extract --mode main`."""
     truncated = False
@@ -618,9 +621,35 @@ def _markdown_response(md: str, sig: dict, max_chars: int) -> dict:
             f"{sig['forms']} form(s) present but dropped from markdown — run `map` for "
             f"@eN refs (or `extract_fields` for specific values)."
         )
+    elif sig.get("forms_kept"):
+        out["forms"] = sig["forms_kept"]
+        out["forms_hint"] = (
+            f"{sig['forms_kept']} form(s) present: their text is in the markdown, their fields and buttons are "
+            f"not — run `map` for @eN refs (or `extract_fields` for specific values).")
+    if sig.get("parse_failed"):
+        out["parse_failed"] = True
+    if plain:
+        out["plain_text"] = True
     if truncated:
         out["truncated"] = True
     return out
+
+
+async def _or_visible_text(md: str, sig: dict, read) -> tuple[str, bool]:
+    """The Markdown, or the visible text of the page if the Markdown came out nearly empty and there
+    is much more to see, or if the parser failed. And whether it is that. ``read``: gets that text."""
+    if len(md) >= _NEARLY_EMPTY and not sig.get("parse_failed"):
+        return md, False
+    try:
+        text = (await read()).strip()
+    except Exception as exc:  # noqa: BLE001 — then the Markdown has to do
+        if is_crash_error(exc):
+            raise
+        log.debug("no visible text: %s", exc)
+        return md, False
+    more = len(text) > len(md) if sig.get("parse_failed") else (
+        len(text) - len(md) >= _NEARLY_EMPTY and len(text) >= 3 * len(md))
+    return (text, True) if more else (md, False)
 
 
 # ─── Wave 7.8: housekeeping helpers (used by the `clean` handler) ─────────
@@ -2483,6 +2512,7 @@ def register_all(daemon) -> None:
                    and time.monotonic() < deadline):
                 await asyncio.sleep(0.25)
                 waited += 0.25
+                _caller.stop_if_gone("waiting for a browser")
             try:
                 # EXPLICIT ephemeral start — `go`'s auto-start passes NO ephemeral
                 # flag, so it would create a PERSISTENT, on-budget, never-deleted
@@ -2897,7 +2927,9 @@ def register_all(daemon) -> None:
                        back to the WHOLE page when no dense block is found
                        (document-level only — rejects a target/selector).
         `max_chars` caps markdown output (default 40000). structure_loss + a
-        forms hint are surfaced on the markdown modes.
+        forms hint are surfaced on the markdown modes. `plain_text`: the page's
+        visible text instead, because the markdown came out nearly empty.
+        `parse_failed`: the HTML parser gave up on the way.
         """
         import asyncio as _asyncio
         from ..extract import extract_with_signals
@@ -2943,8 +2975,9 @@ def register_all(daemon) -> None:
             fallback = (not raw_html) or ratio < _MAIN_MIN_RATIO
             if fallback:
                 raw_html = await _asyncio.wait_for(_read_html(s.target), timeout / 1000)
-            md, sig = extract_with_signals(raw_html or "")
-            out = _markdown_response(md, sig, int(args.get("max_chars", 40_000)))
+            md, sig = extract_with_signals(raw_html or "", inside_content=not fallback and bool(picked.get("inside")))
+            md, plain = await _or_visible_text(md, sig, lambda: _asyncio.wait_for(_read_text(s.target), timeout / 1000))
+            out = _markdown_response(md, sig, int(args.get("max_chars", 40_000)), plain)
             out["mode"] = "main"
             out["main_content"] = not fallback
             if fallback:
@@ -2956,13 +2989,18 @@ def register_all(daemon) -> None:
         if sel:
             loc = _resolve_target(d, sel)
             raw_html = await loc.inner_html(timeout=timeout)
+            inside = await _asyncio.wait_for(loc.evaluate("e => !!e.closest('article, main, section')"), timeout / 1000)
             url = None
+            read = lambda: loc.inner_text(timeout=timeout)      # noqa: E731
         else:
             s = _need_session(d)
             raw_html = await _asyncio.wait_for(_read_html(s.target), timeout / 1000)
+            inside = False
             url = s.target.url
-        md, sig = extract_with_signals(raw_html)
-        out = _markdown_response(md, sig, int(args.get("max_chars", 40_000)))
+            read = lambda: _asyncio.wait_for(_read_text(s.target), timeout / 1000)      # noqa: E731
+        md, sig = extract_with_signals(raw_html, inside_content=inside)
+        md, plain = await _or_visible_text(md, sig, read)
+        out = _markdown_response(md, sig, int(args.get("max_chars", 40_000)), plain)
         if url is not None:
             out["url"] = url
             s = _need_session(d)
