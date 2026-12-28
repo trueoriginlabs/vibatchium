@@ -11,7 +11,8 @@ minor bumps may include breaking changes; we'll always call them out here.
 - The "Just a moment..." page often goes away after some seconds and loads the real one. `explore`
   used to close the browser before that. It now waits up to 20 s, goes on as soon as the real page
   is there, and reports the address, title, status and text of that page, not the 403 of the check.
-  `check_waited_ms` says how long it waited after the page had loaded.
+  `check_waited_ms` says how long it waited after the page had loaded. The whole call can take some
+  seconds longer than that, because it loads the check first and lets the real page settle.
 - The check is recognised by Cloudflare's own header, or by its title together with its markup. An
   ordinary page called "Just a moment" isn't held up.
 - It stops earlier if the check shows a box to tick, because that needs a person.
@@ -27,8 +28,9 @@ minor bumps may include breaking changes; we'll always call them out here.
   "unknown".
 - Every check that vb recognises now has `blocked: true` and a `hint`, whatever its status. Limit:
   the title is enough for that, so an ordinary page with "Just a moment" in its title is marked too.
-- The `advice` for Cloudflare says to wait first and then to let a person solve it. For Reddit a
-  person has to tick the box, or the session has to be signed in.
+- The `advice` for Cloudflare says to wait first and then to let a person solve it. For Cloudflare's
+  block page ("Attention Required!") it says that waiting won't help. For Reddit a person has to
+  tick the box, or the session has to be signed in.
 - After an `explore`, the `advice` named a session that was already closed or deleted. It now has a
   command that works.
 

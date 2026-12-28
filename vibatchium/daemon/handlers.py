@@ -10,7 +10,6 @@ import base64
 import contextlib
 import logging
 import os
-import re
 import shlex
 import sys
 import time
@@ -253,14 +252,22 @@ BLOCK_HINT = ("HTTP {status}: the site refused this request, so this is not the 
               "same answer. Try a different page on the site, or report it as "
               "blocked rather than as missing.")
 # For a wall that is recognised, also if it comes with status 200.
-WALL_HINT = ("This looks like a bot check ({wall}), not the page content. `advice`, if there is "
+WALL_HINT = ("This looks like a bot check or a block ({wall}), not the page content. `advice`, if there is "
              "one, says what can be done. If that doesn't help, report the page as blocked rather than as missing.")
+
+# The profile that the advice suggests after an `explore` without a session of its own.
+BY_HAND = "by-hand"
 
 
 def _wall_advice(wall: str, *, url: str, name: str, prof: str, title: str = "",
                  running: bool = True, waited_ms: int | None = None,
                  wants_click: bool = False) -> str:
-    """What to do about a wall. ``running``: the session is still there after this call."""
+    """What to do about a wall. ``running``: the session is still there after this call. The title
+    comes from the page: it may only decide what to say, and be quoted if it is a known one."""
+    from .backends import CLOUDFLARE_BLOCK_TITLE, CLOUDFLARE_CHECK_TITLES
+    if wall == "cloudflare" and not waited_ms and CLOUDFLARE_BLOCK_TITLE in title.lower():
+        return ("This is Cloudflare's block page, not a check: there is nothing to wait for or to "
+                "solve, and trying again from here likely won't help.")
     url_q, prof = shlex.quote(url), shlex.quote(prof)
     steps = []
     if wall == "cloudflare":
@@ -271,12 +278,13 @@ def _wall_advice(wall: str, *, url: str, name: str, prof: str, title: str = "",
         elif running:
             vb = "vb" if name == DEFAULT_SESSION_NAME else f"vb --session {name}"
             step = "Cloudflare's check often goes away by itself within some seconds, so wait first"
-            # The title comes from the page, and this goes into a shell.
-            if re.fullmatch(r"[\w .,\u2026-]{1,80}", title):
+            if title.lower().rstrip(".\u2026") in CLOUDFLARE_CHECK_TITLES:
                 step += (f": `{vb} wait fn \"document.title !== '{title}'\" --timeout 20000`, "
                          f"then `{vb} text --settle`")
             steps.append(step + ".")
     close = f"vb session close {name} && " if running else ""
+    if prof == BY_HAND:     # the last command of this advice left it open the time before
+        close = f"vb session close {BY_HAND}; "
     task = "has to tick the box" if wall == "reddit" else "can solve it"
     steps.append(f"A person {task} in a real window: `{close}vb show {prof} --url {url_q}`. After "
                  f"that, `vb show --close {prof}`, and try `vb --session {prof} go {url_q}`.")
@@ -2036,32 +2044,52 @@ def register_all(daemon) -> None:
 
             s = _need_session(d)
             waited_ms = 0
-            with MainPage(s.page) as main:
-                async def report(settle=True):
-                    await main.arrived()
-                    settled = await wait_settled(s.page) if settle else None
-                    return await _nav_report(d, s, main.shown.status if main.shown else None,
-                                             settled, check=main.is_check)
+            with MainPage(s) as main:
+                def there():
+                    """The tab and the answer that a reading now would be about."""
+                    return s.page, main.newest if s.page is main.page else None
 
-                go_res = await d._handlers["go"](d, {"url": url})
-                if s.page is not main.page:     # it opened a window, which is the active tab now
-                    return go_res, await read(), 0, False
-                if main.saw_check or go_res.get("walled") == "cloudflare":
+                async def report(settle=True):
+                    """What `go` would say about the page that is there now, and which it is."""
+                    if s.page is main.page:
+                        await main.arrived()
+                    settled = None
+                    if settle:
+                        loaded = True
+                        try:
+                            await s.page.wait_for_load_state("domcontentloaded", timeout=10_000)
+                        except Exception:  # noqa: BLE001
+                            loaded = False
+                        settled = await wait_settled(s.page) and loaded
+                    about = there()
+                    if about[0] is main.page:
+                        res = await _nav_report(d, s, main.shown.status if main.shown else None,
+                                                settled, check=main.is_check)
+                    else:       # a window that the page opened: its status isn't known
+                        res = await _nav_report(d, s, None, settled)
+                    return res, about
+
+                go_res, about = await d._handlers["go"](d, {"url": url}), there()
+                if s.page is main.page and (main.saw_check or go_res.get("walled") == "cloudflare"):
                     waited_ms = await main.wait_out()
                     if waited_ms or main.saw_check:
-                        go_res = await report(settle=not main.gave_up)
-                text = ""
-                for _ in range(3):
-                    before = main.newest
+                        go_res, about = await report(settle=not main.gave_up)
+                for n in range(6):
+                    text = error = None
                     try:
                         text = await read()
-                    except Exception:
-                        if main.newest is before:
-                            raise
-                    if main.newest is before or not go_res.get("walled"):
-                        break
-                    go_res = await report()     # the next page came while this one was read
-                return go_res, text, waited_ms, main.wants_click
+                    except Exception as exc:  # noqa: BLE001
+                        error = exc
+                    if about[0] is main.page:
+                        await main.still_there()
+                    now = there()
+                    if now[0] is about[0] and now[1] is about[1]:
+                        if error is not None:
+                            raise error
+                        return go_res, text, waited_ms, main.wants_click
+                    # Another page came while this one was read. If that goes on, be quick.
+                    go_res, about = await report(settle=n == 0)
+                raise RuntimeError("the page keeps loading itself, so it could not be read")
 
         # 0.7.0: the inner go → text → screenshot sequence, run under whatever
         # session the contextvar currently names.
@@ -2082,7 +2110,7 @@ def register_all(daemon) -> None:
                 name = current_session_ctx.get()
                 entry = d.registry.peek(name)
                 # A one-shot session is deleted by the time someone reads this.
-                prof = entry.profile_dir.name if explicit and entry else "by-hand"
+                prof = entry.profile_dir.name if explicit and entry else BY_HAND
                 body["advice"] = _wall_advice(
                     go_res["walled"], url=body["url"], name=name, prof=prof,
                     running=explicit and keep_open, waited_ms=waited_ms or None,

@@ -121,8 +121,8 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "Cloudflare/DataDome \"Just a moment...\" challenge, a login/paywall, or an "
      "empty \"JavaScript is required\" shell: don't report failure, use this — "
      "patchright clears most such walls cold, and if Cloudflare checks the browser "
-     "by itself, this waits up to 20 s for the real page. `blocked: true` means you "
-     "did NOT get the page: read `advice`. "
+     "by itself, this waits up to 20 s for the real page. `blocked: true` means the "
+     "text is most likely not the page; `advice`, if there is one, says what can be done. "
      "ONE-CALL 'look at this URL', TEXT-FIRST. Does a DNS pre-check → auto-start a session if needed (headless) → navigate → extract the text. It does NOT screenshot by default: read and navigate with the returned text/selectors, and a screenshot is captured only as a FALLBACK when the page yields no usable text (canvas/image/blank SPA). This is the 80% case of 'just show me what's on this page' — use it instead of separate start / navigate / read calls unless you need multi-step interaction. Pass screenshot='always' to force a screenshot, 'never' to suppress even the fallback; when one is captured it comes back as a viewable image, not base64 text. Without an explicit session it runs on an OFF-BUDGET transient ephemeral session (0.7.0) — it never competes with persistent sessions for a slot and is auto-deleted afterward, so it won't touch your 'default' session.",
      {"type": "object",
       "properties": {"url": _str("Target URL — required."),

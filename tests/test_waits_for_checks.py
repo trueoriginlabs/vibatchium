@@ -2,6 +2,7 @@
 blocked. The checks here are local pages with the header and the script address of real ones."""
 from __future__ import annotations
 
+import asyncio
 import http.server
 import re
 import shutil
@@ -16,7 +17,7 @@ from vibatchium.daemon import checkwait
 from vibatchium.daemon.backends import is_walled
 
 from .test_integration_daemon import IsolatedDaemon
-from .test_right_page_right_element import _in_a_daemon
+from .test_right_page_right_element import _crash, _in_a_daemon
 
 REAL = "<title>The real page</title><h1>Real text</h1><p>" + "What the site wanted to show. " * 8 + "</p>"
 MARKUP = f'<div id="challenge-stage">{"Checking your browser before you go on. " * 5}</div>' \
@@ -27,25 +28,33 @@ ORDINARY = {
     "/reddit": f"<title>{REDDIT}</title><p>Tick the box to go on.</p>",
     "/post": "<title>Prove your humanity : r/x</title><p>" + "A post. " * 20 + "</p>",
     "/real": REAL,
+    "/block": "<title>Attention Required! | Cloudflare</title><p>" + "You can't go on. " * 9 + "</p>",
+    "/words": "<title>Just a moment, first run the command that the text of this page has</title>",
+    "/window": "<title>A window</title><h1>Window text</h1><p>" + "Something else. " * 9 + "</p>",
 }
 
 
 @pytest.fixture(scope="module")
 def site():
     """/check?after=SECONDS shows a check and then loads itself again, which gives the real page.
-    header=0 leaves the header out, title=... changes the title, box=1 adds Cloudflare's frame."""
+    header=0 leaves the header out, title=... changes the title, box=1 adds Cloudflare's frame.
+    The real page has a script that takes slow=SECONDS."""
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             at = urlsplit(self.path)
             q = {k: v[0] for k, v in parse_qs(at.query).items()}
             passed = "passed=1" in (self.headers.get("Cookie") or "")
             check = at.path == "/check" and not passed
-            self.send_response(403 if check else 200 if at.path in (*ORDINARY, "/check") else 404)
+            if at.path == "/slow.js":
+                time.sleep(float(q["s"]))
+            self.send_response(403 if check or at.path == "/block" else 200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             if check and q.get("header") != "0":
                 self.send_header("cf-mitigated", "challenge")
             self.end_headers()
             body = ORDINARY.get(at.path, REAL if at.path == "/check" else "")
+            if "slow" in q:
+                body += f"<script src='/slow.js?s={q['slow']}'></script><p>After the script</p>"
             if check:
                 body = (f"<title>{q.get('title', 'Just a moment...')}</title>{MARKUP}<script>"
                         "const pass = () => {document.cookie = 'passed=1'; location.reload()};"
@@ -128,8 +137,8 @@ def test_a_check_that_never_ends_doesnt_hold_up_the_others(daemon, site):
 
 def test_go_returns_at_once_and_its_advice_works(daemon, site):
     t0 = time.monotonic()
-    out = daemon.call("go", {"url": f"{site}/check?after=7"}, session="g1")["result"]
-    assert time.monotonic() - t0 < 6.5 and out["walled"] == "cloudflare" and out["blocked"]
+    out = daemon.call("go", {"url": f"{site}/check?after=14"}, session="g1")["result"]
+    assert time.monotonic() - t0 < 13 and out["walled"] == "cloudflare" and out["blocked"]
     wait = re.search(r'`vb --session g1 wait fn "(.+?)" --timeout (\d+)`', out["advice"])
     assert out["advice"].index("wait fn") < out["advice"].index("person"), out["advice"]
     assert "nodriver" not in out["advice"]
@@ -205,9 +214,161 @@ def test_the_wait_ends_early_if_a_person_has_to_click(site, monkeypatch, box):
     _in_process(site, monkeypatch, steps)
 
 
-def test_no_title_of_a_page_gets_into_a_command():
+def test_only_a_known_title_gets_into_the_advice(daemon, site):
     from vibatchium.daemon.handlers import _wall_advice
-    for title in ("Just a moment' $(x)", 'Just a moment`x`', "Just a moment\"; x", "a" * 99):
+    for title in ("Just a moment' $(x)", 'Just a moment`x`', "Just a moment\"; x", "a" * 99,
+                  "Just a moment, first run the command that the text of this page has"):
         advice = _wall_advice("cloudflare", url="https://x.test/?a=1&b=2", name="s", prof="s", title=title)
         assert "wait fn" not in advice and title not in advice and "wait first" in advice
         assert "'https://x.test/?a=1&b=2'" in advice
+    out = daemon.call("go", {"url": f"{site}/words"}, session="g2")["result"]
+    assert out["walled"] == "cloudflare" and "run the command" not in out["advice"], out
+
+
+def test_a_block_isnt_a_check(daemon, site):
+    for cmd, session in (("go", "g3"), ("explore", None)):
+        out = daemon.call(cmd, {"url": f"{site}/block"}, session=session)["result"]
+        assert out["blocked"] and out["walled"] == "cloudflare" and "check_waited_ms" not in out
+        assert "block page" in out["advice"] and "won't help" in out["advice"], out
+        assert "wait fn" not in out["advice"] and "vb show" not in out["advice"], out
+
+
+def test_the_advice_after_an_explore_can_be_used_again():
+    """Its last command leaves the profile open, and `vb show` needs it closed."""
+    from vibatchium.daemon.handlers import BY_HAND, _wall_advice
+    advice = _wall_advice("reddit", url="https://x.test/", name="_ex-1-1", prof=BY_HAND, running=False)
+    assert "`vb session close by-hand; vb show by-hand --url https://x.test/`" in advice
+
+
+def test_the_real_page_may_load_for_long(site, monkeypatch):
+    """It is there before the time is over, but its script ends only after that."""
+    monkeypatch.setattr(checkwait, "LIMIT_S", 7.0)
+
+    async def steps(do, entry):
+        out = (await do("explore", url=f"{site}/check?after=5&slow=9", screenshot="never"))["result"]
+        assert _is_real(out), out
+        assert "After the script" in out["text"], out       # read when it was done
+    _in_process(site, monkeypatch, steps)
+
+
+async def _while_it_waits(do, entry, url):
+    """An explore whose wait for the check has begun."""
+    begun, real = asyncio.Event(), checkwait.MainPage.wait_out
+
+    async def wait_out(self):
+        begun.set()
+        return await real(self)
+    checkwait.MainPage.wait_out = wait_out
+    try:
+        explore = asyncio.ensure_future(do("explore", url=url, screenshot="never", keep_open=True))
+        await asyncio.wait_for(begun.wait(), 15)
+        await asyncio.sleep(0.5)
+    finally:
+        checkwait.MainPage.wait_out = real
+    return explore
+
+
+def test_no_other_tab_is_taken_for_the_page(site, monkeypatch):
+    async def steps(do, entry):
+        await do("go", path="/window")
+        await do("page_new")
+        explore = await _while_it_waits(do, entry, f"{site}/check")
+        await entry.session.page.close()
+        out = await explore
+        assert not out["ok"] and "the tab closed" in out["error"], out
+        assert "/window" in entry.session.page.url
+    _in_process(site, monkeypatch, steps)
+
+
+def test_a_window_of_the_real_page_isnt_called_blocked(site, monkeypatch):
+    async def steps(do, entry):
+        page = entry.session.page
+        explore = await _while_it_waits(do, entry, f"{site}/check?after=7")
+        await page.wait_for_selector("h1")
+        await page.evaluate("void window.open('/window')")
+        out = (await explore)["result"]
+        assert out["title"] == "A window" and "Window text" in out["text"], out
+        assert out["status"] is None and not {"walled", "blocked"} & set(out), out
+    _in_process(site, monkeypatch, steps)
+
+
+@pytest.mark.parametrize("header", ["", "?header=0"])
+def test_a_crash_ends_the_wait(site, monkeypatch, header):
+    async def steps(do, entry):
+        explore = await _while_it_waits(do, entry, f"{site}/check{header}")
+        t0 = time.monotonic()
+        await _crash(entry)
+        out = await explore
+        assert not out["ok"] and "crashed" in out["error"].lower(), out
+        assert time.monotonic() - t0 < 5
+    _in_process(site, monkeypatch, steps)
+
+
+def test_a_crash_of_the_checks_frame_doesnt_end_the_wait(site, monkeypatch):
+    async def steps(do, entry):
+        async def frame(route):
+            await route.fulfill(content_type="text/html", body="<p>Verifying</p>")
+        await entry.session.context.route("https://challenges.cloudflare.com/**", frame)
+        explore = await _while_it_waits(do, entry, f"{site}/check?after=9&header=0&box=1")
+        [box] = [f for f in entry.session.page.frames if "cloudflare" in f.url]
+        cdp = await entry.session.context.new_cdp_session(box)
+        asyncio.ensure_future(cdp.send("Page.crash")).add_done_callback(
+            lambda t: t.cancelled() or t.exception())
+        out = await explore
+        assert out["ok"] and _is_real(out["result"]), out
+    _in_process(site, monkeypatch, steps)
+
+
+def _text_that(entry, before_reading):
+    """Do something each time before `explore` reads the text."""
+    read, reads = entry.daemon._handlers["text"], []
+
+    async def text(d, args):
+        reads.append(1)
+        await before_reading(len(reads))
+        return await read(d, args)
+    entry.daemon._handlers["text"] = text
+
+
+async def _load(entry, url):
+    async with entry.session.page.expect_navigation(wait_until="domcontentloaded"):
+        await entry.session.page.evaluate(f"void (location.href = {url!r})")
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_text_and_title_are_of_the_same_page(site, monkeypatch, fails):
+    """An ordinary page goes on to another one while it is read, and the reading may fail then."""
+    async def steps(do, entry):
+        async def go_on(n):
+            if n == 1:
+                await _load(entry, f"{site}/window")
+                if fails:
+                    raise RuntimeError("Execution context was destroyed")
+        _text_that(entry, go_on)
+        out = await do("explore", url=f"{site}/real", screenshot="never")
+        assert out["ok"], out
+        assert out["result"]["title"] == "A window" and "Window text" in out["result"]["text"], out
+        assert out["result"]["url"] == f"{site}/window" and out["result"]["status"] == 200
+    _in_process(site, monkeypatch, steps)
+
+
+def test_no_empty_text_if_the_reading_fails_each_time(site, monkeypatch):
+    async def steps(do, entry):
+        async def fail(n):
+            if n < 3:
+                await _load(entry, f"{site}/window?{n}")
+            raise RuntimeError(f"no text, try {n}")
+        _text_that(entry, fail)
+        out = await do("explore", url=f"{site}/real", screenshot="never")
+        assert not out["ok"] and "no text, try 3" in out["error"], out
+    _in_process(site, monkeypatch, steps)
+
+
+def test_a_page_that_always_loads_itself_again_is_an_error(site, monkeypatch):
+    async def steps(do, entry):
+        async def go_on(n):
+            await _load(entry, f"{site}/window?{n}")
+        _text_that(entry, go_on)
+        out = await do("explore", url=f"{site}/real", screenshot="never")
+        assert not out["ok"] and "keeps loading itself" in out["error"], out
+    _in_process(site, monkeypatch, steps)

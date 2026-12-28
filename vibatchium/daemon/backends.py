@@ -45,12 +45,14 @@ DEFAULT_BACKEND = "patchright"
 
 # Page titles / status codes Cloudflare and DataDome serve when walling a
 # scraper. Used by the `_go` handler's auto-escalation hint.
-CLOUDFLARE_TITLES = (
+# A check goes away by itself or when a person solves it. The block page does neither.
+CLOUDFLARE_CHECK_TITLES = (
     "just a moment",
-    "attention required",
     "verifying you are human",
     "checking your browser",
 )
+CLOUDFLARE_BLOCK_TITLE = "attention required"
+CLOUDFLARE_TITLES = (*CLOUDFLARE_CHECK_TITLES, CLOUDFLARE_BLOCK_TITLE)
 DATADOME_TITLES = (
     "blocked - datadome",
     "you've been blocked",
