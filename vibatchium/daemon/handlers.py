@@ -10,6 +10,7 @@ import base64
 import contextlib
 import logging
 import os
+import re
 import shlex
 import sys
 import time
@@ -22,6 +23,7 @@ from . import lease as _lease
 from ..gone import refusal
 from ..proxy import mask_logins, mask_userinfo, site_of
 from .browser import _live_tabs, is_crash_error
+from .checkwait import MainPage
 from .settle import INPUT_TIMEOUT_S, RequestWatch, bounded, wait_settled
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, PROFILES_DIR, get_active_session_name,
@@ -250,6 +252,37 @@ BLOCK_HINT = ("HTTP {status}: the site refused this request, so this is not the 
               "page content. Retrying the same URL from here will likely get the "
               "same answer. Try a different page on the site, or report it as "
               "blocked rather than as missing.")
+# For a wall that is recognised, also if it comes with status 200.
+WALL_HINT = ("This looks like a bot check ({wall}), not the page content. `advice`, if there is "
+             "one, says what can be done. If that doesn't help, report the page as blocked rather than as missing.")
+
+
+def _wall_advice(wall: str, *, url: str, name: str, prof: str, title: str = "",
+                 running: bool = True, waited_ms: int | None = None,
+                 wants_click: bool = False) -> str:
+    """What to do about a wall. ``running``: the session is still there after this call."""
+    url_q, prof = shlex.quote(url), shlex.quote(prof)
+    steps = []
+    if wall == "cloudflare":
+        if wants_click:
+            steps.append("Cloudflare's check wants a click from a person.")
+        elif waited_ms is not None:
+            steps.append(f"Cloudflare's check was still there after {waited_ms / 1000:.0f} s.")
+        elif running:
+            vb = "vb" if name == DEFAULT_SESSION_NAME else f"vb --session {name}"
+            step = "Cloudflare's check often goes away by itself within some seconds, so wait first"
+            # The title comes from the page, and this goes into a shell.
+            if re.fullmatch(r"[\w .,\u2026-]{1,80}", title):
+                step += (f": `{vb} wait fn \"document.title !== '{title}'\" --timeout 20000`, "
+                         f"then `{vb} text --settle`")
+            steps.append(step + ".")
+    close = f"vb session close {name} && " if running else ""
+    task = "has to tick the box" if wall == "reddit" else "can solve it"
+    steps.append(f"A person {task} in a real window: `{close}vb show {prof} --url {url_q}`. After "
+                 f"that, `vb show --close {prof}`, and try `vb --session {prof} go {url_q}`.")
+    if wall == "reddit":
+        steps.append("Or use a session that is signed in to Reddit.")
+    return " ".join(steps)
 
 
 async def _frameset_children(surface) -> list:
@@ -1919,8 +1952,9 @@ def register_all(daemon) -> None:
                                 (default: false; turn on for trusted URLs)
 
         Returns:
-          {url, title, status, text, walled?, screenshot_b64?, screenshot_reason?,
-           session, closed (bool), elapsed_ms}
+          {url, title, status, text, walled?, blocked?, hint?, advice?,
+           check_waited_ms? (it waited this long for Cloudflare's check to end),
+           screenshot_b64?, screenshot_reason?, session, closed (bool), elapsed_ms}
         """
         import time as _time
         t0 = _time.time()
@@ -1993,13 +2027,46 @@ def register_all(daemon) -> None:
                 if entry is not None:
                     entry.inflight -= 1
 
+        async def _go_and_text():
+            """`go` and `text`. If Cloudflare checks the browser by itself, wait for the page
+            behind that, and make sure that the text and all else are of the same page."""
+            async def read():
+                res = await d._handlers["text"](d, {})
+                return res.get("text", "") if isinstance(res, dict) else str(res)
+
+            s = _need_session(d)
+            waited_ms = 0
+            with MainPage(s.page) as main:
+                async def report(settle=True):
+                    await main.arrived()
+                    settled = await wait_settled(s.page) if settle else None
+                    return await _nav_report(d, s, main.shown.status if main.shown else None,
+                                             settled, check=main.is_check)
+
+                go_res = await d._handlers["go"](d, {"url": url})
+                if s.page is not main.page:     # it opened a window, which is the active tab now
+                    return go_res, await read(), 0, False
+                if main.saw_check or go_res.get("walled") == "cloudflare":
+                    waited_ms = await main.wait_out()
+                    if waited_ms or main.saw_check:
+                        go_res = await report(settle=not main.gave_up)
+                text = ""
+                for _ in range(3):
+                    before = main.newest
+                    try:
+                        text = await read()
+                    except Exception:
+                        if main.newest is before:
+                            raise
+                    if main.newest is before or not go_res.get("walled"):
+                        break
+                    go_res = await report()     # the next page came while this one was read
+                return go_res, text, waited_ms, main.wants_click
+
         # 0.7.0: the inner go → text → screenshot sequence, run under whatever
         # session the contextvar currently names.
         async def _read_page():
-            go_res = await d._handlers["go"](d, {"url": url})
-            text_res = await d._handlers["text"](d, {})
-            text = (text_res.get("text", "") if isinstance(text_res, dict)
-                    else str(text_res))
+            go_res, text, waited_ms, wants_click = await _go_and_text()
             body = page
             body.update({
                 "url": go_res.get("url", url),
@@ -2008,9 +2075,18 @@ def register_all(daemon) -> None:
                 "text": text,
                 "session": current_session_ctx.get(),
             })
+            if waited_ms:
+                body["check_waited_ms"] = waited_ms
             if go_res.get("walled"):
                 body["walled"] = go_res["walled"]
-                body["advice"] = go_res.get("advice")
+                name = current_session_ctx.get()
+                entry = d.registry.peek(name)
+                # A one-shot session is deleted by the time someone reads this.
+                prof = entry.profile_dir.name if explicit and entry else "by-hand"
+                body["advice"] = _wall_advice(
+                    go_res["walled"], url=body["url"], name=name, prof=prof,
+                    running=explicit and keep_open, waited_ms=waited_ms or None,
+                    title=go_res.get("title") or "", wants_click=wants_click)
             for key in ("blocked", "hint", "still_rendering", "title_error"):
                 if key in go_res:
                     body[key] = go_res[key]
@@ -2329,13 +2405,11 @@ def register_all(daemon) -> None:
         extraction, not visual debugging). Set VIBATCHIUM_NO_AUTO_START=1
         to disable and require explicit `start` first.
         """
-        from . import backends as _backends
         # 0.19.4: a file: URL is a disk read (and a directory URL a listing) —
         # judge it like any caller path; refuse view-source:/chrome:/… outright.
         # Before the auto-start, so a refused URL never costs a Chrome.
         fspolicy.check_nav_url(args.get("url"), verb="go")
         # Wave 7.7.5: auto-start if no session present
-        name = current_session_ctx.get()
         await _autostart(d)
         s = _need_session(d)
         url = args["url"]
@@ -2365,9 +2439,14 @@ def register_all(daemon) -> None:
                     s.page, watch=watch,
                     cap_ms=int(args.get("render_timeout_ms", 5000)),
                     min_chars=int(args.get("min_chars", 100)))
+        return await _nav_report(d, s, resp.status if resp else None, settled)
+
+    async def _nav_report(d, s, status, settled, check=False):
+        """What `go` says about the page that is there now. ``check``: it is known to be
+        Cloudflare's check, whatever its title."""
+        from . import backends as _backends
         _invalidate_snapshot(d)
         s.frame_ref = None
-        status = resp.status if resp else None
         title = None
         for _ in range(2):      # a reload can lose the first call but not the second
             try:
@@ -2384,10 +2463,11 @@ def register_all(daemon) -> None:
         title = title or ""
         if settled is False:
             out["still_rendering"] = True
-        if status in BLOCK_STATUSES:
+        wall = "cloudflare" if check else _backends.is_walled(title, status)
+        if wall or status in BLOCK_STATUSES:
             out["blocked"] = True
-            out["hint"] = BLOCK_HINT.format(status=status)
-        wall = _backends.is_walled(title, status)
+            out["hint"] = (WALL_HINT.format(wall=wall) if wall
+                           else BLOCK_HINT.format(status=status))
         if wall:
             out["walled"] = wall
             # Wave 7.7.3 observability: walled-page detection now logs at
@@ -2404,7 +2484,11 @@ def register_all(daemon) -> None:
             # patchright on hardest Cloudflare gates per 2026 benchmark).
             entry = d.registry.get(name)
             current_backend = entry.flags.get("backend") if entry else None
-            if current_backend in (None, "patchright"):
+            if wall in ("cloudflare", "reddit"):
+                out["advice"] = _wall_advice(
+                    wall, url=s.page.url, name=name, title=title,
+                    prof=entry.profile_dir.name if entry else name)
+            elif current_backend in (None, "patchright"):
                 # Two escalation levers, both keep cookies (same persistent
                 # profile): (1) posture — headed drops the headless screen/
                 # GPU/scrollbar tells the UA override can't reach, often enough

@@ -65,7 +65,9 @@ PERIMETERX_TITLES = (
     "access to this page has been denied",
     "please verify you are a human",
 )
-WALL_TITLES = CLOUDFLARE_TITLES + DATADOME_TITLES + PERIMETERX_TITLES
+# Reddit's own check. The title has to begin with it: a post can have the last words in its title.
+REDDIT_TITLE = "reddit - prove your humanity"
+WALL_TITLES = CLOUDFLARE_TITLES + DATADOME_TITLES + PERIMETERX_TITLES + (REDDIT_TITLE,)
 
 
 def is_walled(title: str, status: int | None) -> str | None:
@@ -95,6 +97,8 @@ def is_walled(title: str, status: int | None) -> str | None:
     for needle in PERIMETERX_TITLES:
         if needle in tl:
             return "perimeterx"
+    if tl.strip().startswith(REDDIT_TITLE):
+        return "reddit"
     return None
 
 

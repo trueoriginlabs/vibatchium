@@ -6,6 +6,32 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+### feat: `explore` waits while Cloudflare checks the browser by itself
+
+- The "Just a moment..." page often goes away after some seconds and loads the real one. `explore`
+  used to close the browser before that. It now waits up to 20 s, goes on as soon as the real page
+  is there, and reports the address, title, status and text of that page, not the 403 of the check.
+  `check_waited_ms` says how long it waited after the page had loaded.
+- The check is recognised by Cloudflare's own header, or by its title together with its markup. An
+  ordinary page called "Just a moment" isn't held up.
+- It stops earlier if the check shows a box to tick, because that needs a person.
+- Limits: only `explore` and only Cloudflare. `go` returns as before, and its `advice` has the
+  command to wait with. An `explore` of a check that doesn't go away takes 20 s longer than before,
+  and it holds its place among the parallel ones for that long. The box was tested with Cloudflare's test keys,
+  not on a real site's check.
+
+### fix: a page behind a bot check says `blocked: true`
+
+- Reddit's "Prove your humanity" page comes with status 200, and vb gave it out as a normal page.
+  `go` and `explore` now say `walled: reddit`, `expect` fails with it, and `login --check` answers
+  "unknown".
+- Every check that vb recognises now has `blocked: true` and a `hint`, whatever its status. Limit:
+  the title is enough for that, so an ordinary page with "Just a moment" in its title is marked too.
+- The `advice` for Cloudflare says to wait first and then to let a person solve it. For Reddit a
+  person has to tick the box, or the session has to be signed in.
+- After an `explore`, the `advice` named a session that was already closed or deleted. It now has a
+  command that works.
+
 ## [0.23.3] — 2026-12-27
 
 Newer minimum versions for two libraries with known security holes. No changes to vb's commands.

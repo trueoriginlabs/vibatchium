@@ -25,6 +25,7 @@ PAGES = {
     "broken": (500, FILL),
     "new-layout": (200, FILL),
     "wall": (200, f"<title>Just a moment...</title>{FILL}<input type=password>"),
+    "reddit": (200, f"<title>Reddit - Prove your humanity</title>{FILL}"),
     "flash": (200, FILL + "<input id=p type=password><script>setTimeout(()=>{p.remove();"
                           "document.body.append('Sign out')},3000)</script>"),
     "lookalike": (302, "/signin2"),
@@ -66,13 +67,14 @@ CASES = [("in", None, "ok", "signed in"), ("in", "al@X.test", "ok", "signed in")
          ("form", None, "needs_login", "password"), ("home", None, "needs_login", "another page"),
          ("hidden-form", None, "unknown", "layout"), ("broken", None, "unknown", "500"),
          ("new-layout", None, "unknown", "layout"), ("wall", None, "unknown", "bot check"),
+         ("reddit", None, "unknown", "bot check (reddit)"),
          ("no answer", None, "unknown", "ERR_"),
          # A login form that shows up only briefly; one whose text matches; a hidden first match.
          ("flash", None, "ok", "signed in"), ("lookalike", None, "needs_login", "password"),
          ("menu", None, "ok", "signed in")]
 
 
-@pytest.mark.parametrize("cases", [CASES[:4], CASES[4:7], CASES[7:9], CASES[9:12], CASES[12:]])
+@pytest.mark.parametrize("cases", [CASES[:4], CASES[4:7], CASES[7:9], CASES[9:13], CASES[13:]])
 def test_what_each_page_means(site, monkeypatch, cases):
     from vibatchium.daemon.registry import SessionRegistry
     monkeypatch.setattr(signin, "WAIT_S", 4)

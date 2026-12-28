@@ -264,10 +264,21 @@ looks hung, `vb session close <name>` gets through without queueing behind it.
 
 ## When a page is walled
 
-`go` reports `cloudflare_walled: <defender>` and fills in an `advice` string
-naming the exact commands for *this* session. **Read `advice` and follow it** —
-it knows things this file can't, like whether the daemon even has a display.
-The shape it recommends:
+`go` and `explore` report `walled: <defender>` and `blocked: true`, also when the
+status is 200, and fill in an `advice` string naming the exact commands for
+*this* session. **Read `advice` and follow it** — it knows things this file
+can't, like whether the daemon even has a display. The shape it recommends:
+
+**Cloudflare: wait first.** Its "Just a moment..." check often goes away by
+itself within some seconds. `vb explore` waits up to 20 s for that and reports
+`check_waited_ms`. `go` returns at once, so wait in the session yourself, then
+read:
+
+    vb --session <s> wait fn "document.title !== 'Just a moment...'" --timeout 20000
+    vb --session <s> text --settle
+
+**Reddit's "Prove your humanity"** needs a person to tick the box, or a session
+that is signed in.
 
 **A human solves it** (captcha / interactive challenge) — open the profile in a
 real, visible window:

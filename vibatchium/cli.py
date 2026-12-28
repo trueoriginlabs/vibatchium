@@ -1202,6 +1202,9 @@ def explore(ctx, url, intent, keep_open, screenshot_on, auto_screenshot,
     fallback when the page has no usable text (override with --screenshot /
     --no-screenshot).
 
+    If Cloudflare checks the browser by itself ("Just a moment..."), it waits up
+    to 20 s for the real page and says how long (`check_waited_ms`).
+
     Replaces the start/go/text/stop sequence for the 80% case. Use this
     instead of separate primitives unless you need multi-step interaction.
 

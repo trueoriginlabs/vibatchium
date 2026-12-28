@@ -52,7 +52,8 @@ def _wire(monkeypatch, procs: dict[int, int]) -> FakeProc:
 def _entry(mode="launch", headless=True, backend="patchright"):
     sess = types.SimpleNamespace(
         context=types.SimpleNamespace(pages=[]),
-        page=types.SimpleNamespace(url="about:blank", is_closed=lambda: False),
+        page=types.SimpleNamespace(url="about:blank", is_closed=lambda: False,
+                                   on=lambda *a: None, remove_listener=lambda *a: None),
         frame_ref=None, mode=mode, headless=headless, crashed=CrashedTabs())
     e = SessionEntry(name="t", profile_dir=Path("/tmp/vbtest-freeze"),
                      session=sess)
