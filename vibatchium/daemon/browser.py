@@ -20,9 +20,13 @@ from patchright.async_api import (
 from . import driver_guard as _driver_guard
 from . import file_chooser as _file_chooser
 from . import file_guard as _file_guard
-from .settle import bounded
+from .noticed import Noticed, short
+from .settle import RequestWatch, bounded
 
 log = logging.getLogger("vibatchium.browser")
+
+# How long the requests of a tab are watched after its last input.
+WATCH_FOR_S = 60.0
 
 _driver_guard.install()
 
@@ -253,7 +257,7 @@ class BrowserSession:
 
     `frame_ref` (when non-None) makes subsequent ops target that frame instead
     of the top-level page — used by the frame/frames verbs to switch iframe
-    context. `dialog_handler` registers a one-shot dialog response when set.
+    context.
     `downloads` records page.on('download') events keyed by index. `network`
     holds the network-capture ring buffer when capture is on.
     """
@@ -297,7 +301,10 @@ class BrowserSession:
     # None. Observability + the warm-claim guard; see persona.py.
     persona: dict | None = None
     frame_ref: object = None         # patchright.Frame | None
-    dialog_policy: dict = field(default_factory=lambda: {"action": "dismiss"})
+    dialog_policy: dict = field(default_factory=dict)       # empty: see noticed.py
+    noticed: Noticed | None = None
+    # The requests since the last input, for the tabs that had one: [page, watch, timer].
+    input_watches: list = field(default_factory=list)
     # The `upload --next` arm + its file-chooser interception, on only while
     # armed (daemon/file_chooser.py).
     file_chooser: dict = field(default_factory=_file_chooser.new_state)
@@ -338,6 +345,28 @@ class BrowserSession:
         if frame is None or getattr(frame, "page", self.page) is not self.page:
             return self.page        # none chosen, or it is in another tab
         return frame
+
+    def input_watch(self, page) -> RequestWatch | None:
+        """The requests since the last input on this tab, or None."""
+        return next((w[1] for w in self.input_watches if w[0] is page), None)
+
+    async def input_begins(self, page) -> None:
+        """Watch the requests that this input causes: one watch per tab, used again."""
+        entry = next((w for w in self.input_watches if w[0] is page), None)
+        if entry is None:
+            entry = [page, await RequestWatch(page, for_action=True).start(), None]
+            self.input_watches.append(entry)
+        else:
+            entry[2].cancel()
+        entry[1].begin()
+        entry[2] = asyncio.get_running_loop().call_later(
+            WATCH_FOR_S, lambda: asyncio.ensure_future(self.forget_input(page)))
+
+    async def forget_input(self, page) -> None:
+        for entry in [w for w in self.input_watches if w[0] is page]:
+            self.input_watches.remove(entry)
+            entry[2].cancel()
+            await entry[1].stop()
 
 
 async def page_is_dead(page) -> bool:
@@ -416,6 +445,8 @@ def arm_downloads(session: BrowserSession) -> None:
     def on_download(dl):
         session.downloads.append({"index": len(session.downloads), "url": dl.url,
                                   "suggested_filename": dl.suggested_filename, "download": dl})
+        if session.noticed is not None:
+            session.noticed.add({"download": short(dl.suggested_filename), "index": len(session.downloads) - 1})
 
     def watch(page):
         page.on("download", on_download)
@@ -808,6 +839,9 @@ async def launch_session(profile_dir: Path, headless: bool = False,
                           persona=applied_persona)
     _wire_page_tracking(sess)
     await _file_guard.install(sess)
+    sess.noticed = Noticed(sess)
+    await sess.noticed.install()
+    arm_downloads(sess)
     return sess
 
 
@@ -837,6 +871,8 @@ async def attach_session(cdp_url: str, *, pw: Playwright | None = None) -> Brows
     sess = BrowserSession(pw=pw, context=context, page=page, mode="attach",
                           cdp_url=cdp_url, owns_pw=owns_pw)
     _wire_page_tracking(sess)
+    sess.noticed = Noticed(sess)
+    await sess.noticed.install()
     # No browser-wide file: guard here. Attach drives the USER'S own Chrome,
     # with their own tabs, so a browser-target interceptor would pause and
     # police file: pages they open themselves for as long as we're attached
@@ -865,6 +901,8 @@ async def close_session(session: BrowserSession) -> None:
     await _file_guard.uninstall(session)
     # A pending `upload --next` arm: settle it (wakes waiters, stops its timer).
     _file_chooser.abandon(session, "the session closed before a chooser opened")
+    for page, _, _ in list(session.input_watches):
+        await session.forget_input(page)
     try:
         if session.mode == "launch":
             await session.context.close()

@@ -28,7 +28,6 @@ import fcntl
 import json
 import logging
 import os
-import re
 import shlex
 import signal
 import sys
@@ -38,8 +37,8 @@ import time
 from typing import Any
 from collections.abc import Awaitable, Callable
 
-from .action_errors import explain_action_timeout
-from .settle import bounded
+from .action_errors import explain_action_timeout, had_acted
+from .settle import MayHaveActed, bounded
 from . import handlers, handlers_extra
 from . import lease as _lease
 from .. import fspolicy as _fspolicy
@@ -53,6 +52,7 @@ from .paths import (
 )
 from . import ambient as _ambient
 from . import freeze as _freeze
+from . import caller as _caller
 from . import captcha_gate as _captcha
 from .registry import (SessionEntry, SessionRegistry, current_session_ctx,
                        get_agent_session_idle_s, get_explore_timeout_s,
@@ -152,6 +152,12 @@ _PATH_WATCH_INTERVAL = 2.0
 # in, so a daemon that only lives for one job never asks.
 _UPDATE_CHECK_POLL = 3600.0
 
+# How long vb remembers an input that went out unheard.
+REPEAT_S = 120.0
+# A read says that the page isn't finished if a request since the last input is open, but not
+# for one that is older than this: a long poll, probably.
+OPEN_REQUEST_S = 10.0
+
 # How long shutdown waits for open client connections to finish before it
 # closes the sessions anyway.
 _CLOSE_GRACE = 5.0
@@ -168,6 +174,17 @@ def _path_id(path: Any) -> tuple[int, int] | None:
 
 def _self_heal() -> bool:
     return os.environ.get("VIBATCHIUM_SELF_HEAL", "1").lower() not in ("0", "false", "no", "off")
+
+
+def _to_json(resp: dict) -> bytes:
+    """One line. A page can give `eval` what JSON doesn't have: a date becomes its text, and for
+    the rest the caller hears that the command ran, but its answer can't be sent."""
+    try:
+        line = json.dumps(resp, default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v))
+    except (TypeError, ValueError) as exc:
+        line = json.dumps({"id": resp.get("id", ""), "ok": False,
+                           "error": f"the command ran, but its answer can't be sent as JSON: {exc}"})
+    return (line + "\n").encode()
 
 
 class _Tab:
@@ -195,13 +212,15 @@ def _dead_frame(cmd: str) -> RuntimeError:
     # Playwright ends all calls that are under way on the page then, and for the life of the tab
     # it takes no pause between two looks for an element any more: what is there can be used, and
     # waiting for the rest gives this error at once, each time. `reload` happens and gives it too.
+    # The inputs that vb waits for itself (handlers._until_ready, _take_focus) aren't affected.
     return RuntimeError(
         f"{cmd!r} ended because a frame of the page crashed or went away, now or earlier. The page "
         f"itself is still there: what is on it can be read and used. But after a crash this tab "
-        f"can't wait for an element any more: such a command fails at once, each time, so repeating "
-        f"it doesn't help (`reload` does reload, but ends with this error too). Read or save what "
-        f"you need, then open the page again with `go`, which takes a new tab. If the frame was the "
-        f"chosen one, `vb frame --clear` goes back to the page")
+        f"can't wait for an element any more, except in `click`, `fill`, `type`, `press` and `check`: "
+        f"such a command fails at once, each time, so repeating it doesn't help (`reload` does "
+        f"reload, but ends with this error too). Read or save what you need, then open the page again "
+        f"with `go`, which takes a new tab. If the frame was the chosen one, `vb frame --clear` goes "
+        f"back to the page")
 
 
 async def _only_the_tab_closed(entry, page, exc) -> bool:
@@ -219,25 +238,6 @@ async def _only_the_tab_closed(entry, page, exc) -> bool:
         return True
     except Exception:  # noqa: BLE001
         return False
-
-
-_LOG_LINE = r"\s*(?:-|\d+ ×) "
-_ACTED = re.compile(_LOG_LINE + r'(?:performing [a-z ]+ action|elementHandle\.press\(".*"\))')
-_NOT_YET = re.compile(_LOG_LINE + r"(?:<.*> intercepts pointer events|retrying [a-z ]+ action.*)")
-
-
-def _had_acted(exc: Exception) -> bool:
-    """Did the click or key go out before this Playwright error? If the tab closed then, that is
-    what it was for, like a "Close" button, or Enter in a login window. The log says so before
-    it does it, and only then finds that something covers the button: the last try counts.
-    Whole lines only, because the log also quotes the page."""
-    acted = False
-    for line in str(exc).partition("\nCall log:\n")[2].splitlines():
-        if _ACTED.fullmatch(line):
-            acted = True
-        elif _NOT_YET.fullmatch(line):
-            acted = False
-    return acted
 
 
 def _place(url: str) -> tuple[str, str]:
@@ -377,6 +377,11 @@ class Daemon:
         "wait_fn", "wait_load", "wait_ref", "wait_selector", "wait_url",
     })
 
+    INPUT_VERBS = PAGE_VERBS - READ_VERBS
+
+    # An input that must not go out twice by accident (see _refuse_a_repeat).
+    ONCE_VERBS = frozenset({"click", "dblclick", "type", "press", "keys"})
+
     # 0.7.0 lease: registry verbs that DISRUPT a leased session (tear it down or
     # reconfigure it) — a non-holder is refused these while a lease is active.
     # session_close_all / shutdown / clean are deliberately ABSENT: those are
@@ -444,6 +449,7 @@ class Daemon:
         self.flags: dict[str, Any] = {
             "log_verbs": os.environ.get("VIBATCHIUM_LOG_VERBS", "0") in ("1", "true", "yes"),
         }
+        self.autostart: Callable[[], Awaitable[None]]      # set by handlers.register_all
         handlers.register_all(self)
         handlers_extra.register_extra(self)
         # Built-in plugin-admin verbs (plugin_list/show/reload, list_verbs).
@@ -731,6 +737,8 @@ class Daemon:
                 # session — or one that crosses the idle threshold mid-wait —
                 # would stall on a SIGSTOPped renderer (0.18.6 fix).
                 _ambient_begin()
+                if cmd.startswith("wait_") and (looks := self.registry.peek(session_name)):
+                    looks.unheard = None        # its caller looks at the page
                 if cmd in self.PAGE_WAIT_VERBS:
                     # get() also stamps activity, so the wait's own start
                     # resets the idle clock (a bare wait used to inherit the
@@ -765,6 +773,13 @@ class Daemon:
                 # mutations on the SAME session don't trash session.page / snapshot.
                 # Different-session mutations run in parallel because each has its own lock.
                 entry = self.registry.get(session_name)
+                if entry is None and cmd == "go":
+                    # Start the session here, so that the first `go` takes the same way as every
+                    # other command. A refused address doesn't cost a Chrome.
+                    _fspolicy.check_nav_url(args.get("url"), verb="go")
+                    _ambient_begin()
+                    await self.autostart()
+                    entry = self.registry.get(session_name)
                 if entry is None:
                     # Wave 7.7.5: auto-start verbs handle the missing session
                     # themselves by calling into `start` from within the
@@ -826,7 +841,8 @@ class Daemon:
             # activation.
             entry = self.registry.get(session_name)
             from .. import safety as _safety
-            if isinstance(result, dict) and cmd in _safety.CONTENT_FIELDS:
+            if isinstance(result, dict) and (cmd in _safety.CONTENT_FIELDS or any(
+                    f in result for f in _safety.EVENT_FIELDS)):
                 # No entry once the verb returns (explore's one-shot lane, a
                 # pinned explore that stopped its session, a sessionless
                 # fetch or search) means the mode the call started with, else
@@ -852,6 +868,9 @@ class Daemon:
                     result = await asyncio.get_running_loop().run_in_executor(
                         self._scan_pool, _safety.scan_response, cmd, snapshot, mode)
             return {"id": req_id, "ok": True, "result": result}
+        except _caller.NotDone as exc:
+            log.info("%s (session=%s)", exc, session_name)
+            return {"id": req_id, "ok": False, "error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             if cmd == "fetch" and type(exc).__module__.startswith("curl_cffi."):
                 # The remote end failed (dead host, bad certificate, timeout),
@@ -869,7 +888,7 @@ class Daemon:
             if isinstance(exc, (SessionNotStarted, HeadedNoDisplayError,
                                 _captcha.CaptchaPending)):
                 return {"id": req_id, "ok": False, "error": str(exc)}
-            reason = explain_action_timeout(exc)
+            reason = str(exc) if isinstance(exc, MayHaveActed) else explain_action_timeout(exc)
             if reason:
                 return {"id": req_id, "ok": False, "error": f"TimeoutError: {reason}"}
             return {"id": req_id, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
@@ -897,59 +916,116 @@ class Daemon:
         context; ``registry.relaunch`` deliberately does NOT take the registry
         mutate_lock (disjoint lock orderings → no deadlock).
 
-        Kill-switch: ``VIBATCHIUM_SELF_HEAL=0`` disables recovery entirely and
+        Kill-switch: ``VIBATCHIUM_SELF_HEAL=0`` disables recovery, and only that, and
         re-raises the original crash (today's wedge behavior, for operators who
         want a crash to fail loudly and stop a bot).
         """
-        handler = self._handlers[cmd]
-        if not _self_heal():
-            async with _captcha.locked(entry, cmd, name) as waited:
-                return _captcha.annotate(await handler(self, args), waited)
-        from .browser import is_crash_error
         # entry.lock, with the session thawed (0.16.0 idle-freeze) and no
         # captcha challenge in the way of an input verb (captcha_gate).
         async with _captcha.locked(entry, cmd, name) as waited:
-            if cmd in self.PAGE_VERBS and (gone := entry.page_is_lost()):
-                return gone
-            # Now, not after: when a tab closes, another one becomes the active one.
-            await entry.session.crashed.known()
-            tab = _Tab(entry)
-            if cmd in self.PAGE_VERBS and tab.page in entry.session.crashed:
-                return await self._lost(cmd, entry, name, tab)
+            self._refuse_a_repeat(cmd, args, entry)
             try:
-                result = _captcha.annotate(await self._until_a_crash(cmd, args, entry, tab), waited)
-            except Exception as exc:  # noqa: BLE001
-                if not is_crash_error(exc) and not (cmd in self.PAGE_VERBS and _tab_is_lost(entry, tab.page)):
-                    raise
-                if cmd in self.PAGE_VERBS and await _page_lives(entry, tab.page):
-                    raise _dead_frame(cmd) from exc
-                acted = (cmd in self.PAGE_VERBS - self.READ_VERBS and _had_acted(exc)
-                         and tab.page not in entry.session.crashed)
-                gone = await self._lost(cmd, entry, name, tab, exc)
-                if acted and tab.page.is_closed():
-                    return {"tab_closed": _place(tab.url)[0], "target": args.get("target")}
-                if cmd != "go":
-                    return gone
-                tab = _Tab(entry)
-                try:
-                    result = await handler(self, args)  # retry ONCE
-                except Exception as exc2:  # noqa: BLE001
-                    if is_crash_error(exc2):
-                        raise RuntimeError(
-                            f"session {name!r} crashed again immediately after "
-                            f"auto-recovery (relaunch #{entry.recovered}); the "
-                            f"page may be crash-looping — inspect or reset with "
-                            f"`vb session close {name}` then re-`vb start`"
-                        ) from exc2
-                    raise
-            await entry.session.crashed.known()
-            if (cmd in self.READ_VERBS or cmd == "go") and _tab_is_lost(entry, tab.page):
-                if cmd == "go":
-                    tab.url = tab.page.url      # it loaded, and then crashed or closed
-                return await self._lost(cmd, entry, name, tab)
-            if cmd in ("go", "content"):
-                entry.lost = None
+                if _self_heal():
+                    result = await self._run_and_recover(cmd, args, entry, name)
+                else:
+                    await self._before(cmd, entry)
+                    result = await self._handlers[cmd](self, args)
+            except MayHaveActed:
+                self._note_if_unheard(cmd, args, entry)
+                raise
+            if isinstance(result, dict) and result.get("ok") is False and result.get("recovered") is True:
+                return result       # the page is lost
+            return await self._after(cmd, args, entry, _captcha.annotate(result, waited))
+
+    async def _run_and_recover(self, cmd, args, entry, name):
+        from .browser import is_crash_error
+        if cmd in self.PAGE_VERBS and (gone := entry.page_is_lost()):
+            return gone
+        # Now, not after: when a tab closes, another one becomes the active one.
+        await entry.session.crashed.known()
+        tab = _Tab(entry)
+        if cmd in self.PAGE_VERBS and tab.page in entry.session.crashed:
+            return await self._lost(cmd, entry, name, tab)
+        await self._before(cmd, entry)
+        try:
+            result = await self._until_a_crash(cmd, args, entry, tab)
+        except Exception as exc:  # noqa: BLE001
+            if not is_crash_error(exc) and not (cmd in self.PAGE_VERBS and _tab_is_lost(entry, tab.page)):
+                raise
+            if cmd in self.PAGE_VERBS and await _page_lives(entry, tab.page):
+                raise _dead_frame(cmd) from exc
+            acted = (cmd in self.INPUT_VERBS and had_acted(exc)
+                     and tab.page not in entry.session.crashed)
+            gone = await self._lost(cmd, entry, name, tab, exc)
+            if acted and tab.page.is_closed():
+                return {"tab_closed": _place(tab.url)[0], "target": args.get("target")}
+            if cmd != "go":
+                return gone
+            tab = _Tab(entry)
+            try:
+                result = await self._handlers[cmd](self, args)  # retry ONCE
+            except Exception as exc2:  # noqa: BLE001
+                if is_crash_error(exc2):
+                    raise RuntimeError(
+                        f"session {name!r} crashed again immediately after "
+                        f"auto-recovery (relaunch #{entry.recovered}); the "
+                        f"page may be crash-looping — inspect or reset with "
+                        f"`vb session close {name}` then re-`vb start`"
+                    ) from exc2
+                raise
+        await entry.session.crashed.known()
+        if (cmd in self.READ_VERBS or cmd == "go") and _tab_is_lost(entry, tab.page):
+            if cmd == "go":
+                tab.url = tab.page.url      # it loaded, and then crashed or closed
+            return await self._lost(cmd, entry, name, tab)
+        if cmd in ("go", "content"):
+            entry.lost = None
+        return result
+
+    # ─── what every session command does, with recovery or without ───────
+
+    async def _before(self, cmd, entry) -> None:
+        s = entry.session
+        if cmd == "go":
+            await s.forget_input(s.page)
+        elif cmd in self.INPUT_VERBS:
+            await s.input_begins(s.page)
+
+    async def _after(self, cmd, args, entry, result):
+        s = entry.session
+        if cmd in self.INPUT_VERBS and s.noticed is not None:
+            await s.noticed.after_input()
+        self._note_if_unheard(cmd, args, entry)
+        if not isinstance(result, dict):
             return result
+        if (cmd in self.READ_VERBS and not args.get("settle")
+                and (watch := s.input_watch(s.page)) and watch.open_for(OPEN_REQUEST_S)):
+            result.setdefault("still_rendering", True)
+        if s.noticed is not None and not _caller.gone() and (happened := s.noticed.take()):
+            # First, because agents often see only the beginning of a long answer.
+            result = {"page_events": happened, **result}
+        return result
+
+    @staticmethod
+    def _same(cmd, args) -> tuple:
+        """The command, as far as it matters whether it is the same one again."""
+        return cmd, {k: v for k, v in args.items() if k not in ("timeout_ms", "_lease")}
+
+    def _note_if_unheard(self, cmd, args, entry) -> None:
+        if cmd in self.ONCE_VERBS and _caller.gone():
+            entry.unheard = (self._same(cmd, args), time.monotonic())
+
+    def _refuse_a_repeat(self, cmd, args, entry) -> None:
+        """A client that got no answer tries again. If its input went out all the same, say so
+        instead of doing it twice. Once only: the next one is meant."""
+        before, entry.unheard = entry.unheard, None
+        if before is None or before[0] != self._same(cmd, args):
+            return
+        ago = time.monotonic() - before[1]
+        if ago < REPEAT_S:
+            raise _caller.NotDone(
+                f"not done again: the same {cmd!r} went out {ago:.0f} s ago, but its caller had gone before "
+                f"the answer. Look at the page first. If you want it a second time, repeat the command")
 
     async def _until_a_crash(self, cmd, args, entry, tab):
         """Run the handler. If its page crashes meanwhile, stop it: a Playwright call that is
@@ -1065,11 +1141,12 @@ class Daemon:
             except json.JSONDecodeError as exc:
                 resp = {"id": "", "ok": False, "error": f"bad json: {exc}"}
             else:
-                resp = await self.dispatch(req)
-            writer.write((json.dumps(resp) + "\n").encode())
+                with _caller.on(writer.get_extra_info("socket")):
+                    resp = await self.dispatch(req)
+            writer.write(_to_json(resp))
             await writer.drain()
         except ConnectionError:
-            # The client gave up waiting. The verb still ran to completion.
+            # The client gave up waiting (see caller.py).
             log.debug("client went away before its reply")
         finally:
             with contextlib.suppress(Exception):

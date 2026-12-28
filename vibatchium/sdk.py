@@ -378,7 +378,7 @@ class IsolatedDaemon:
         return self._runtime_dir
 
     def call(self, cmd: str, args: dict[str, Any] | None = None, *,
-             session: str | None = None, timeout: float = 120.0) -> Any:
+             session: str | None = None, timeout: float | None = None) -> Any:
         """RPC a verb on THIS daemon (not the ambient one)."""
         return _client.call_on(self._sock_path, cmd, args, session=session,
                                timeout=timeout)

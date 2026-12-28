@@ -203,9 +203,9 @@ _COVERED = ["    - performing click action", "    - <div id=c></div> intercepts 
     (False, ["  - elementHandle.type(\"half a word\")"]),
 ])
 def test_what_the_log_says_about_a_click(acted, log):
-    from vibatchium.daemon.server import _had_acted
-    assert _had_acted(_closed(*log)) is acted
-    assert not _had_acted(RuntimeError("  - performing click action"))      # not in a log
+    from vibatchium.daemon.action_errors import had_acted
+    assert had_acted(_closed(*log)) is acted
+    assert not had_acted(RuntimeError("  - performing click action"))      # not in a log
 
 
 @pytest.mark.parametrize("wait", [0.1, 0.4])
@@ -340,15 +340,18 @@ def test_a_crashed_iframe_is_not_a_crashed_page(site, monkeypatch):  # noqa: F81
         assert (await do("click", target="#b"))["ok"]
         assert entry.session.page is page and entry.recovered == 0 and len(entry.session.context.pages) == 1
         # A limit of Playwright, which AGENTS.md and the error name: from now on this tab can't wait
-        # for an element. `wait fn` still does, and then it can be used.
+        # for an element. `wait fn` still does, and the inputs that wait by asking.
         later = """setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<button id=later>x</button>'), 500)"""
         await do("eval", expr=later)
         for _ in range(2):
-            out = await do("click", target="#later", timeout_ms=8000)
+            out = await do("hover", target="#later", timeout_ms=8000)
             assert not out["ok"] and "recovered" not in out and "can't wait for an element" in out["error"], out
         assert (await do("expect", target="#later", timeout_ms=8000))["result"]["passed"] is False
         assert (await do("wait_fn", expr="document.querySelector('#later')", timeout_ms=8000))["ok"]
-        assert (await do("click", target="#later"))["ok"]
+        assert (await do("hover", target="#later"))["ok"]
+        await do("eval", expr="document.querySelector('#later').remove()")
+        await do("eval", expr=later)
+        assert (await do("click", target="#later", timeout_ms=8000))["ok"]
         # Playwright doesn't wait for a load any more. That is an error about the frame, and the
         # page stays; it still knows where the page is.
         out = await do("reload")

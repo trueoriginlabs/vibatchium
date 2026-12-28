@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from vibatchium.daemon.browser import CrashedTabs
+from tests.local_site import NO_INPUTS
 from vibatchium.client import DaemonError, call
 from vibatchium.daemon import captcha_gate
 from vibatchium.daemon.server import Daemon
@@ -91,9 +92,9 @@ class _Page:
 
 def _entry(page, *, headless=False):
     context = SimpleNamespace(pages=[page])
-    return SimpleNamespace(session=SimpleNamespace(page=page, headless=headless, context=context, crashed=CrashedTabs()),
+    return SimpleNamespace(session=SimpleNamespace(page=page, headless=headless, context=context, crashed=CrashedTabs(), **NO_INPUTS),
                            profile_dir=None, name="s", lock=asyncio.Lock(),
-                           inflight=0, frozen=False, freeze_pids=[], page_is_lost=lambda: None)
+                           inflight=0, frozen=False, freeze_pids=[], unheard=None, page_is_lost=lambda: None)
 
 
 async def _run(entry, cmd="click"):

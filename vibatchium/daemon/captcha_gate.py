@@ -39,6 +39,7 @@ import os
 import time
 
 from . import backends as _backends
+from . import caller as _caller
 from . import freeze as _freeze
 
 log = logging.getLogger("vibatchium.captcha_gate")
@@ -197,6 +198,7 @@ async def _wait(entry, cmd: str, name: str, kind: str, t0: float,
     try:
         while time.monotonic() - t0 < budget:
             await asyncio.sleep(POLL_S)
+            _caller.stop_if_gone(cmd)
             page = _page(entry)
             if page is None or page.is_closed():
                 return
@@ -231,6 +233,7 @@ async def locked(entry, cmd: str, name: str):
     while True:
         await entry.lock.acquire()
         try:
+            _caller.stop_if_gone(cmd)       # it may have waited long for its turn
             # 0.16.0: a parked (idle-frozen) session thaws before its verb
             # runs — under the lock, so the freezer can't re-apply mid-verb.
             await _freeze.lift(entry)

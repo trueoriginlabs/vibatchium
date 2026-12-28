@@ -561,65 +561,19 @@ def register_extra(daemon) -> None:
 
     @daemon.handler("dialog_policy")
     async def _dialog_policy(d, args):
-        """Set how the next dialog (alert/confirm/prompt) is handled.
-
-        Idempotent: replaces any prior handler cleanly via `page.remove_listener`.
-        Registered on the BrowserContext so popup-window dialogs also fire.
-        Each new page in the context (existing + future) gets the same policy.
-        """
-        s = _session(d)
-        action = args.get("action", "dismiss")  # accept | dismiss
-        text = args.get("text")  # prompt-input text when accepting
-
-        async def handle(dialog):
-            try:
-                if action == "accept":
-                    if text is not None:
-                        await dialog.accept(prompt_text=text)
-                    else:
-                        await dialog.accept()
-                else:
-                    await dialog.dismiss()
-            except Exception:  # noqa: BLE001
-                pass
-
-        # Remove the prior handler (if any) from all live pages
-        prior = s.dialog_policy.get("_handle") if isinstance(s.dialog_policy, dict) else None
-        if prior is not None:
-            for p in list(s.context.pages):
-                try:
-                    p.remove_listener("dialog", prior)
-                except Exception:  # noqa: BLE001
-                    pass
-
-        # Register on existing pages AND on future ones (popups inherit the policy)
-        for p in s.context.pages:
-            p.on("dialog", handle)
-
-        # Wire to future pages via context — install once, reuse for the
-        # lifetime of this dialog policy
-        prior_page_hook = s.dialog_policy.get("_page_hook") if isinstance(s.dialog_policy, dict) else None
-        if prior_page_hook is not None:
-            try:
-                s.context.remove_listener("page", prior_page_hook)
-            except Exception:  # noqa: BLE001
-                pass
-
-        def on_new_page_register_dialog(page):
-            page.on("dialog", handle)
-        s.context.on("page", on_new_page_register_dialog)
-
-        s.dialog_policy = {
-            "action": action, "text": text,
-            "_handle": handle, "_page_hook": on_new_page_register_dialog,
-        }
-        return {"action": action, "text": text}
+        """Set how dialogs (alert, confirm, prompt, leaving a page) are answered from now on, in
+        all tabs. The listener itself is there from the start (noticed.py)."""
+        policy = {"action": args.get("action", "dismiss"),      # accept | dismiss
+                  "text": args.get("text")}                     # for a prompt, when accepting
+        _session(d).dialog_policy = policy
+        return dict(policy)
 
     # ─── downloads ────────────────────────────────────────────────────────
 
     @daemon.handler("download_arm")
     async def _download_arm(d, args):
-        """Start collecting downloads. They appear in subsequent `download_list` calls."""
+        """Record downloads from now on. Only an attached Chrome needs it: a session that vb
+        started does so from the start."""
         from .browser import arm_downloads
         s = _session(d)
         arm_downloads(s)

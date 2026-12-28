@@ -434,6 +434,7 @@ def test_a_client_that_left_is_not_an_unhandled_exception(monkeypatch):
     d, _ = _explore_daemon(monkeypatch, text=_hang)
 
     class Writer:
+        def get_extra_info(self, name): return None
         def write(self, data): pass
         async def drain(self): raise ConnectionResetError("Connection lost")
         def close(self): pass

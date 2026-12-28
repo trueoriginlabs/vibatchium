@@ -16,14 +16,16 @@ import time
 from pathlib import Path
 
 from .. import fspolicy
+from . import caller as _caller
 from . import elements
 from . import freeze as _freeze
 from . import lease as _lease
 from ..gone import refusal
 from ..proxy import mask_logins, mask_userinfo, site_of
-from .browser import _live_tabs, is_crash_error
+from .action_errors import went_out
+from .browser import PlaywrightTimeoutError, _live_tabs, is_crash_error
 from .checkwait import MainPage
-from .settle import INPUT_TIMEOUT_S, RequestWatch, bounded, wait_settled
+from .settle import INPUT_TIMEOUT_S, MayHaveActed, RequestWatch, bounded, wait_settled
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, PROFILES_DIR, get_active_session_name,
     list_session_names, secure_mkdir, secure_write, session_dir,
@@ -374,6 +376,194 @@ async def _custom_option(frame, wanted: str):
                                  f"{', '.join(names[:8])}")
     text = await found.first.inner_text()
     return found.first, " ".join(text.split()) or wanted
+
+
+# ─── 0.25.0: inputs that happen once, on the element that was named ──────
+
+_ASK_EVERY_S = 0.15
+# The input itself gets at least this much of the time limit, for an error that says what is wrong.
+_LAST_TRY_MS = 1_000
+
+# The fields of a form for which the browser itself won't send it. `button`: the one that sends.
+_REFUSED_JS = """const refusedBy = (form, button) => {
+  if (!form || form.noValidate || button && (button.formNoValidate || button.matches(':disabled'))) return [];
+  if (!(form.elements instanceof HTMLFormControlsCollection)) return [];    // a field has that name
+  return [...form.elements].filter(e => e.willValidate && !e.validity.valid).slice(0, 10)
+    .map(e => ({field: String(e.name || e.id || e.type).slice(0, 60), reason: String(e.validationMessage).slice(0, 200)}));
+};
+const sends = e => e && e.matches('button, input') && /^(submit|image)$/.test(e.type);"""
+
+_CLICK_TARGET_JS = "els => {" + _REFUSED_JS + """
+  const button = els.length === 1 ? els[0].closest('button, input') : null;
+  // `plain`: surely visible and enabled. Else Playwright is asked, which knows all the rules.
+  // This is the usual case, and saves it two questions.
+  const plain = el => {
+    const box = el.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && el.checkVisibility({visibilityProperty: true})
+      && !el.closest(':disabled, [aria-disabled], label');
+  };
+  return {n: els.length, plain: els.length === 1 && plain(els[0]),
+    refused: sends(button) ? refusedBy(button.form, button) : []};
+}"""
+
+# Puts the focus on the element, the way Playwright does right before it types, and looks where
+# the keyboard is now. `why`: the reason if a key would go elsewhere.
+_TAKE_FOCUS_JS = "(el, {types, atStart, sends: enter}) => {" + _REFUSED_JS + """
+  const doc = el.ownerDocument, page = n => n === doc.body || n === doc.documentElement;
+  const name = n => {
+    const says = (k, v) => v ? ' ' + k + '=' + String(v).slice(0, 40) : '';
+    return n ? '<' + n.localName.slice(0, 40) + (says('id', n.id) || says('name', n.getAttribute('name'))) + '>' : 'nothing';
+  };
+  const within = (outer, n) => { for (; n; n = n.assignedSlot || n.parentNode || n.host) if (n === outer) return true; return false; };
+  // What has the keyboard, as deep as can be seen from here: closed web components show only themselves.
+  const holder = () => {
+    let has = el.getRootNode().activeElement || doc.activeElement;
+    while (has && has.shadowRoot && has.shadowRoot.activeElement) has = has.shadowRoot.activeElement;
+    return has;
+  };
+  let editor = null;
+  for (let n = el; n && n.isContentEditable; n = n.parentElement) editor = n;
+  if (editor && editor !== el && el.localName !== 'input' && el.localName !== 'textarea')
+    return {why: name(el) + ' is a part of the editor ' + name(editor) + ', which takes the keys. Target that one'};
+  const before = holder(), had = before === el;
+  if (editor && !had && before && before.blur) before.blur();
+  const frame = /^i?frame$/.test(el.localName);
+  if (!(frame && had)) el.focus();        // a second time would take it from the field inside
+  const label = el.closest('label');
+  let has = holder();
+  if (label && !within(el, has) && !el.closest('a, input, textarea, button, select, [role=link], [role=button], [role=checkbox], [role=radio]')) {
+    label.focus();      // goes on to its field
+    has = holder();
+  }
+  if (atStart && !had && has === el && el.localName === 'input') try { has.setSelectionRange(0, 0); } catch (e) {}
+  // A field in a frame has the keyboard only if the frame has it.
+  let outside = null;
+  for (let w = doc.defaultView; !outside && w.frameElement; w = w.parent) {
+    const there = w.frameElement.getRootNode().activeElement;
+    if (there !== w.frameElement) outside = there;
+  }
+  const target = ' Target the field itself (`map` lists it)';
+  const ok = !outside && (page(el) ? !types || !has || page(has)
+    : within(el, has) || label && label.control === has);
+  if (!ok) {
+    const what = page(el) ? 'the page itself' : name(el);
+    return {why: what + (page(el) ? " doesn't have the keyboard" : el.matches(':disabled') ? ' is disabled' : " can't take the keyboard")
+      + ', and ' + name(outside || has) + ' has it.' + target};
+  }
+  if (types && has.readOnly) return {why: name(has) + ' is read-only'};
+  let refused = [];
+  if (enter && has.form && has.form.elements instanceof HTMLFormControlsCollection) {
+    if (sends(has)) refused = refusedBy(has.form, has);
+    else if (has.matches('input') && !/^(button|reset|file|color)$/.test(has.type)) {
+      // Enter presses the first button that sends. Without one it sends a form with one field.
+      const all = [...has.form.elements], button = all.find(sends);
+      const fields = all.filter(e => e.matches('input') && !/^(hidden|checkbox|radio|range|color|file|button|reset)$/.test(e.type));
+      refused = button || fields.length === 1 ? refusedBy(has.form, button) : [];
+    }
+  }
+  return {why: null, refused, frame};
+}"""
+
+# In the frame that is the target: the field that has the keyboard, or null.
+_FIELD_IN_FRAME_JS = """() => {
+  let has = document.activeElement;
+  while (has && has.shadowRoot && has.shadowRoot.activeElement) has = has.shadowRoot.activeElement;
+  return has && (has.isContentEditable || has !== document.body && has !== document.documentElement) && !has.readOnly;
+}"""
+
+
+class _Until:
+    """The time limit of one command, over all that it does."""
+
+    def __init__(self, what: str, args: dict) -> None:
+        self.what = what
+        self.limit_ms = int(args.get("timeout_ms", 30_000)) or 24 * 3600 * 1000      # 0: no limit
+        self._end = time.monotonic() + self.limit_ms / 1000
+
+    def left_ms(self) -> int:
+        return int((self._end - time.monotonic()) * 1000)
+
+    def of_all(self, exc: Exception, part_ms: int) -> Exception:
+        """The error of the last part, with the limit of the whole command."""
+        return type(exc)(str(exc).replace(f"Timeout {part_ms}ms", f"Timeout {self.limit_ms}ms", 1))
+
+    def may_have_acted(self) -> MayHaveActed:
+        return MayHaveActed(f"{self.what} got no answer from the page in {self.limit_ms}ms. It may have gone out "
+                            f"all the same: look at the page before you repeat it")
+
+
+async def _until_ready(loc, until: _Until, *, editable: bool = False, checked: bool | None = None) -> tuple[int, list]:
+    """Wait until Playwright would act on it, only by asking: an action that waits in the driver
+    can't be called off any more when nobody waits for it. Returns the time that is left for it,
+    and the fields for which the browser won't send the form of this button. In doubt it is ready:
+    Playwright then says what is wrong. ``checked``: it is done already if the box is in this state."""
+    last = min(_LAST_TRY_MS, until.limit_ms // 2)
+    refused: list = []
+    while True:
+        limit = max(0.2, min(5.0, until.left_ms() / 1000))
+        try:
+            seen = await bounded(loc.evaluate_all(_CLICK_TARGET_JS), until.what, limit)
+            refused, n = seen["refused"], seen["n"]
+            ready = n > 1 or n == 1 and (
+                (seen["plain"] or await bounded(loc.is_visible(), until.what, limit)
+                 and await bounded(loc.is_enabled(), until.what, limit))
+                and (not editable or await bounded(loc.is_editable(), until.what, limit))
+                or checked is not None and await bounded(loc.is_checked(), until.what, limit) == checked)
+        except (TimeoutError, PlaywrightTimeoutError):
+            ready = False       # the page is busy, or the element went away just now
+        except Exception:  # noqa: BLE001
+            ready = True
+        _caller.stop_if_gone(until.what)
+        left = until.left_ms()
+        if ready or left <= last:
+            return max(left, last), refused
+        await asyncio.sleep(_ASK_EVERY_S)
+
+
+async def _act_once(act, left: int, until: _Until) -> dict:
+    """`act(timeout)` is the one real click. Its answer, or what is known about it when the time
+    is up: a link to a slow server was clicked, although Playwright still waits for the new page."""
+    try:
+        await act(left)
+        return {}
+    except PlaywrightTimeoutError as exc:
+        out = went_out(exc)
+        if out == "yes":
+            return {"still_loading": True}
+        if out == "maybe":
+            raise until.may_have_acted() from exc
+        raise until.of_all(exc, left) from exc
+
+
+async def _take_focus(loc, target: str, until: _Until, *, types: bool, at_start: bool = True, sends: bool = False) -> dict:
+    """Put the focus on the target and make sure that it is there: keys go to whatever has it.
+    Returns `refused`, the fields for which the browser won't send the form on Enter (``sends``),
+    and `frame`: the target is one, and Playwright would take the focus from the field inside."""
+    while not await bounded(loc.count(), until.what, max(0.2, min(10.0, until.left_ms() / 1000))):
+        _caller.stop_if_gone(until.what)
+        if until.left_ms() <= 0:
+            raise TimeoutError(f"{until.what} timed out after {until.limit_ms}ms: nothing on the page matched "
+                               f"{target}. Read the page again (map_compact) for current refs and names.")
+        await asyncio.sleep(_ASK_EVERY_S)
+    seen = await bounded(loc.evaluate(_TAKE_FOCUS_JS, {"types": types, "atStart": at_start, "sends": sends}), "focus check")
+    if types and seen.get("frame"):
+        handle = await loc.element_handle()
+        inside = await bounded(handle.content_frame(), "frame")
+        if inside is not None and not await bounded(inside.evaluate(_FIELD_IN_FRAME_JS), "focus check"):
+            seen["why"] = ("no field in this frame has the keyboard. Target the field: `map` lists those in "
+                           "frames too")
+    if seen["why"]:
+        raise RuntimeError(f"{'nothing was typed' if types else 'no key was pressed'}: {seen['why']}"
+                           + ("" if types else ", or use `keys` for a key that is meant for the page"))
+    _caller.stop_if_gone(until.what)
+    return seen
+
+
+def _more(s, page, was: str, refused: list) -> dict:
+    """What an input did beside: the page has another address, or its form was not sent."""
+    if s.page is page and page.url != was:
+        return {"url": page.url}
+    return {"refused_fields": refused} if refused else {}
 
 
 async def _resolve_action_target(daemon, args):
@@ -1857,7 +2047,8 @@ def register_all(daemon) -> None:
           text_contains  (str)  page text must contain this substring
           url_contains   (str)  current URL must contain this substring
           allow_walled   (bool) if false (default), a detected challenge wall is a failure
-          timeout_ms     (int)  per-wait budget (default 10000)
+          timeout_ms     (int)  how long to wait for the element, and for the text and
+                                the address together (default 10000)
           screenshot     (str)  auto (default: capture on failure) | always | never
 
         Returns:
@@ -1866,6 +2057,7 @@ def register_all(daemon) -> None:
         """
         s = _need_session(d)
         timeout = int(args.get("timeout_ms", 10_000))
+        end = time.monotonic() + timeout / 1000
         failures: list[dict] = []
 
         target = args.get("target") or args.get("ref")
@@ -1873,43 +2065,27 @@ def register_all(daemon) -> None:
             state = args.get("state", "visible")
             try:
                 loc = _resolve_target(d, target)
-                await loc.wait_for(state=state, timeout=timeout)
+                await loc.first.wait_for(state=state, timeout=timeout)    # like `wait selector`
             except Exception as exc:  # noqa: BLE001
                 failures.append({"check": "element_state", "expected": f"{target} {state}",
                                  "actual": f"{type(exc).__name__}"})
 
-        want_text = args.get("text_contains")
-        if want_text:
-            try:
-                tr = await d._handlers["text"](d, {})
-                page_text = tr.get("text", "") if isinstance(tr, dict) else str(tr)
-            except Exception as exc:  # noqa: BLE001
-                failures.append({"check": "text_contains", "expected": want_text,
-                                 "actual": f"read-failed: {type(exc).__name__}"})
-            else:
-                if want_text not in page_text:
-                    failures.append({"check": "text_contains", "expected": want_text,
-                                     "actual": "not present"})
-
-        want_url = args.get("url_contains")
+        failures += await _until_it_holds(d, s, args.get("url_contains"), args.get("text_contains"),
+                                          0 if failures else end - time.monotonic())
         cur_url = s.page.url
-        if want_url and want_url not in cur_url:
-            failures.append({"check": "url_contains", "expected": want_url,
-                             "actual": cur_url})
 
         # Native stealth signal: a Cloudflare/DataDome challenge wall (by title).
         # NOTE: this is title-based challenge detection, not generic login-wall
         # detection — a /login redirect won't match; use url_contains for that.
         from . import backends as _backends
-        wall = None
-        try:
-            wall = _backends.is_walled(await bounded(s.page.title(), "page title"), None)
-        except Exception:  # noqa: BLE001
-            wall = None
-        allow_walled = bool(args.get("allow_walled", False))
-        if wall and not allow_walled:
+        wall = title = None
+        with contextlib.suppress(Exception):
+            title = await bounded(s.page.title(), "page title", 5)
+            wall = _backends.is_walled(title, None)
+        if (wall or title is None) and not args.get("allow_walled", False):
             failures.append({"check": "not_walled", "expected": "no wall",
-                             "actual": f"{wall}-walled"})
+                             "actual": f"{wall}-walled" if wall else
+                             "unknown: the page didn't answer the question for its title"})
 
         passed = not failures
         out = {"passed": passed, "failures": failures, "url": cur_url}
@@ -1929,6 +2105,35 @@ def register_all(daemon) -> None:
             except Exception as exc:  # noqa: BLE001
                 out["screenshot_error"] = f"{type(exc).__name__}: {exc}"
         return out
+
+    async def _until_it_holds(d, s, want_url, want_text, seconds: float) -> list[dict]:
+        """Look until the address and the text are as wanted, both at once, or the time is over.
+        Returns what is wrong then."""
+        end = time.monotonic() + seconds
+        while True:
+            wrong = []
+            if want_url and want_url not in s.page.url:
+                wrong.append({"check": "url_contains", "expected": want_url, "actual": s.page.url})
+            if want_text:
+                actual = None
+                try:
+                    if want_text not in (await d._handlers["text"](d, {}))["text"]:
+                        actual = "not present"
+                except Exception as exc:  # noqa: BLE001
+                    actual = f"read-failed: {type(exc).__name__}"
+                if actual:
+                    wrong.append({"check": "text_contains", "expected": want_text, "actual": actual})
+            left = end - time.monotonic()
+            if not wrong or left <= 0:
+                return wrong
+            if wrong[-1]["check"] == "text_contains":
+                # Wait in the page, not by reading again and again: each reading gives the page a
+                # user activation (see settle.py).
+                with contextlib.suppress(Exception):
+                    await bounded(s.target.wait_for_function(
+                        "t => document.body && document.body.innerText.includes(t)", arg=want_text,
+                        polling=200, timeout=min(left, 2) * 1000), "expect", min(left, 2) + 0.5)
+            await asyncio.sleep(0.1)
 
     @daemon.handler("explore")
     async def _explore(d, args):
@@ -2325,6 +2530,8 @@ def register_all(daemon) -> None:
         if not for_check:
             d.registry.used_by_a_job(name)
 
+    daemon.autostart = lambda: _autostart(daemon)
+
     @daemon.handler("login_check")
     async def _login_check(d, args):
         """Is this session still signed in? Looks once at the page that
@@ -2437,7 +2644,7 @@ def register_all(daemon) -> None:
         # judge it like any caller path; refuse view-source:/chrome:/… outright.
         # Before the auto-start, so a refused URL never costs a Chrome.
         fspolicy.check_nav_url(args.get("url"), verb="go")
-        # Wave 7.7.5: auto-start if no session present
+        # The dispatcher has started the session. This is for a caller inside the daemon.
         await _autostart(d)
         s = _need_session(d)
         url = args["url"]
@@ -2449,7 +2656,7 @@ def register_all(daemon) -> None:
         # `wait_for_render=False` for raw DCL behavior.
         settled = None
         render = args.get("wait_for_render", True)
-        with RequestWatch(s.page) if render else contextlib.nullcontext() as watch:
+        async with RequestWatch(s.page) if render else contextlib.nullcontext() as watch:
             try:
                 # goto times out by itself. `bounded` only keeps its late error quiet when
                 # explore gives up on it.
@@ -2568,11 +2775,12 @@ def register_all(daemon) -> None:
         s = _need_session(d)
         wait_until = args.get("wait_until", "domcontentloaded")
         timeout = int(args.get("timeout_ms", 15_000))
-        try:
-            await s.page.go_back(wait_until=wait_until, timeout=timeout)
-        except Exception as exc:  # noqa: BLE001
-            log.info("go_back soft-failed: %s", exc)
-        settled = await wait_settled(s.page)
+        async with RequestWatch(s.page) as watch:
+            try:
+                await s.page.go_back(wait_until=wait_until, timeout=timeout)
+            except Exception as exc:  # noqa: BLE001
+                log.info("go_back soft-failed: %s", exc)
+            settled = await wait_settled(s.page, watch=watch)
         _invalidate_snapshot(d)
         s.frame_ref = None
         return _nav_result(s, settled)
@@ -2582,11 +2790,12 @@ def register_all(daemon) -> None:
         s = _need_session(d)
         wait_until = args.get("wait_until", "domcontentloaded")
         timeout = int(args.get("timeout_ms", 15_000))
-        try:
-            await s.page.go_forward(wait_until=wait_until, timeout=timeout)
-        except Exception as exc:  # noqa: BLE001
-            log.info("go_forward soft-failed: %s", exc)
-        settled = await wait_settled(s.page)
+        async with RequestWatch(s.page) as watch:
+            try:
+                await s.page.go_forward(wait_until=wait_until, timeout=timeout)
+            except Exception as exc:  # noqa: BLE001
+                log.info("go_forward soft-failed: %s", exc)
+            settled = await wait_settled(s.page, watch=watch)
         _invalidate_snapshot(d)
         s.frame_ref = None
         return _nav_result(s, settled)
@@ -2595,8 +2804,9 @@ def register_all(daemon) -> None:
     async def _reload(d, args):
         s = _need_session(d)
         wait_until = args.get("wait_until", "domcontentloaded")
-        await s.page.reload(wait_until=wait_until)
-        settled = await wait_settled(s.page)
+        async with RequestWatch(s.page) as watch:
+            await s.page.reload(wait_until=wait_until)
+            settled = await wait_settled(s.page, watch=watch)
         _invalidate_snapshot(d)
         return _nav_result(s, settled)
 
@@ -2623,7 +2833,8 @@ def register_all(daemon) -> None:
         # Wait-then-read after an action. Agents were spelling this as `eval`
         # with a setTimeout: 52 of 197 calls in three checkout runs.
         if args.get("settle"):
-            with RequestWatch(s.page) as watch:
+            since_input = s.input_watch(s.page)
+            async with contextlib.nullcontext(since_input) if since_input else RequestWatch(s.page) as watch:
                 settled = await wait_settled(
                     s.target, watch=watch, min_chars=0,
                     cap_ms=int(args.get("settle_timeout_ms", 5000)))
@@ -3017,22 +3228,27 @@ def register_all(daemon) -> None:
     async def _click(d, args):
         """Click an @eN ref or selector.
 
+        It happens once, and not at all if the caller has gone before it can (caller.py).
+        `accept_dialog` answers yes to the first question that the page asks because of it.
         With auto_dismiss_banners=True (default off): on an "intercepted by another
         element" failure, try dismiss_banners once and retry. This is the
         productionization fix for the common case where a consent banner covers
         the target — Playwright's auto-wait reports the element as not actionable.
         """
         target = args["target"]
-        timeout = int(args.get("timeout_ms", 30_000))
-        auto_dismiss = bool(args.get("auto_dismiss_banners", False))
+        until = _Until("click", args)
         entry = d.registry.get(current_session_ctx.get())
         humanize = bool(entry.flags.get("humanize")) if entry else False
         loc = await _resolve_action_target(d, args)
+        s = _need_session(d)
+        page, was = s.page, s.page.url
 
-        async def _do_click(loc):
+        async def _do_click(loc, until):
+            left, refused = await _until_ready(loc, until)
             # When humanize is on, add a Bezier approach + dwell, but the actual
             # click stays Playwright's verified click (hit-tested at dispatch),
             # so we can never click the wrong element.
+            more = {}
             if humanize:
                 from ..humanize import humanized_locator_approach, sample_dwell_ms
                 from .ambient import get_cursor, set_cursor
@@ -3041,13 +3257,14 @@ def register_all(daemon) -> None:
                     cursor=get_cursor(entry, entry.session.page))
                 if pos is not None:
                     set_cursor(entry, pos, entry.session.page)
-                await loc.click(timeout=timeout, delay=sample_dwell_ms())
-            else:
-                await loc.click(timeout=timeout)
+                _caller.stop_if_gone("click")
+                more["delay"] = sample_dwell_ms()
+            out = await _act_once(lambda ms: loc.click(timeout=ms, **more), left, until)
+            return {"clicked": target, **out, "humanized": humanize, **_more(s, page, was, refused)}
 
+        s.noticed.accept_from = page if args.get("accept_dialog") else None
         try:
-            await _do_click(loc)
-            return {"clicked": target, "humanized": humanize}
+            return await _do_click(loc, until)
         except Exception as exc:  # noqa: BLE001
             msg = str(exc).lower()
             # 0.15.0: an ambiguous target trips Playwright strict mode — point the
@@ -3059,7 +3276,7 @@ def register_all(daemon) -> None:
                 ) from exc
             intercepted = "intercepts pointer events" in msg or "subtree intercepts" in msg \
                           or "element is not stable" in msg or "is not visible" in msg
-            if not auto_dismiss or not intercepted:
+            if not args.get("auto_dismiss_banners") or not intercepted or went_out(exc) != "no":
                 raise
             # Try to dismiss banners and retry once
             log.info("click intercepted — attempting auto-dismiss + retry")
@@ -3070,14 +3287,16 @@ def register_all(daemon) -> None:
                 pass
             # Re-resolve (snapshot may have been invalidated by the banner click)
             loc = await _resolve_action_target(d, args)
-            await _do_click(loc)
-            return {"clicked": target, "auto_dismissed": True, "humanized": humanize}
+            return {**await _do_click(loc, _Until("click", args)), "auto_dismissed": True}
+        finally:
+            s.noticed.accept_from = None
 
     @daemon.handler("dblclick")
     async def _dblclick(d, args):
         loc = await _resolve_action_target(d, args)
-        await loc.dblclick(timeout=int(args.get("timeout_ms", 30_000)))
-        return {"dblclicked": args["target"]}
+        until = _Until("dblclick", args)
+        left, _ = await _until_ready(loc, until)
+        return {"dblclicked": args["target"], **await _act_once(lambda ms: loc.dblclick(timeout=ms), left, until)}
 
     @daemon.handler("fill")
     async def _fill(d, args):
@@ -3087,23 +3306,33 @@ def register_all(daemon) -> None:
         if args.get("text") is None:
             raise ValueError('fill needs `text` (an empty one, "", clears the field)')
         loc = await _resolve_action_target(d, args)
-        await loc.fill(args["text"], timeout=int(args.get("timeout_ms", 30_000)))
+        until = _Until("fill", args)
+        left, _ = await _until_ready(loc, until, editable=True)
+        await _act_once(lambda ms: loc.fill(args["text"], timeout=ms), left, until)
         return {"filled": args["target"]}
 
     @daemon.handler("type")
     async def _type(d, args):
         loc = await _resolve_action_target(d, args)
-        timeout = int(args.get("timeout_ms", 30_000))
+        until = _Until("type", args)
         entry = d.registry.get(current_session_ctx.get())
-        humanize = bool(entry.flags.get("humanize")) if entry else False
         # Humanize only when on AND the caller didn't pin an explicit delay.
-        if humanize and not args.get("delay_ms"):
-            from ..humanize import humanized_type
-            await humanized_type(entry.session.page, loc, args["text"],
-                                 timeout_ms=timeout)
-            return {"typed": args["target"], "humanized": True}
-        await loc.press_sequentially(args["text"], delay=int(args.get("delay_ms", 0)),
-                                     timeout=timeout)
+        humanize = bool(entry and entry.flags.get("humanize") and not args.get("delay_ms"))
+        seen = await _take_focus(loc, args["target"], until, types=True, at_start=not humanize)
+        left = max(200, until.left_ms())
+        try:
+            delay = int(args.get("delay_ms", 0))
+            if seen["frame"]:
+                await bounded(entry.session.page.keyboard.type(args["text"], delay=delay), "type", left / 1000)
+            elif humanize:
+                from ..humanize import humanized_type
+                await humanized_type(entry.session.page, loc, args["text"], timeout_ms=left)
+                return {"typed": args["target"], "humanized": True}
+            else:
+                await loc.press_sequentially(args["text"], delay=delay, timeout=left)
+        except (TimeoutError, PlaywrightTimeoutError) as exc:
+            raise MayHaveActed(f"type got no further in {until.limit_ms}ms. A part of the text may be in the "
+                               f"field: look at the page before you repeat it") from exc
         return {"typed": args["target"]}
 
     @daemon.handler("hover")
@@ -3121,20 +3350,43 @@ def register_all(daemon) -> None:
     @daemon.handler("press")
     async def _press(d, args):
         loc = _resolve_target(d, args["target"])
-        await loc.press(args["keys"], timeout=int(args.get("timeout_ms", 30_000)))
-        return {"pressed": args["keys"], "on": args["target"]}
+        until = _Until("press", args)
+        s = _need_session(d)
+        page, was = s.page, s.page.url
+        seen = await _take_focus(loc, args["target"], until, types=False,
+                                 sends=args["keys"] in ("Enter", "NumpadEnter"))
+        out = {"pressed": args["keys"], "on": args["target"]}
+        left = max(200, until.left_ms())
+        try:
+            if seen["frame"]:
+                await bounded(page.keyboard.press(args["keys"]), "press", left / 1000, acts=True)
+            else:
+                await loc.press(args["keys"], timeout=left)
+        except PlaywrightTimeoutError as exc:
+            # The log doesn't say whether the key went out. If a page was asked for since then, it did.
+            watch = s.input_watch(page)
+            if watch is None or not watch.open_for(until.limit_ms / 1000 + 1, "document"):
+                raise until.may_have_acted() from exc
+            out["still_loading"] = True
+        return {**out, **_more(s, page, was, seen["refused"])}
 
     @daemon.handler("check")
     async def _check(d, args):
-        loc = _resolve_target(d, args["target"])
-        await loc.check(timeout=int(args.get("timeout_ms", 30_000)))
+        await _set_checked(d, args, "check", True)
         return {"checked": args["target"]}
 
     @daemon.handler("uncheck")
     async def _uncheck(d, args):
-        loc = _resolve_target(d, args["target"])
-        await loc.uncheck(timeout=int(args.get("timeout_ms", 30_000)))
+        await _set_checked(d, args, "uncheck", False)
         return {"unchecked": args["target"]}
+
+    async def _set_checked(d, args, what, state):
+        loc = _resolve_target(d, args["target"])
+        until = _Until(what, args)
+        left, _ = await _until_ready(loc, until, checked=state)
+        act = loc.check if state else loc.uncheck
+        if await _act_once(lambda ms: act(timeout=ms), left, until):
+            raise until.may_have_acted()    # clicked, but the page didn't say what the box is now
 
     @daemon.handler("select")
     async def _select(d, args):

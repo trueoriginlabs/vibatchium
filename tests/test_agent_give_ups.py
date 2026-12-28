@@ -73,7 +73,9 @@ def test_settle_goes_round_again_while_a_request_is_young():
         def __init__(self):
             self.answers = [True, False]
 
-        def busy(self):
+        for_action = False
+
+        def busy(self, small=False):
             return self.answers.pop(0)
 
     page = _Page(True)
@@ -82,19 +84,8 @@ def test_settle_goes_round_again_while_a_request_is_young():
 
 
 def test_request_watch_forgets_old_requests(monkeypatch):
-    class P:
-        def on(self, *_):
-            pass
-
-        def remove_listener(self, *_):
-            pass
-
-    class R:
-        resource_type = "xhr"
-
-    watch = settle.RequestWatch(P())
-    request = R()
-    watch._started(request)
+    watch = settle.RequestWatch(None)
+    watch._started({"requestId": "1", "type": "XHR"})
     assert watch.busy()
     monkeypatch.setattr(settle, "YOUNG_REQUEST_S", 0)
     assert not watch.busy()   # a long poll can't hold every page to the cap

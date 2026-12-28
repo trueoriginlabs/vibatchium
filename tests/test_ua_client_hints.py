@@ -77,6 +77,7 @@ def test_playwright_list_matches_the_installed_driver():
 class _Ctx:
     def __init__(self):
         self.pages = [SimpleNamespace(on=lambda *a, **k: None)]
+        self.on = lambda *a: None
         self.browser = SimpleNamespace(version="148.0.0.0")
 
 

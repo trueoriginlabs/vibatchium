@@ -117,6 +117,9 @@ _MAX_SCAN_DEPTH = 6
 # text and is rewritten.
 _JSON_FIELDS = frozenset({("fetch", "body"), ("wait_response", "text"), ("network_dump", "events"),
                           ("eval", "value"), ("handle_eval", "value")})
+# Any command's answer can have these, and what is in them comes from the page. Each with its keys
+# that hold a URL.
+EVENT_FIELDS: dict[str, frozenset[str]] = {"page_events": frozenset({"new_tab"}), "refused_fields": frozenset()}
 # A URL vibatchium reports must still load: under these keys an http(s) URL
 # stays as it is. Only http(s): Chrome keeps the spaces in a `data:` URL, so
 # one can carry a whole sentence. Keyed by verb: in `extract_fields` the
@@ -1370,23 +1373,24 @@ def scan_response(verb: str, result: dict, mode: str) -> dict:
     label / option / candidate text is scanned, not silently egressed.
 
     Returns the same dict (for chaining)."""
-    fields = CONTENT_FIELDS.get(verb)
-    if not fields or not isinstance(result, dict):
+    if not isinstance(result, dict):
+        return result
+    fields = (*CONTENT_FIELDS.get(verb, ()), *(f for f in EVENT_FIELDS if f in result))
+    if not fields:
         return result
     aggregated_signals: list[str] = []
     aggregated_risk = "none"
-    use_html_scan = verb == "html"
     for field in fields:
         val = result.get(field)
         if val is None or val == "":
             continue
-        if use_html_scan:
+        if verb == "html" and field == "html":
             if not isinstance(val, str):
                 continue
             result[field], meta = _scan_and_apply_html(val, mode)
             risk, sigs = meta["prompt_injection_risk"], meta["signals"]
         else:
-            result[field], risk, sigs = _scan_value(val, mode, url_keys=_URL_KEYS.get(verb, frozenset()),
+            result[field], risk, sigs = _scan_value(val, mode, url_keys=EVENT_FIELDS.get(field) or _URL_KEYS.get(verb, frozenset()),
                                                     keep_json=(verb, field) in _JSON_FIELDS)
         if _RISK_ORDER.get(risk, 0) > _RISK_ORDER[aggregated_risk]:
             aggregated_risk = risk

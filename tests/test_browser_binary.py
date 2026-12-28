@@ -270,6 +270,7 @@ class _FakePage:
 class _FakeContext:
     def __init__(self):
         self.pages = [_FakePage()]
+        self.on = lambda *a: None
         self.browser = SimpleNamespace(version="148.0.1.2")
 
 

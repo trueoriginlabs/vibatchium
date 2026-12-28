@@ -65,3 +65,30 @@ def explain_action_timeout(exc: BaseException) -> str | None:
     if "not stable" in text:
         return prefix + f"{_short(target)} kept moving (an animation or a reflow)."
     return prefix + f"{_short(target)} never became ready to act on."
+
+
+_LOG_LINE = r"\s*(?:-|\d+ ×) "
+_ACTED = re.compile(_LOG_LINE + r'(?:performing [a-z ]+ action|elementHandle\.press\(".*"\))')
+_DONE = re.compile(_LOG_LINE + r"[a-z ]+ action done")
+_NOT_YET = re.compile(_LOG_LINE + r"(?:<.*> intercepts pointer events|retrying [a-z ]+ action.*)")
+
+
+def went_out(exc: BaseException) -> str:
+    """Did the click or key go out before this Playwright error? "no", "maybe" or "yes". The log
+    says that it is about to do it, only then finds that something covers the button, and tries
+    again: the last try counts. Whole lines only, because the log also quotes the page."""
+    out = "no"
+    for line in str(exc).partition("\nCall log:\n")[2].splitlines():
+        if _ACTED.fullmatch(line):
+            out = "maybe"
+        elif _DONE.fullmatch(line):
+            out = "yes"
+        elif _NOT_YET.fullmatch(line):
+            out = "no"
+    return out
+
+
+def had_acted(exc: BaseException) -> bool:
+    """If the tab closed during the command, that is what it was for, like a "Close" button, or
+    Enter in a login window."""
+    return went_out(exc) != "no"

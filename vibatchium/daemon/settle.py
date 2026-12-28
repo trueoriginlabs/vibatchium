@@ -11,7 +11,12 @@ longer than a long one.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
+import math
 import time
+
+log = logging.getLogger("vibatchium.settle")
 
 QUIET_MS_LONG = 800      # page already has plenty of text
 QUIET_MS_SHORT = 1500    # short page: more likely to be a shell still loading
@@ -22,28 +27,63 @@ POLL_MS = 200
 YOUNG_REQUEST_S = 1.5
 _DATA_REQUESTS = ("xhr", "fetch", "document")
 
+# After an input it is different: what was asked for since then is waited for, however old. And
+# after the answer the page gets this long to show it, or less if its text has changed since.
+SHOW_ANSWER_MS = 1000
+SHOWN_MS = 400
+# Open for longer than this at the next input: a long poll, not an answer somebody waits for.
+OLD_REQUEST_S = 10.0
+
 PAGE_CALL_TIMEOUT_S = 10.0
 
 # Polls inside the page, in one call. Every evaluate from the driver hands the
 # page a user activation (Playwright sends userGesture), so polling from Python
 # would keep pages "activated" for the whole wait, letting them open popups and
-# file dialogs. `s` keeps its state between polls: Playwright reuses the arg.
+# file dialogs. `s` keeps its state between polls: Playwright reuses the arg. It
+# is also the answer, so that a wait can go on where the one before it stopped.
+#
+# `polled` counts the time in which the page could answer. If it was stuck between
+# two polls, nothing it wanted to do has happened: that is no quiet time. (Chrome
+# slows down the timers of a hidden tab; that is something else.) `level`: how long
+# the length has held still. `moved`: when the text last changed at all.
 _STILL_JS = """(s) => {
   if (document.body && document.body.tagName === "FRAMESET") return true;  // text is in its frames
-  const n = document.body ? document.body.innerText.trim().length : 0;
+  const text = document.body ? document.body.innerText.trim() : "", n = text.length;
+  let sum = n;
+  for (let i = 0; i < n; i++) sum = (sum * 31 + text.charCodeAt(i)) | 0;
   const now = performance.now();
-  if (s.last == null || Math.abs(n - s.last) > Math.max(20, s.last * 0.01)) {
-    s.last = n;
-    s.since = now;
+  if (s.page !== performance.timeOrigin)
+    Object.assign(s, {page: performance.timeOrigin, at: now, polled: 0, level: 0, n, sum, moved: null, until: 0});
+  const gap = now - s.at, step = gap <= 2 * s.poll || document.hidden ? gap : 0;
+  s.at = now;
+  s.polled += step;
+  s.level += step;
+  if (s.sum !== sum) {
+    s.sum = sum;
+    s.moved = s.polled;
   }
-  const quiet = s.last >= s.longPage ? s.quietLong : s.quietShort;
-  return s.last > s.minChars && now - s.since >= quiet;
+  if (Math.abs(n - s.n) > Math.max(20, s.n * 0.01)) {
+    s.n = n;
+    s.level = 0;
+  }
+  if (s.level < (s.n >= s.longPage ? s.quietLong : s.quietShort)) return false;
+  if (s.polled < s.until && !(s.moved !== null && s.moved > s.answer && s.polled - s.moved >= s.shown)) return false;
+  s.small = s.n <= s.minChars;
+  if (!s.small) return s;
+  // Mostly a shell that still loads. Not if it is complete and either can't add
+  // anything by script or shows a form.
+  return s.smallToo && s.n > 0 && document.readyState === "complete" && (!document.scripts.length
+    || [...document.querySelectorAll("input, textarea, select")].some(e => e.getClientRects().length)) ? s : false;
 }"""
 
 
 # A captcha wait (75s) and its probes can come first, and the clients hang up at
 # 120s: the caller must hear that the input may yet land.
 INPUT_TIMEOUT_S = 30.0
+
+
+class MayHaveActed(TimeoutError):
+    """No answer in time, and nobody knows whether the click or key went out."""
 
 
 async def bounded(call, what: str, timeout_s: float | None = PAGE_CALL_TIMEOUT_S,
@@ -65,7 +105,7 @@ async def bounded(call, what: str, timeout_s: float | None = PAGE_CALL_TIMEOUT_S
     task.add_done_callback(lambda t: t.cancelled() or t.exception())
     done, _ = await asyncio.wait({task}, timeout=timeout_s)
     if not done:
-        raise TimeoutError(
+        raise (MayHaveActed if acts else TimeoutError)(
             f"{what}: no answer from the page in {timeout_s:g}s. Its main "
             f"thread is busy or it is navigating"
             + (". The input may still take effect: check the page before "
@@ -74,54 +114,129 @@ async def bounded(call, what: str, timeout_s: float | None = PAGE_CALL_TIMEOUT_S
 
 
 class RequestWatch:
-    """Tracks data requests still in flight on a page, as a context manager."""
+    """The data requests of a page that are still open. It listens over a CDP session of its own
+    with only the `Network` domain: for Playwright's request events the driver keeps an object
+    per request until the browser closes, and the daemon another one."""
 
-    def __init__(self, page) -> None:
-        self._page = page
-        self._live: dict = {}
+    def __init__(self, page, *, for_action: bool = False) -> None:
+        self.page = page
+        self.for_action = for_action    # it began with an input: every request since then counts
+        self.answered_at: float | None = None
+        self.new_page = False           # a document was asked for since the input
+        self._cdp = None
+        self._main_frame = None
+        self._live: dict[str, tuple[float, str]] = {}
 
-    def _started(self, request) -> None:
-        if request.resource_type in _DATA_REQUESTS:
-            self._live[request] = time.monotonic()
+    def begin(self) -> None:
+        """An input is about to happen. What has been open for long has nothing to do with it."""
+        now = time.monotonic()
+        self._live = {r: v for r, v in self._live.items() if now - v[0] < OLD_REQUEST_S}
+        self.new_page = self.open_for(OLD_REQUEST_S, "document")
 
-    def _ended(self, request) -> None:
-        self._live.pop(request, None)
+    def _started(self, event) -> None:
+        kind = (event.get("type") or "").lower()
+        if kind in _DATA_REQUESTS:
+            self._live.setdefault(event["requestId"], (time.monotonic(), kind))     # a redirect comes again
+            self.new_page = self.new_page or kind == "document"
 
-    def __enter__(self) -> RequestWatch:
-        self._page.on("request", self._started)
-        self._page.on("requestfinished", self._ended)
-        self._page.on("requestfailed", self._ended)
+    def _ended(self, event) -> None:
+        if self._live.pop(event["requestId"], None):
+            self.answered_at = time.monotonic()
+
+    def _answered(self, event) -> None:
+        """The rest of a page in an iframe may load in another process, and Chrome doesn't say
+        here when it ends: its server has answered, and that has to do."""
+        if (event.get("type") or "").lower() == "document" and event.get("frameId") != self._main_frame:
+            self._ended(event)
+
+    async def start(self) -> RequestWatch:
+        try:
+            self._cdp = await bounded(self.page.context.new_cdp_session(self.page), "request watch", 5)
+            self._cdp.on("Network.requestWillBeSent", self._started)
+            self._cdp.on("Network.responseReceived", self._answered)
+            self._cdp.on("Network.loadingFinished", self._ended)
+            self._cdp.on("Network.loadingFailed", self._ended)
+            target = await bounded(self._cdp.send("Target.getTargetInfo"), "request watch", 1)
+            self._main_frame = target["targetInfo"]["targetId"]     # the same number
+            # A stuck page answers this late, but it is in effect before what comes after it.
+            await bounded(self._cdp.send("Network.enable", {"maxTotalBufferSize": 0, "maxResourceBufferSize": 0}),
+                          "request watch", 1)
+        except Exception as exc:  # noqa: BLE001 — then only the text decides
+            log.debug("request watch: %s", exc)
         return self
 
-    def __exit__(self, *_exc) -> None:
-        self._page.remove_listener("request", self._started)
-        self._page.remove_listener("requestfinished", self._ended)
-        self._page.remove_listener("requestfailed", self._ended)
+    async def stop(self) -> None:
+        cdp, self._cdp = self._cdp, None
+        if cdp is not None:
+            with contextlib.suppress(Exception):
+                await bounded(cdp.detach(), "request watch", 2)
 
-    def busy(self) -> bool:
+    __aenter__ = start
+
+    async def __aexit__(self, *_exc) -> None:
+        await self.stop()
+
+    def open_for(self, less_than_s: float, *kinds: str) -> bool:
+        """Is a request open that isn't older than this?"""
         now = time.monotonic()
-        return any(now - t < YOUNG_REQUEST_S for t in self._live.values())
+        return any(now - t < less_than_s and (not kinds or kind in kinds) for t, kind in self._live.values())
+
+    def busy(self, small: bool = False) -> bool:
+        return self.open_for(math.inf if self.for_action or small else YOUNG_REQUEST_S)
 
 
 async def wait_settled(page, *, cap_ms: int = 5000, min_chars: int = 100,
                        watch: RequestWatch | None = None) -> bool:
     """True once the page has more than `min_chars` of text and it has held
-    still. False at `cap_ms`, so the caller should say the page may still be
-    rendering. Never raises: an empty page, a navigation in progress or a
-    starved renderer just use up the time.
+    still, or is complete with less. False at `cap_ms`, so the caller should say
+    the page may still be rendering. Never raises: an empty page, a navigation in
+    progress or a starved renderer just use up the time.
     """
-    deadline = time.monotonic() + cap_ms / 1000
+    began = time.monotonic()
+    deadline = began + cap_ms / 1000
+    after_input = watch is not None and watch.for_action
+    seen_answer = watch.answered_at if after_input else None
+    fresh = {"minChars": min_chars, "longPage": LONG_PAGE_CHARS, "poll": POLL_MS, "smallToo": watch is not None,
+             "quietLong": QUIET_MS_LONG, "quietShort": QUIET_MS_SHORT, "until": 0, "answer": 0, "shown": SHOWN_MS}
+    state = dict(fresh)
     while (remaining := deadline - time.monotonic()) > 0:
-        state = {"minChars": min_chars, "longPage": LONG_PAGE_CHARS,
-                 "quietLong": QUIET_MS_LONG, "quietShort": QUIET_MS_SHORT}
         try:
-            await bounded(page.wait_for_function(
+            still = await bounded(page.wait_for_function(
                 _STILL_JS, arg=state, polling=POLL_MS, timeout=remaining * 1000),
                 "settle", remaining + 0.5)
+            state = {**state, **await _state(still)}
         except Exception:  # noqa: BLE001 — timed out, navigating or closed
             await asyncio.sleep(min(POLL_MS / 1000, max(0.0, remaining)))
             continue
-        if watch is None or not watch.busy():
+        if watch is None:
             return True
-        await asyncio.sleep(POLL_MS / 1000)
+        if not after_input:
+            if not watch.busy(state.get("small", False)):
+                return True
+            state = dict(fresh)     # its answer may change the page: hold still once more
+            await asyncio.sleep(POLL_MS / 1000)
+            continue
+        while watch.busy() and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        if watch.answered_at == seen_answer:
+            if not watch.busy():
+                return True
+            continue
+        # Answers came since the last look. Give the page a moment to show them. The first part of
+        # that may have been polled already: what was polled before the answer is at most the time
+        # up to then.
+        seen_answer = watch.answered_at
+        state["answer"] = min(state.get("polled", 0), max(0.0, seen_answer - began) * 1000) - POLL_MS / 2
+        state["until"] = state["answer"] + SHOW_ANSWER_MS
+        if not watch.new_page:
+            state["quietShort"] = QUIET_MS_LONG     # no new page, so no shell of one
     return False
+
+
+async def _state(still) -> dict:
+    """What the wait in the page has found. In a frameset it only says that it is done."""
+    if still is True:
+        return {}
+    value = await bounded(still.json_value(), "settle", 2)
+    await still.dispose()
+    return value if isinstance(value, dict) else {}

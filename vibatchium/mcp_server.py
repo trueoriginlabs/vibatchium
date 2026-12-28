@@ -26,7 +26,7 @@ from mcp.server.stdio import stdio_server
 
 from . import __version__, updates
 from .gone import refusal
-from .client import call as daemon_call, daemon_is_running, spawn_daemon
+from .client import Line, call as daemon_call, daemon_is_running, spawn_daemon
 from .setup_cmd import SAY_IT_ONCE
 
 
@@ -150,7 +150,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
                      "text_contains": _str("Page text must contain this substring."),
                      "url_contains": _str("Current URL must contain this substring."),
                      "allow_walled": _bool("If false (default), a detected Cloudflare/DataDome challenge wall is a failure.", False),
-                     "timeout_ms": _int("Per-wait budget.", 10_000),
+                     "timeout_ms": _int("How long to wait until it all holds.", 10_000),
                      "screenshot": {"type": "string", "enum": ["auto", "always", "never"],
                                     "default": "auto",
                                     "description": "auto = capture only on failure (evidence); always; never."}}},
@@ -280,14 +280,16 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      {"type": "object", "properties": {}}, "diff_map", None),
     ("click", "Click an element. Target: an @eN ref from map_compact, visible text "
               "(`Add to cart`), @text: / @label: / @role:button[name=Pay], or a CSS selector. "
-              "If the page covers or disables the target the error says what is in the way.",
+              "If the page covers or disables the target the error says what is in the way. "
+              "`page_events` in the answer: dialogs, tabs and downloads that it caused.",
      {"type": "object",
       "properties": {"target": _str("@eN ref, visible text, @text:/@label:/@role:, or CSS."),
                      "timeout_ms": _int("Timeout in ms.", 30_000),
                      "index": _int("Act on the Nth match (0-based, document order) when the target matches several elements."),
                      "auto_dismiss_banners": _bool(
                          "On 'intercepted' failure, dismiss cookie/consent banners once and retry.",
-                         False)},
+                         False),
+                     "accept_dialog": _bool("Answer yes to the question (confirm) that this click opens.", False)},
       "required": ["target"]},
      "click", None),
     ("dblclick", "Double-click an @eN ref or CSS selector.",
@@ -486,13 +488,13 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
                                 "description": "Wait up to this long for an armed "
                                                "chooser to settle (default 0)."}}},
      "upload_status", None),
-    ("dialog_policy", "Set how the next alert/confirm/prompt is handled.",
+    ("dialog_policy", "Set how dialogs (alert, confirm, prompt) are answered from now on.",
      {"type": "object",
       "properties": {"action": _str("accept|dismiss"),
                      "text": _str("Prompt input text on accept.")},
       "required": ["action"]},
      "dialog_policy", None),
-    ("download_arm", "Start collecting page download events.",
+    ("download_arm", "Record downloads in an attached Chrome. Other sessions do it by themselves.",
      {"type": "object", "properties": {}}, "download_arm", None),
     ("download_list", "List captured downloads.",
      {"type": "object", "properties": {}}, "download_list", None),
@@ -1447,9 +1449,13 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.Content]
         spawn_daemon()
 
     max_chars = args.pop("max_chars", None) if cmd in _TRIMMED_FIELD else None
+    line = Line()
     try:
         result = await asyncio.to_thread(daemon_call, cmd, args, session=session,
-                                         lease=lease, **_call_options(cmd))
+                                         lease=lease, line=line, **_call_options(cmd))
+    except asyncio.CancelledError:
+        line.hang_up()          # so that vb doesn't click for a client that waits no more
+        raise
     except Exception as exc:  # noqa: BLE001
         return _err(f"error: {type(exc).__name__}: {exc}")
 

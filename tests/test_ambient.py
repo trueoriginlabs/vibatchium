@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from vibatchium.daemon.browser import CrashedTabs
+from tests.local_site import NO_INPUTS
 from vibatchium.daemon import ambient
 from vibatchium.daemon.registry import SessionEntry
 
@@ -109,7 +110,7 @@ def _daemon(monkeypatch, page=None, *, mode="launch", backend="patchright"):
     d = Daemon()
     page = page or FakePage()
     sess = types.SimpleNamespace(
-        context=types.SimpleNamespace(pages=[page]), page=page, crashed=CrashedTabs(), frame_ref=None,
+        context=types.SimpleNamespace(pages=[page]), page=page, crashed=CrashedTabs(), **NO_INPUTS, frame_ref=None,
         mode=mode, headless=True)
     e = SessionEntry(name="t", profile_dir=Path("/tmp/vbtest-ambient"), session=sess)
     e.flags["backend"] = backend
@@ -790,7 +791,7 @@ async def test_relaunch_and_revive_drop_a_stale_button_flag(monkeypatch):
     from vibatchium.daemon import file_chooser
     from vibatchium.daemon.registry import SessionRegistry
     reg = SessionRegistry()
-    old = types.SimpleNamespace(mode="launch", headless=True,
+    old = types.SimpleNamespace(mode="launch", headless=True, noticed=None,
                                 file_chooser=file_chooser.new_state())
     e = SessionEntry(name="s", profile_dir=Path("/tmp/vbtest-ambient"), session=old)
     e.flags["_buttons_down"] = True
@@ -800,7 +801,7 @@ async def test_relaunch_and_revive_drop_a_stale_button_flag(monkeypatch):
         return None
 
     async def _fresh(*a, **k):
-        return types.SimpleNamespace(mode="launch", headless=True)
+        return types.SimpleNamespace(mode="launch", headless=True, noticed=None)
 
     monkeypatch.setattr(_backends, "close", _noop)
     monkeypatch.setattr(reg, "_launch_for", _fresh)

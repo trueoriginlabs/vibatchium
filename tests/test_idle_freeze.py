@@ -16,6 +16,7 @@ import types
 from pathlib import Path
 
 from vibatchium.daemon.browser import CrashedTabs
+from tests.local_site import NO_INPUTS
 from vibatchium.daemon import freeze
 from vibatchium.daemon.registry import SessionEntry
 
@@ -54,7 +55,7 @@ def _entry(mode="launch", headless=True, backend="patchright"):
         context=types.SimpleNamespace(pages=[]),
         page=types.SimpleNamespace(url="about:blank", is_closed=lambda: False,
                                    on=lambda *a: None, remove_listener=lambda *a: None),
-        frame_ref=None, mode=mode, headless=headless, crashed=CrashedTabs())
+        frame_ref=None, mode=mode, headless=headless, crashed=CrashedTabs(), **NO_INPUTS)
     e = SessionEntry(name="t", profile_dir=Path("/tmp/vbtest-freeze"),
                      session=sess)
     e.flags["backend"] = backend

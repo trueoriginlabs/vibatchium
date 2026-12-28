@@ -12,6 +12,7 @@ import pytest
 from click.testing import CliRunner
 
 from vibatchium.daemon.browser import CrashedTabs
+from tests.local_site import NO_INPUTS
 from vibatchium import signin
 from vibatchium.sdk import isolated_daemon
 
@@ -180,7 +181,7 @@ def shop(tmp_path, monkeypatch):
     def add(name="shop", profile="shop"):
         e = registry.SessionEntry(name=name, profile_dir=profiles / profile, session=types.SimpleNamespace(
             page=types.SimpleNamespace(url="about:blank"),
-            context=Context(), crashed=CrashedTabs(), checking_login=0, check_tabs=set(), mode="launch", headless=True))
+            context=Context(), crashed=CrashedTabs(), **NO_INPUTS, checking_login=0, check_tabs=set(), mode="launch", headless=True))
         d.registry._entries[name] = e
         return e
 

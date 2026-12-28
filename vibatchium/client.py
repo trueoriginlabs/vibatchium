@@ -22,6 +22,37 @@ class DaemonError(RuntimeError):
     pass
 
 
+class Line:
+    """Lets another thread hang up on a call. That tells the daemon that nobody waits any more."""
+
+    def __init__(self) -> None:
+        self._sock: socket.socket | None = None
+        self._down = False
+
+    def use(self, sock: socket.socket) -> None:
+        self._sock = sock
+        if self._down:
+            self.hang_up()
+
+    def hang_up(self) -> None:
+        self._down = True
+        if self._sock is not None:
+            try:
+                self._sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass        # the call is over
+
+
+def _patience(args: dict[str, Any], timeout: float | None) -> float:
+    """How long to wait for an answer: longer than the command itself may take."""
+    if timeout is not None:
+        return timeout
+    try:
+        return max(120.0, float(args.get("timeout_ms") or 0) / 1000 + 30)
+    except (TypeError, ValueError):
+        return 120.0        # the daemon will say what is wrong with it
+
+
 def _connect(timeout: float = 2.0) -> socket.socket:
     return _connect_path(SOCK_PATH, timeout=timeout)
 
@@ -46,13 +77,23 @@ def _exchange(s: socket.socket, cmd: str, payload_args: dict[str, Any]) -> Any:
     response, return its `result` (or raise DaemonError). Shared by `call`
     and `call_on` so the wire format stays in one place."""
     req = json.dumps({"id": uuid.uuid4().hex, "cmd": cmd, "args": payload_args}) + "\n"
-    s.sendall(req.encode())
     buf = b""
-    while not buf.endswith(b"\n"):
-        chunk = s.recv(65536)
-        if not chunk:
-            break
-        buf += chunk
+    try:
+        s.sendall(req.encode())
+        while not buf.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+    except TimeoutError:
+        raise DaemonError(
+            f"no answer from vb in {s.gettimeout():g} s. If {cmd!r} hasn't done anything yet, vb calls it off "
+            f"now; else it is done. Look at the page before you repeat it") from None
+    except OSError:
+        pass            # said below
+    if not buf.endswith(b"\n"):
+        raise DaemonError(f"the daemon closed the connection before it answered {cmd!r}, so it may be done or "
+                          f"not. Look at the page before you repeat it (`vb logs --tail 20` says more)")
     resp = json.loads(buf.decode())
     if not resp.get("ok"):
         raise DaemonError(resp.get("error", "unknown error"))
@@ -150,7 +191,8 @@ def _lock_holder_pid() -> int | None:
 
 def call(cmd: str, args: dict[str, Any] | None = None, *,
          session: str | None = None, lease: str | None = None,
-         auto_spawn: bool = True, timeout: float = 120.0) -> Any:
+         auto_spawn: bool = True, timeout: float | None = None,
+         line: Line | None = None) -> Any:
     """RPC call. If daemon isn't running and auto_spawn=True, spawn it first.
 
     Args:
@@ -164,7 +206,9 @@ def call(cmd: str, args: dict[str, Any] | None = None, *,
              token is resolved CLIENT-side and never read daemon-side (the
              daemon's env must not be a master token for every client).
       auto_spawn: spawn the daemon if it isn't running.
-      timeout: socket read timeout.
+      timeout: how long to wait for the answer, in seconds. None = 120, or 30 more than
+               the command's own `timeout_ms` if that is longer.
+      line: lets another thread hang up.
     """
     if not daemon_is_running():
         if not auto_spawn:
@@ -186,8 +230,10 @@ def call(cmd: str, args: dict[str, Any] | None = None, *,
     if lease and "_lease" not in payload_args:
         payload_args["_lease"] = lease
 
-    s = _connect(timeout=timeout)
+    s = _connect(timeout=_patience(payload_args, timeout))
     try:
+        if line is not None:
+            line.use(s)
         return _exchange(s, cmd, payload_args)
     finally:
         s.close()
@@ -195,7 +241,7 @@ def call(cmd: str, args: dict[str, Any] | None = None, *,
 
 def call_on(sock_path: Any, cmd: str, args: dict[str, Any] | None = None, *,
             session: str | None = None, lease: str | None = None,
-            timeout: float = 120.0) -> Any:
+            timeout: float | None = None) -> Any:
     """RPC call against a daemon at an EXPLICIT socket path — no auto-spawn.
 
     The caller owns the daemon's lifecycle (this is how the SDK's isolated
@@ -210,7 +256,7 @@ def call_on(sock_path: Any, cmd: str, args: dict[str, Any] | None = None, *,
         payload_args["_session"] = session
     if lease:
         payload_args["_lease"] = lease
-    s = _connect_path(sock_path, timeout=timeout)
+    s = _connect_path(sock_path, timeout=_patience(payload_args, timeout))
     try:
         return _exchange(s, cmd, payload_args)
     finally:

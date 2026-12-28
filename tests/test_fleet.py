@@ -430,6 +430,7 @@ class _FakePage:
 class _FakeContext:
     def __init__(self):
         self.pages = [_FakePage()]
+        self.on = lambda *a: None
 
 
 class _FakePw:

@@ -13,6 +13,7 @@ import types
 import pytest
 
 from vibatchium.daemon.browser import CrashedTabs
+from tests.local_site import NO_INPUTS
 from vibatchium.client import DaemonError, call
 
 DROPDOWN = """<button id=b onclick="l.hidden=false">Pick</button><span id=got></span>
@@ -264,7 +265,7 @@ async def test_the_banner_check_has_a_limit_and_lets_a_crash_through(monkeypatch
                                  locator=lambda sel: types.SimpleNamespace(evaluate=evaluate))
     d = Daemon()
     s = types.SimpleNamespace(page=page, target=page, frame_ref=None, mode="launch", headless=True,
-                              context=types.SimpleNamespace(pages=[page]), check_tabs=set(), crashed=CrashedTabs())
+                              context=types.SimpleNamespace(pages=[page]), check_tabs=set(), crashed=CrashedTabs(), **NO_INPUTS)
     d.registry._entries["t"] = SessionEntry(name="t", profile_dir=None, session=s)
     if found is None:
         from vibatchium.daemon.registry import current_session_ctx

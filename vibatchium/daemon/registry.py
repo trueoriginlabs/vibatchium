@@ -428,6 +428,8 @@ class SessionEntry:
     # The blank tab that took the place of a lost page, and the error to give until it has
     # a page again (see Daemon.PAGE_VERBS).
     lost: tuple | None = None
+    # The input that went out unheard, and when (see Daemon._refuse_a_repeat).
+    unheard: tuple | None = None
     # 0.7.0 lease: opt-in exclusive coordination. None = unleased (fully open,
     # today's behavior). Otherwise {'owner','token','expires_at','acquired_at'}.
     # Reaped lazily — see lease_active().
@@ -1165,6 +1167,8 @@ class SessionRegistry:
         sess.file_chooser = old.file_chooser
         if getattr(old, "downloads_armed", False):
             arm_downloads(sess)
+        if sess.noticed is not None and old.noticed is not None:
+            sess.noticed.take_over(old.noticed)
         entry.session = sess
         # A `mouse down` held on the dead browser is not held on the new one:
         # drop the flag, or ambient would refuse to move for the session's life.

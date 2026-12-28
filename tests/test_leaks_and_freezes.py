@@ -15,6 +15,7 @@ import pytest
 from click.testing import CliRunner
 
 from vibatchium.daemon.browser import CrashedTabs
+from tests.local_site import NO_INPUTS
 from vibatchium import extract, fetch, proxy, safety
 from vibatchium.daemon import handlers
 from vibatchium.daemon import registry as R
@@ -38,7 +39,7 @@ def daemon(monkeypatch, tmp_path):
     page = types.SimpleNamespace(url="about:blank", is_closed=lambda: False)
     s = types.SimpleNamespace(page=page, target=page, frame_ref=None, mode="launch", headless=True,
                               context=types.SimpleNamespace(pages=[page], cookies=cookies), profile_dir=tmp_path,
-                              checking_login=0, check_tabs=set(), crashed=CrashedTabs())
+                              checking_login=0, check_tabs=set(), crashed=CrashedTabs(), **NO_INPUTS)
     d.entry = d.registry._entries["t"] = SessionEntry(name="t", profile_dir=tmp_path, session=s)
 
     async def do(cmd, **args):
