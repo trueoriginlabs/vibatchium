@@ -99,7 +99,7 @@ vb --session work fetch https://api.example.com/v1/me
 vb search "site reliability postmortem" -n 20 --urls
 ```
 
-**Status:** alpha, active development. **2,967 tests** green in CI (Linux,
+**Status:** alpha, active development. **3,037 tests** green in CI (Linux,
 Python 3.11–3.14). Coding agents: read [`AGENTS.md`](AGENTS.md) first — the
 one-call recipes and the traps worth skipping.
 
@@ -369,8 +369,8 @@ truncates at half the CSS height. Details in [`AGENTS.md`](AGENTS.md), under *Re
 
 Reading a walled page is only half a research loop; the other half is discovery,
 and search engines are anti-bot walled like everything else. `vb search` runs the
-SERP over the same curl_cffi lane — **no browser, no session, no API key, and no
-per-session call budget to run out of mid-run.**
+SERP over the same curl_cffi lane — **no session, no API key, and no per-session
+call budget to run out of mid-run.** A browser starts only if that lane is refused.
 
 ```
 vb search "playwright stealth detection" -n 5
@@ -378,12 +378,14 @@ vb search "cdp leak" --site github.com -n 20
 vb search "postmortem" --urls | xargs -I{} vb fetch --no-cookies {}
 ```
 
-Engines are tried as a ladder (`ddg → ddg-lite → bing`) until one answers,
+Engines are tried as a ladder (`ddg → ddg-lite → browser`) until one answers,
 because reachability moves: the endpoint serving results now may rate-limit
-(HTTP 202) on the next call. `--json` returns an `attempts` array naming every
-engine that declined and why, and a `reason` separating *all engines are walled*
-from *the web has nothing* — different problems, different fixes, and the CLI
-exits non-zero only for the first.
+(HTTP 202) on the next call. The last step is DuckDuckGo's page in a throwaway
+browser. Bing is there as `--engine bing`. `--json` returns an `attempts` array
+naming every engine that declined and why, and `match`, how well the results fit
+the query (0 to 1). Without an answer the CLI exits with 1, and `reason` separates
+*all engines are walled*, *the results are about something else* and *the engine
+has nothing*: different problems, different fixes.
 
 It never reuses session cookies (a SERP needs no login, and attaching one
 deanonymises the request), which is why it gets its own `search` cap instead of

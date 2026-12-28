@@ -90,11 +90,12 @@ WebSearch for what it can't serve.
     vb search "playwright stealth detection" -n 5
     vb search "cdp leak" --site github.com --urls | xargs -I{} vb fetch --no-cookies {}
 
-- Engine LADDER `ddg → ddg-lite → bing`, tried until one answers. Pin with
-  `--engine` when you need determinism.
-- Read `attempts` in `--json`: `ok:false` means **every engine declined**, not
-  that the web is empty. Those need different responses — retry/proxy vs.
-  rephrase the query.
+- Engine LADDER `ddg → ddg-lite → browser` (DuckDuckGo in a throwaway browser),
+  tried until one answers. Pin with `--engine` when you need determinism.
+- Without an answer the exit code is 1. `reason` in `--json` says what to do:
+  `all_declined` (walls or rate limits: wait or use a proxy), `unrelated` (the
+  results had nothing to do with the query) or `no_matches`: rephrase it.
+  `attempts` has the answer of each engine.
 - Engines rate-limit **per IP**. On a wide fan-out pass `--proxy <url>` rather
   than hammering one address. `HTTP(S)_PROXY` is never consulted — unset always
   means direct egress.

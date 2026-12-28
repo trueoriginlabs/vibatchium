@@ -13,7 +13,9 @@ goes to the element that was named, and the answer says what else happened.
 another field. `expect` waits for text and address, up to `timeout_ms` (10 s). `text --settle` after a
 click can take longer, up to its 5 s. A click whose new page is slow is a success with
 `still_loading: true`, not an error. Any answer of a session command can have `page_events`, and the
-command line writes lines that start with `vb: ` to stderr.
+command line writes lines that start with `vb: ` to stderr. `search` tries `ddg`, `ddg-lite` and then
+DuckDuckGo in a browser of its own, no longer Bing, and `vb search` exits with 1 whenever it has no
+answer: also with `--json`, and also if there are no matches, which used to be 0.
 
 ### fix: a click happens once, and not at all if nobody waits for it any more
 
@@ -89,7 +91,43 @@ command line writes lines that start with `vb: ` to stderr.
 - `vb go`, `vb text`, `vb click` and others print one value. What else matters now goes to stderr, one
   line each: refused by the site or a bot check (with the `advice`), still loading, dialogs, new tabs,
   downloads, refused fields, a new address, text that reads like instructions to an agent, lost tables,
-  cut-off text. What they print to stdout, `--json` and the exit codes are as before.
+  cut-off text. What they print to stdout, `--json` and the exit codes are as before (`vb search`
+  has a new exit code, see below).
+
+### fix: `search` doesn't give out results that have nothing to do with the query
+
+- **Before,** when DuckDuckGo refused our light request, as it does after some queries, vb asked Bing,
+  which mostly answered with pages about something else, and vb said `ok: true`. **Now** the
+  last step is DuckDuckGo's page in a throwaway browser session. It uses the places that `explore` uses,
+  waits up to 20 s for one, and costs a browser start. With `--proxy` there is no such step, because the
+  browser would go out directly. Bing is there as `--engine bing`.
+- `match` in the answer and in `attempts` is the share of the query's words found in title, snippet or
+  address, on average over the best three results. Below 0.34 (Bing: 0.6) they are left out, and if
+  no engine does better, the answer is `ok: false` with `reason: "unrelated"`. Limit: it compares words. If a
+  search engine corrects a misspelled query by itself, or answers in other words or another language,
+  good results can be left out too.
+- `no_matches` is there only if DuckDuckGo's page says so itself, and vb then asks no further. A page that vb
+  can't read counts as declined. Limit: vb doesn't recognise Bing's page for "no results".
+- `vb search` without an answer exits with 1, also with `--urls` and `--json`. With `--urls` the reason
+  goes to stderr.
+
+### fix: `extract` loses less text, and says when it had to give up structure
+
+- Lost before, there now: what follows an `<embed>` or an `<img alt>` without a value, the headline in the
+  `<header>` of an article, main or section, and the text of a page that sits inside a form (more text in
+  forms than outside; without its buttons, selects and text areas).
+- A picture that is written into the page as `data:` is its alt text, not its data: one news site's front
+  page went from 93,000 to 70,000 characters.
+- If the Markdown comes out under 200 characters and the page shows much more, you get its visible text and
+  `plain_text: true`. If the HTML parser fails, the answer says `parse_failed: true`. The command line
+  says both on stderr.
+- On 34 real pages no word was lost. Limit: what a site puts into the header of its main part comes along
+  too, on Wikipedia the list of languages.
+
+### fix: two screenshots in the same second have two names
+
+- `vb screenshot` without `-o` named the file by the second, so two agents could get the same file, with
+  the page of the other one. The name now has the session and some random characters.
 
 ## [0.24.0] — 2026-12-29
 
