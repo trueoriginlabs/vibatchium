@@ -54,6 +54,15 @@ def _place(url: str) -> str:
     return place[:200] + ("…" if place[:200] != url else "")
 
 
+# An address in a command: as `shlex.quote` writes it, with '"'"' for a ' in it, or bare.
+_ADDRESS_RE = re.compile(r"""'[a-z][\w+.-]*:[^']*'(?:"'"'[^']*')*|[a-z][\w+.-]*://[^\s`'"]*""", re.I)
+
+
+def _without_secrets(advice: str) -> str:
+    """The same for the commands in an advice. A plain address stays, so that they can be copied."""
+    return _ADDRESS_RE.sub(lambda m: "URL" if re.search(r"[?#]|://[^/]*@", m[0]) else m[0], advice)
+
+
 def _say_the_rest(result: dict, printed: str) -> None:
     """The command has printed one value of its answer. What else matters goes to stderr, one line
     each. Much of it comes from the page: no line breaks, no control codes."""
@@ -62,7 +71,9 @@ def _say_the_rest(result: dict, printed: str) -> None:
     vb = f"vb --session {shlex.quote(session)}" if session else "vb"
     lines = []
     if result.get("blocked") or result.get("walled"):
-        lines += [result.get("hint") or "The site refused this request.", result.get("advice")]
+        lines.append(result.get("hint") or "The site refused this request.")
+        if result.get("advice"):
+            lines.append("advice: " + _without_secrets(result["advice"]))
     for e in result.get("page_events") or ():
         if e.get("dialog") == "beforeunload":
             lines.append(f"the page asked whether to leave it, and vb answered {e.get('answered')}: `{vb} dialog accept` "
@@ -2688,7 +2699,7 @@ def download():
 @download.command("arm")
 @click.pass_context
 def download_arm(ctx):
-    """Record downloads in an attached Chrome. Sessions that vb started do it by themselves."""
+    """Record downloads in an attached Chrome or with the nodriver backend. Other sessions do it by themselves."""
     _emit(call("download_arm"), ctx.obj["json"])
 
 

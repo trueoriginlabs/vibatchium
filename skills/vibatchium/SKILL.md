@@ -77,8 +77,8 @@ working when the DOM shifts.
 4ms did not happen. Check the URL changed, the count rose, the element appeared.
 vb says on stderr (`vb: ...`), or with `--json` in `page_events`, `url` and
 `refused_fields`, if a dialog, a new tab or a download came up, or the browser
-refused fields of the form. It answers dialogs with no: `click --accept-dialog`
-says yes.
+refused fields of the form. It answers questions with no (`click --accept-dialog`
+says yes), but lets a page be left.
 
 ## Finding pages (`vb search`)
 
@@ -90,8 +90,9 @@ WebSearch for what it can't serve.
     vb search "playwright stealth detection" -n 5
     vb search "cdp leak" --site github.com --urls | xargs -I{} vb fetch --no-cookies {}
 
-- Engine LADDER `ddg → ddg-lite → browser` (DuckDuckGo in a throwaway browser),
-  tried until one answers. Pin with `--engine` when you need determinism.
+- Engine LADDER `ddg → ddg-lite → browser` (DuckDuckGo in a throwaway browser,
+  installing Chrome if there is none), tried until one answers. Pin with
+  `--engine` when you need determinism.
 - Without results `reason` in `--json` says what to do: `all_declined` (walls or
   rate limits: wait or use a proxy), `query_too_long` (over 500 characters),
   `unrelated` (Bing only) or `no_matches`: rephrase it. The exit code is 1, and 0

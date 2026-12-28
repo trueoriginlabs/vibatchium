@@ -575,8 +575,8 @@ def register_extra(daemon) -> None:
 
     @daemon.handler("download_arm")
     async def _download_arm(d, args):
-        """Record downloads from now on. Only an attached Chrome needs it: a session that vb
-        started does so from the start."""
+        """Record downloads from now on. Only an attached Chrome and the nodriver backend need it:
+        other sessions do so from the start."""
         from .browser import arm_downloads
         s = _session(d)
         arm_downloads(s)

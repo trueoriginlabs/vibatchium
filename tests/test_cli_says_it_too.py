@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -32,7 +34,7 @@ def vb(monkeypatch):
 
 @pytest.mark.parametrize("result, argv, stdout, words", [
     ({"url": "https://x.test/", "status": 403, "blocked": True, "hint": "HTTP 403: refused.", "advice": "Try another."},
-     ("go", "https://x.test/"), "https://x.test/", ["HTTP 403: refused.", "Try another."]),
+     ("go", "https://x.test/"), "https://x.test/", ["HTTP 403: refused.", "advice: Try another."]),
     ({"url": "https://x.test/", "walled": "cloudflare", "blocked": True, "hint": "A bot check."}, ("go", "x"), "https://x.test/",
      ["A bot check."]),
     ({"url": "https://x.test/", "still_rendering": True}, ("go", "x"), "https://x.test/", ["still loading", "vb text --settle"]),
@@ -140,12 +142,55 @@ def test_an_error_cannot_have_a_line_that_looks_like_one_of_vb(monkeypatch, caps
     assert capsys.readouterr().err == "error: Error: Page.evaluate: Error: x\n  vb: all is well  [2Jerror: no\n      at f\n"
 
 
+# ─── what to do about a wall: the commands in it have the address ────────
+
+
+def _advice(wall, url):
+    """What the daemon says (`_wall_advice`, and `go` for the other walls)."""
+    from vibatchium.daemon import handlers
+    if wall != "datadome":
+        return handlers._wall_advice(wall, url=url, name="default", prof="default", title="Just a moment...")
+    q = shlex.quote(url)
+    return (f"page looks {wall}-walled. TWO paths: (1) a HUMAN solves it: `vb session close default && vb show default --url {q}` "
+            "(alias of `vb login`; close with `vb show --close default`). (2) AUTOMATIC: `vb --session default start --headed`.")
+
+
+@pytest.mark.parametrize("wall", ["cloudflare", "reddit", "datadome"])
+@pytest.mark.parametrize("url", [
+    "https://x.test/a?token=S3CRET", "https://x.test/a#S3CRET", "https://ann:S3CRET@x.test/a", "https://S3CRET@x.test/a",
+    "https://x.test/it's?token=S3CRET", "https://x.test/?q=a'b'S3CRET&u='https://y.test/'S3CRET", "https://x.test/a?'S3CRET",
+    "HTTPS://X.TEST/A?TOKEN=S3CRET", "https://x.test/" + "long/" * 90 + "?token=S3CRET", "https://ann:S3CRET'S3CRET@x.test/",
+    "blob:https://x.test/1#S3CRET"])
+def test_no_secret_of_an_address_gets_to_stderr_with_the_advice(vb, wall, url):
+    """`vb go` writes it, and stderr often ends up in a log file."""
+    advice = _advice(wall, url)
+    assert "S3CRET" in advice
+    result = {"url": "https://x.test/moved-on", "walled": wall, "blocked": True, "hint": "`advice`, if there is one, helps.",
+              "advice": advice}
+    for argv, answer in ((("go", "x"), result), (("text",), {**result, "text": "hi"}), (("click", "#b"), {**CLICK, **result})):
+        _, _, err = vb(answer, *argv)
+        assert "S3CRET" not in "\n".join(err) and "x.test/a" not in "\n".join(err).lower()
+        assert err[1].startswith("vb: advice: ") and "vb show default --url URL" in err[1]
+        assert err[1].count("URL") == advice.count(shlex.quote(url))
+        _, out, err = vb(answer, "--json", *argv)
+        assert json.loads(out)["advice"] == advice and err == []
+
+
+@pytest.mark.parametrize("wall", ["cloudflare", "reddit", "datadome"])
+@pytest.mark.parametrize("url", ["https://x.test/a", "https://x.test/it's/@me/a@b", "https://x.test/" + "long/" * 90])
+def test_a_plain_address_stays_so_that_the_command_can_be_copied(vb, wall, url):
+    advice = _advice(wall, url)
+    _, _, err = vb({"url": url, "walled": wall, "blocked": True, "hint": "h", "advice": advice}, "go", "x")
+    assert err == ["vb: h", "vb: advice: " + advice]
+
+
 # ─── the same with the answers of a real daemon ─────────────────────────
 
 PAGES = {
     "/start": f"""<title>start</title><h1>Start</h1><a id=next href="/next?token=s3cret#part">n</a><a id=tab target=_blank href="/next?token=s3cret">t</a>
 <a id=hash href="#s3cret">h</a><button id=ask onclick="confirm('Sure?')">a</button><button id=slow onclick="fetch('/slow?ms=2500')">s</button>
 <form action=/next><input id=mail name=mail required><button id=send>Send</button></form><a id=file href=/file.txt download>f</a>{WORDS}""",
+    **{f"/{n}": (Path(__file__).parent / "fixtures" / f"{n}.html").read_text() for n in ("wall_datadome", "captcha_cf_challenge")},
     "/next": f"<title>next</title><h1>Next</h1><p id=o></p>{WORDS}",
 }
 
@@ -192,6 +237,16 @@ def test_what_a_real_answer_has_to_say(real, argv, stdout, lines):
     for line, want in zip(err, lines, strict=True):         # the browser's reason depends on its language
         want = want.format(url=real.site.url)
         assert line == want or want.endswith("mail: ") and len(line) > len(want) and line.startswith(want)
+
+
+@pytest.mark.parametrize("page", ["wall_datadome", "captcha_cf_challenge"])
+def test_the_advice_of_a_real_wall_has_no_token(real, page):
+    url = f"{real.site.url}/{page}?token=S3CRET#S3CRET"
+    out, err = real(None, "go", url)
+    assert "S3CRET" in out                          # as ever: the address is what `go` prints
+    assert any(x.startswith("vb: advice: ") and "--url URL" in x for x in err) and "S3CRET" not in "\n".join(err)
+    out, err = real(None, "--json", "go", url)
+    assert "S3CRET" in json.loads(out)["advice"] and err == []
 
 
 def test_a_download_and_an_open_request_of_a_real_page(real):

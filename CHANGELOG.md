@@ -37,10 +37,11 @@ vb reported things as done, right or finished that weren't. This release is abou
   time is an error in one line. The client waits at least 30 s longer than the command's own `--timeout`.
 - `eval "new Date()"` ended the connection without an answer. It gives the date as text.
 - Limits: a click that waits for something covering its button can't be called off, only kept from being
-  repeated. `hover`, `select` and `upload` go on without their client. They and all others that aren't named
-  above, such as `mouse` and `act`, aren't kept from being repeated. A retry that names the element
-  differently is another command. REST clients that hang up aren't noticed, nor is an MCP client that gives
-  up without a cancel. All this was tried on Linux only.
+  repeated. In the last second of the time limit Playwright does the waiting, so `click`, `dblclick`, `fill`,
+  `check` and `uncheck` can't be called off then. `hover`, `select` and `upload` go on without their client.
+  They and all others that aren't named above, such as `mouse` and `act`, aren't kept from being repeated. A
+  retry that names the element differently is another command. REST clients that hang up aren't noticed, nor is
+  an MCP client that gives up without a cancel. All this was tried on Linux only.
 
 ### fix: keys go to the element that was named
 
@@ -84,12 +85,14 @@ vb reported things as done, right or finished that weren't. This release is abou
 - `vb go`, `vb text`, `vb click` and others print one value, as before. What else matters goes to stderr, one line
   each: a refusal by the site, still loading, dialogs, new tabs, downloads, refused fields, a new address, text
   that reads like instructions to an agent, lost tables, cut-off text. The new address and that of a tab are there without
-  a login and without what follows `?` or `#`. With `--json`, and in commands that print their whole answer, it is
+  a login and without what follows `?` or `#`, and the commands in an `advice` have `URL` in place of an address
+  with one of these. With `--json`, and in commands that print their whole answer, it is
   in the answer instead.
 - What a page puts into an error can't look like a line of vb's own on stderr, and `page_events` and
   `refused_fields` go through the prompt-injection scan.
-- After `attach`, and with the nodriver backend: only dialogs of the active tab are reported, downloads only
-  after `download arm`, and a new tab can be missing until the next answer.
+- The question whether to leave a page isn't reported as long as vb answers it with yes, as it does by default.
+- After `attach` only dialogs of the active tab are reported. After `attach` and with the nodriver backend,
+  downloads are recorded only after `download arm`, and a new tab can be missing until the next answer.
 - A `go` that starts the session itself no longer reports success if the page crashes while it settles.
 
 ### fix: a tab that closes at once no longer ends all sessions
@@ -103,7 +106,8 @@ vb reported things as done, right or finished that weren't. This release is abou
 - **Before,** when DuckDuckGo refused our light request, as it does after some queries, vb asked Bing, which mostly
   answered with pages about something else, and vb said `ok: true`. **Now** the last step is DuckDuckGo's page in
   a throwaway browser. It uses the places that `explore` uses, waits up to 20 s for one, and costs a browser
-  start. It always goes out directly, so there is no such step with `--proxy`. Bing is there as `--engine bing`.
+  start. On a machine without Chrome it installs that first, as `explore` does (`VIBATCHIUM_AUTO_INSTALL=0`
+  turns this off). It always goes out directly, so there is no such step with `--proxy`. Bing is there as `--engine bing`.
 - `match` is the share of the query's words found in title, snippet or address, over the best three results. Of
   a long query, 12 words are enough. Bing's results are left out below 0.6 (`ok: false`, `reason: "unrelated"`).
   DuckDuckGo's are always given, below 0.34 with a `hint`. Limit: it compares words, so good results in other

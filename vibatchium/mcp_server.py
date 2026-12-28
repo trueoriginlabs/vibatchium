@@ -496,7 +496,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
                      "text": _str("Prompt input text on accept.")},
       "required": ["action"]},
      "dialog_policy", None),
-    ("download_arm", "Record downloads in an attached Chrome. Other sessions do it by themselves.",
+    ("download_arm", "Record downloads in an attached Chrome or with the nodriver backend. Other sessions do it by themselves.",
      {"type": "object", "properties": {}}, "download_arm", None),
     ("download_list", "List captured downloads.",
      {"type": "object", "properties": {}}, "download_list", None),

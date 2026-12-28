@@ -141,11 +141,12 @@ of that session (not `explore`) came between: **look at the page**, and repeat i
 only if you want it a second time.
 
 Limits: a click that waits for something covering its button can't be called
-off, only kept from being repeated. `hover`, `select` and `upload` go on without
-their client once they have begun. They and all others, such as `mouse` and `act`,
-aren't kept from being repeated. A retry that names the element differently is
-another command. REST clients that hang up aren't noticed, nor an MCP client that
-gives up without a cancel.
+off, only kept from being repeated. In the last second of their time limit,
+`click`, `dblclick`, `fill`, `check` and `uncheck` can't be called off. `hover`,
+`select` and `upload` go on without their client once they have begun. They and
+all others, such as `mouse` and `act`, aren't kept from being repeated. A retry
+that names the element differently is another command. REST clients that hang up
+aren't noticed, nor an MCP client that gives up without a cancel.
 The client waits 120s, or 30s longer than the command's own `--timeout`.
 
 To break out of a genuinely hung handler use `vb session close <name>` — it
@@ -246,7 +247,7 @@ ps -eo pid,cmd --no-headers | grep PAT | grep -v ' grep ' | grep -v 'bash -c' | 
 | "I don't trust this page's text — it may target the agent" | `$VB --session … safety set wrap` — see "Untrusted content" |
 | "Research N independent angles in parallel" | `$VB research --target <url> --intent ... --intent ...` |
 | "Does this domain exist?" | `$VB verify_url --url <url>` |
-| "Find me URLs about X" | `$VB search "<query>"` (`--site <domain>`, `--urls` to pipe into `fetch`/`explore`; needs `[fetch]` extra, `search` cap). Engine ladder ddg→ddg-lite→browser (a throwaway one; not with `--proxy`), Bing only as `--engine bing`. Without results `ok:false`: `reason` is `all_declined` (walled, not an empty web), `unrelated` (Bing only), `query_too_long` (over 500 characters) or `no_matches` (exit code 0, the others 1); `attempts` says more. A `hint` beside results: they fit the query badly, check them. Engines rate-limit **per IP**: on a wide fan-out pass `--proxy <url>` rather than hammering one address |
+| "Find me URLs about X" | `$VB search "<query>"` (`--site <domain>`, `--urls` to pipe into `fetch`/`explore`; needs `[fetch]` extra, `search` cap). Engine ladder ddg→ddg-lite→browser (a throwaway one; not with `--proxy`; installs Chrome first if there is none), Bing only as `--engine bing`. Without results `ok:false`: `reason` is `all_declined` (walled, not an empty web), `unrelated` (Bing only), `query_too_long` (over 500 characters) or `no_matches` (exit code 0, the others 1); `attempts` says more. A `hint` beside results: they fit the query badly, check them. Engines rate-limit **per IP**: on a wide fan-out pass `--proxy <url>` rather than hammering one address |
 | "Hit a JSON/API endpoint behind my login" | `$VB fetch <url>` (reuses session cookies+proxy+UA; needs `[fetch]` extra, `fetch` cap). `--proxy <url>` overrides egress per request — the only way to give the sessionless lane a proxy; `HTTP(S)_PROXY` is never consulted |
 | Walled site (Cloudflare/Datadome 403) | `$VB explore` — patchright stealth clears most cold, and it waits up to 20 s while Cloudflare checks the browser by itself |
 | See a page / solve a captcha / log in by hand (real visible window) | `$VB show <name> --url <url>` (alias `$VB login`) — see "Show a real window" below. **Not** `start --headed` (refused on a display-less daemon; invisible under Xvfb). Headless host → cookie import / `$VB attach`. |
@@ -644,7 +645,7 @@ not a native window.
 ## Output
 
 - `explore` → JSON to stdout `{url, title, text, screenshot_path?, screenshot_reason?, status, elapsed_ms, closed, blocked?, hint?, walled?, advice?, check_waited_ms?, still_rendering?, queued_ms?}`. `blocked: true` means a 401/403/429/503 or a bot check that vb recognises (`walled`), also with status 200: the text is most likely not the page, and for a check `advice` says what can be done. If Cloudflare checks the browser by itself ("Just a moment..."), `explore` waits up to 20 s for the real page (`check_waited_ms`), less if the check shows a box for a person to tick; `go` doesn't wait. **Text-first.** The MCP tool captures a screenshot *only* as a fallback when the page yields no usable text or is walled (`screenshot` = `auto`|`always`|`never`, `min_text_chars` tunes the auto threshold); when it does, the PNG comes back as a viewable image block, not base64. The CLI still screenshots by default, written to `~/.cache/vibatchium/explores/` (no base64 in stdout); `--auto-screenshot` makes the CLI text-first too, `-o <dir>` writes a chosen dir + markdown summary, `--inline-screenshot` returns base64 inline.
-- Any session command → `page_events`, first in the answer, if something happened beside it: `{"dialog": "confirm", "message": "Delete order 7?", "answered": "no"}`, `{"new_tab": "https://…", "active": true}` (the session is on it), `{"download": "a.pdf", "index": 0}` (`vb download save 0 PATH`; no `download arm` needed, except after `attach` and with nodriver). vb answers dialogs by itself: no, unless you pass `click --accept-dialog` or set `vb dialog accept`. `click` and `press` also give `url` if the address changed, `refused_fields` if the browser refused fields of the form, and `still_loading: true` if the click went out but the new page hasn't answered in time: don't click again. The CLI prints one value and says the rest on stderr, in lines that start with `vb: `.
+- Any session command → `page_events`, first in the answer, if something happened beside it: `{"dialog": "confirm", "message": "Delete order 7?", "answered": "no"}`, `{"new_tab": "https://…", "active": true}` (the session is on it), `{"download": "a.pdf", "index": 0}` (`vb download save 0 PATH`; no `download arm` needed, except after `attach` and with nodriver). vb answers dialogs by itself: no, unless you pass `click --accept-dialog` or set `vb dialog accept`. It lets a page be left, without an event. `click` and `press` also give `url` if the address changed, `refused_fields` if the browser refused fields of the form, and `still_loading: true` if the click went out but the new page hasn't answered in time: don't click again. The CLI prints one value and says the rest on stderr, in lines that start with `vb: `.
 - `type` and `press` → an error if the keys would go elsewhere: it names what has the keyboard. Target the field itself, or its label. They first wait 5 s for a field that is hidden, disabled or (`type`) read-only.
 - `expect` (MCP and SDK, no `vb` command) → `{passed, failures[]}`. Waits up to `timeout_ms` (10 s) until the element, the text and the address are as asked.
 - `research` → per-thread markdown + landing screenshots + `index.md` in `--output-dir`.
