@@ -94,9 +94,9 @@ vb reported things as done, right or finished that weren't. This release is abou
 
 ### fix: a tab that closes at once no longer ends all sessions
 
-- A download link with `target=_blank`, or a window that closes itself, could end the browser driver that all
-  sessions of a daemon share, so all their open pages were gone (25 times in 568 clicks on such a link here).
-  It no longer does. The cause is in Patchright 1.61.2.
+- A download link with `target=_blank` could end the browser driver that all sessions of a daemon share, so all
+  their open pages were gone (25 times in 568 clicks here). It no longer does. The cause is in Patchright
+  1.61.2.
 
 ### fix: `search` doesn't give out results that have nothing to do with the query
 

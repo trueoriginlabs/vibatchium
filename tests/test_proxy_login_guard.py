@@ -327,6 +327,31 @@ def test_the_installed_driver_has_all_the_lines_once(caplog):
     assert driver_guard.active() and not caplog.records
 
 
+def test_the_report_is_only_ok_when_all_is_well():
+    """A daemon of 0.24.0 that goes on after an update loads this script with its next driver,
+    but compares the whole report with "ok". With more in it, it would refuse every proxy that
+    has a login, until somebody restarts it."""
+    _start_a_driver()
+    assert Path(driver_guard._report.name).read_text() == "ok"
+
+
+@pytest.mark.parametrize("report, safe, logs", [
+    ("ok", True, []), ("ok\nfound 0 times", True, ["tab"]), ("found 1 and 0 times", False, ["login"]),
+    ("found 1 and 0 times\nfound 2 times", False, ["login", "tab"]), ("?", False, ["login"]), (None, False, ["login"])])
+def test_what_each_report_means(tmp_path, monkeypatch, caplog, report, safe, logs):
+    """"?": the script was not loaded. None: there is no report."""
+    file = None
+    if report is not None:
+        (tmp_path / "report").write_text(report)
+        file = open(tmp_path / "report", "rb")
+    monkeypatch.setattr(driver_guard, "_report", file)
+    assert driver_guard.active() is safe
+    said = [x.getMessage() for x in caplog.records]
+    assert ["login" if "proxy login" in x else "tab" for x in said] == logs
+    if file:
+        file.close()
+
+
 def test_tabs_that_close_at_once_do_not_end_the_driver():
     """The tab of a download closes while the driver still sets it up. That ended the driver,
     and with it the open pages of all sessions. A daemon of its own: if it goes wrong here,

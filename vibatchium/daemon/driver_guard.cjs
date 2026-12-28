@@ -52,8 +52,10 @@ if (given) {
       // r+ fills in the file Python made and never creates one. Failing to write must not
       // stop the driver: without an answer, only a proxy with a login is refused.
       try {
-        const answers = [ok ? "ok" : `found ${found.join(" and ")} times`, tabs === 1 ? "ok" : `found ${tabs} times`];
-        fs.writeFileSync(report, answers.join("\n"), { flag: "r+" });
+        // Exactly "ok" when all is well: a daemon of 0.24.0 that goes on after an update loads
+        // this file too, and takes anything else for a no.
+        const answer = ok ? "ok" : `found ${found.join(" and ")} times`;
+        fs.writeFileSync(report, answer + (tabs === 1 ? "" : `\nfound ${tabs} times`), { flag: "r+" });
       } catch {}
     }
     return compile.call(this, content, filename, ...rest);
