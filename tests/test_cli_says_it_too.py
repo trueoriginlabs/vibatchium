@@ -90,3 +90,15 @@ def test_accept_dialog_reaches_the_daemon(monkeypatch):
     CliRunner().invoke(cli.cli, ["click", "#b", "--accept-dialog"], obj={})
     CliRunner().invoke(cli.cli, ["click", "#b"], obj={})
     assert asked[0][1]["accept_dialog"] is True and not asked[1][1].get("accept_dialog")
+
+
+def test_two_screenshots_in_one_second_have_two_names(monkeypatch):
+    paths = []
+    monkeypatch.setattr(cli, "call", lambda cmd, args=None, **k: paths.append(args["path"]) or {"path": args["path"]})
+    monkeypatch.setenv("VIBATCHIUM_SESSION", "")
+    monkeypatch.setattr("time.time", lambda: 1_800_000_000.5)
+    for argv in (["screenshot"], ["screenshot"], ["--session", "my/shop: 1", "screenshot"], ["screenshot", "--annotate"]):
+        assert CliRunner().invoke(cli.cli, argv, obj={}).exit_code == 0
+        monkeypatch.setenv("VIBATCHIUM_SESSION", "")
+    assert len(set(paths)) == 4 and len({p.rpartition("/")[0] for p in paths}) == 1
+    assert "-default-" in paths[0] and "-my_shop__1-" in paths[2]

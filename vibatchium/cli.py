@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shlex
 import sys
 from pathlib import Path
@@ -2107,7 +2108,7 @@ def screenshot(ctx, path_arg, output, full_page, annotate, tiles, tile_height, m
                tile_dir, max_screenshot_px):
     """Capture a screenshot, optionally annotated or sliced into tiles.
 
-    Default destination is CACHE_DIR/screenshots/screenshot-<ts>.png with
+    Default destination is CACHE_DIR/screenshots/screenshot-<ts>-<session>-<random>.png with
     0600 perms (avoids leaking authenticated-session captures to other
     users on shared machines). Pass `-o <path>` to write to a specific
     location with your own permission policy.
@@ -2120,8 +2121,7 @@ def screenshot(ctx, path_arg, output, full_page, annotate, tiles, tile_height, m
             raise click.UsageError("--tiles cannot be combined with --annotate")
         # For tiles, let the DAEMON own the default filename when no -o is given:
         # its per-call entropy stem avoids same-second collisions between two
-        # CLI invocations (the bare CACHE_DIR/screenshot-<ts>.png default below
-        # is only second-granular). An explicit -o keeps predictable names.
+        # CLI invocations. An explicit -o keeps predictable names.
         path = str(Path(output).resolve()) if output is not None else None
         # No fallback_key: non-JSON prints the whole dict (tiles paths + count +
         # truncated), so the user can see WHERE the files landed — a bare count
@@ -2136,7 +2136,8 @@ def screenshot(ctx, path_arg, output, full_page, annotate, tiles, tile_height, m
     if output is None:
         # Two agents often take one in the same second.
         cache = secure_mkdir(CACHE_DIR / "screenshots")
-        output = str(cache / f"screenshot-{int(_time.time())}.png")
+        who = re.sub(r"[^\w.-]", "_", ctx.obj.get("session") or "default")[:40]
+        output = str(cache / f"screenshot-{int(_time.time())}-{who}-{secrets.token_hex(4)}.png")
     else:
         output = str(Path(output).resolve())
     cmd = "screenshot_annotate" if annotate else "screenshot"
