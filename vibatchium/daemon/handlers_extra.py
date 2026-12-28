@@ -19,7 +19,7 @@ from pathlib import Path
 from . import elements, observe as _observe_mod
 from .browser import is_crash_error
 from .registry import current_session_ctx as _session_ctx
-from .settle import INPUT_TIMEOUT_S, bounded
+from .settle import INPUT_TIMEOUT_S, MayHaveActed, bounded
 from .. import fspolicy
 
 
@@ -1997,6 +1997,10 @@ def register_extra(daemon) -> None:
                 inner, via = await _do_step(step, prefer_durable=cached)
                 executed.append({"step": step, "result": inner, "via": via})
                 i += 1
+            except MayHaveActed as exc:
+                # A second try could be a second click, and nothing says that the plan is wrong.
+                executed.append({"step": step, "error": str(exc)})
+                break
             except Exception as exc:  # noqa: BLE001
                 # First failure on a cached plan → invalidate + re-observe + retry once.
                 if cached and not self_healed:
@@ -2043,6 +2047,9 @@ def register_extra(daemon) -> None:
         }
         if failed:
             out["error"] = failed
+        # They are the page's words: the scan (safety.EVENT_FIELDS) looks for them at the top.
+        if refused := [f for e in executed for f in (e.get("result") or {}).pop("refused_fields", ())]:
+            out["refused_fields"] = refused
         return out
 
     # ─── Wave 6.1a: live-view server ─────────────────────────────────────

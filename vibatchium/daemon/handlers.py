@@ -383,6 +383,9 @@ async def _custom_option(frame, wanted: str):
 _ASK_EVERY_S = 0.15
 # The input itself gets at least this much of the time limit, for an error that says what is wrong.
 _LAST_TRY_MS = 1_000
+# What `type` and `press` give a field to stop being hidden, disabled or read-only, if the caller
+# named no limit. On a small screen the search field is often hidden for good.
+_NOT_READY_MS = 5_000
 
 # The fields of a form for which the browser itself won't send it. `button`: the one that sends.
 _REFUSED_JS = """const refusedBy = (form, button) => {
@@ -470,12 +473,11 @@ _TAKE_FOCUS_JS = "([el, {types, atStart, sends: enter}]) => {" + _REFUSED_JS + _
   // a field or a button that isn't ready is not meant for the page.
   const forPage = !types && !(off && field.matches('button, input, select, textarea'));
   const ok = !outside && (page(el) ? !types || nobody : nobody ? forPage : within(el, has) || label && label.control === has);
-  if (!ok) {
-    return {later: !!off,
-      why: (page(el) ? "the page itself doesn't have the keyboard" : off ? name(field) + off : name(el) + " can't take the keyboard")
-        + ', and ' + name(outside || has) + ' has it.' + target};
-  }
-  if (types && has.readOnly) return {later: true, why: name(has) + ' is read-only'};
+  const first = '. Something else may have to be clicked first: `map` lists what can be';
+  if (!ok && off) return {later: true, why: name(field) + off + ', and ' + name(outside || has) + ' has the keyboard' + first};
+  if (!ok) return {why: (page(el) ? "the page itself doesn't have the keyboard" : name(el) + " can't take the keyboard")
+    + ', and ' + name(outside || has) + ' has it.' + target};
+  if (types && has.readOnly) return {later: true, why: name(has) + ' is read-only' + first};
   let refused = [];
   if (enter && has.form && has.form.elements instanceof HTMLFormControlsCollection) {
     if (sends(has)) refused = refusedBy(has.form, has);
@@ -504,6 +506,8 @@ class _Until:
         self.what = what
         self.limit_ms = int(args.get("timeout_ms", 30_000)) or 24 * 3600 * 1000      # 0: no limit
         self._end = time.monotonic() + self.limit_ms / 1000
+        # How much is left when a field that isn't ready has had its time.
+        self.not_ready_left_ms = 0 if "timeout_ms" in args else self.limit_ms - _NOT_READY_MS
 
     def left_ms(self) -> int:
         return int((self._end - time.monotonic()) * 1000)
@@ -620,8 +624,9 @@ async def _act_once(act, left: int, until: _Until) -> dict:
 
 async def _take_focus(loc, target: str, until: _Until, *, types: bool, at_start: bool = True, sends: bool = False) -> dict:
     """Put the focus on the target and make sure that it is there: keys go to whatever has it.
-    A field that isn't there, hidden, disabled or read-only gets the time limit to change that, and
-    so does a page that is too busy to answer. Returns `refused`, the fields for which the browser
+    A field that isn't there gets the time limit to come, and so does a page that is too busy to
+    answer. One that is hidden, disabled or read-only gets `_NOT_READY_MS` from the start of the
+    command, or the limit that the caller named. Returns `refused`, the fields for which the browser
     won't send the form on Enter (``sends``), and `stay`: the keyboard is on a field inside the
     target, and Playwright would take it away."""
     ask = {"types": types, "atStart": at_start, "sends": sends}
@@ -644,7 +649,7 @@ async def _take_focus(loc, target: str, until: _Until, *, types: bool, at_start:
         if replaced:
             seen = seen or replaced
             break
-        if seen and not seen.get("later") or until.left_ms() <= 0:
+        if seen and not seen.get("later") or until.left_ms() <= (until.not_ready_left_ms if seen else 0):
             break
         await asyncio.sleep(_ASK_EVERY_S)
     if seen:

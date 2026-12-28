@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 
 import pytest
 from click.testing import CliRunner
@@ -200,6 +201,18 @@ def test_a_download_and_an_open_request_of_a_real_page(real):
     assert "Start" in out and err == ["vb: the page is still loading. `vb text --settle` waits up to 5 s and reads it"]
     err = real("/start", "click", "#file")[1] or real(None, "text")[1]
     assert err[0].startswith("vb: a file was downloaded: file.txt. `vb download save ")
+
+
+@pytest.mark.parametrize("argv", [("storage", "export"), ("--json", "storage", "export"), ("storage", "export", "-o", "FILE")])
+def test_storage_export_says_what_it_has_taken_out_of_the_queue(real, tmp_path, argv):
+    """It prints only a part of its answer, and the events aren't told a second time."""
+    argv = [str(tmp_path / "s.json") if a == "FILE" else a for a in argv]
+    real("/start", "eval", "void setTimeout(() => alert('Session ends'), 100)")
+    time.sleep(0.6)
+    out, err = real(None, *argv)
+    assert err == ['vb: the page showed a dialog: "Session ends"']
+    assert out.strip() == argv[-1] if "-o" in argv else "cookies" in json.loads(out)
+    assert real(None, "title")[1] == []
 
 
 def test_json_keeps_the_whole_address(real):

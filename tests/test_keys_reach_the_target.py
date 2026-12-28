@@ -35,6 +35,12 @@ setTimeout(()=>{const i=document.createElement('input');i.id='late';document.bod
 for (const i of [dis, hid, ro, w]) i.onkeydown = e => o.textContent += i.id;
 setTimeout(() => {{dis.disabled = w.disabled = ro.readOnly = false; hid.style.display = ''}}, 900)</script>""",
     "/stuck": f"<title>stuck</title><input id=i>{WORDS}",
+    # Its field is hidden, then there is none for a while, and then: ready (`#ready`), or hidden again.
+    "/comes-and-goes": f"""<title>cg</title><p id=o></p>{WORDS}<script>
+const put = (id, html) => {{document.querySelector('#' + id)?.remove(); document.body.insertAdjacentHTML('beforeend', html)}};
+for (const id of ['ready', 'again']) {{
+  put(id, `<input id=${{id}} style='display:none'>`); setTimeout(() => document.querySelector('#' + id).remove(), 1000) }}
+setTimeout(() => put('again', "<input id=again style='display:none'>"), 3000); setTimeout(() => put('ready', '<input id=ready>'), 7000)</script>""",
     # Nothing has the keyboard. The button and the fields are ready after 900 ms.
     "/later-controls": f"""<title>lc</title><input id=i disabled><button id=b disabled>b</button><input id=h style="display:none"><p id=o></p>{WORDS}
 <script>addEventListener('keydown', e => o.textContent += (e.target.id || 'page') + ' ');
@@ -119,7 +125,7 @@ def test_press_pays_nothing_from_an_element_without_the_keyboard(vb, target, key
     said = vb.error("press", target=target, keys=keys, timeout_ms=1500)
     time.sleep(0.3)
     assert vb.site.count("/paid") == 0 and vb("url")["url"].endswith("/pay")
-    assert "+" in target or "no key was pressed" in said and "<input id=amount> has it" in said
+    assert "+" in target or "no key was pressed" in said and "<input id=amount> has " in said
 
 
 def test_press_is_fine_on_the_page_itself_and_on_what_can_have_the_keyboard(vb):
@@ -208,6 +214,29 @@ def test_a_field_that_is_not_ready_yet_is_waited_for(vb, target, cmd):
     vb(cmd, target=target, timeout_ms=6000, **({"text": "7"} if cmd == "type" else {"keys": "7"}))
     field = {"#sp": "w", "#l": "w"}.get(target, target[1:])
     assert vb.js(f"[{field}.value, o.textContent, amount.value].join('|')") == f"7|{field}|100"
+
+
+@pytest.mark.parametrize("cmd, target, state", [
+    ("type", "#hid", "hidden"), ("type", "#dis", "disabled"), ("type", "#ro", "read-only"), ("press", "#hid", "hidden")])
+def test_without_a_time_limit_a_field_that_is_not_ready_gets_5_seconds(vb, cmd, target, state):
+    vb.go("/pay")
+    t0 = time.monotonic()
+    said = vb.error(cmd, target=target, **({"text": "7"} if cmd == "type" else {"keys": "7"}))
+    assert 5 <= time.monotonic() - t0 < 7
+    assert f"<input id={target[1:]}> is {state}" in said and "Something else may have to be clicked first" in said
+    assert "Target the field itself" not in said and ("<input id=amount> has the keyboard" in said) is (state != "read-only")
+    assert vb.js(STATE) == CLEAN
+
+
+def test_the_5_seconds_are_only_for_a_field_that_is_there(vb):
+    """And they count from the start of the command, not anew each time that something changes."""
+    vb.go("/comes-and-goes")
+    t0 = time.monotonic()
+    assert "is hidden" in vb.error("type", target="#again", text="7")
+    assert 5 <= time.monotonic() - t0 < 7
+    vb.go("/comes-and-goes")
+    vb("type", target="#ready", text="7")
+    assert vb("value", target="#ready")["value"] == "7"
 
 
 def test_nobody_waits_for_a_field_that_is_not_ready(vb):

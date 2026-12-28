@@ -2424,6 +2424,7 @@ def storage_export(ctx, output):
     else:
         ctx.obj["json"] = True    # the output is JSON: no update line next to it
         click.echo(json.dumps(result.get("state"), indent=2))
+    _say_the_rest(result, "state")
 
 
 @storage.command("restore")

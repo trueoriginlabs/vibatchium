@@ -11,7 +11,7 @@ vb reported things as done, right or finished that weren't. This release is abou
 **What may change for your scripts**
 
 - `type` and `press` can refuse, if the keys would go to something else than the target. For a field that is
-  hidden or disabled they first wait up to 30 s.
+  hidden, disabled or, for `type`, read-only they first wait 5 s.
 - `expect` waits for text and address, up to `timeout_ms` (10 s). `text --settle` after a click can take
   longer, up to its 5 s.
 - A click whose new page is slow is a success with `still_loading: true`, not an error.
@@ -31,14 +31,14 @@ vb reported things as done, right or finished that weren't. This release is abou
   session command whose client goes before its turn.
 - If a `click`, `dblclick`, `type`, `press` or `keys` went out although its client had gone, the same command is
   refused once, for 2 minutes: `not done again`. Look at the page. The next repetition is done, and so is one
-  after any other command that reads or uses the page.
+  after another command of that session, except `explore`.
 - `click --auto-dismiss-banners` clicked twice if the new page was slow. It no longer does.
 - If the page didn't even confirm the click, the error says that it may have gone out. No answer from vb in
   time is an error in one line. The client waits at least 30 s longer than the command's own `--timeout`.
 - `eval "new Date()"` ended the connection without an answer. It gives the date as text.
 - Limits: a click that waits for something covering its button can't be called off, only kept from being repeated.
-  `hover`, `select` and `upload` go on without their client, and can be repeated. A retry that names the
-  element differently is another command. REST clients that hang up aren't noticed, nor is an MCP client that
+  `hover`, `select` and `upload` go on without their client. They and all others that aren't named above, such as
+  `mouse` and `act`, aren't kept from being repeated. A retry that names the element differently is another command. REST clients that hang up aren't noticed, nor is an MCP client that
   gives up without a cancel. All this was tried on Linux only.
 
 ### fix: keys go to the element that was named
@@ -87,7 +87,7 @@ vb reported things as done, right or finished that weren't. This release is abou
   in the answer instead.
 - What a page puts into an error can't look like a line of vb's own on stderr, and `page_events` and
   `refused_fields` go through the prompt-injection scan.
-- After `attach`: only dialogs of the active tab are reported, downloads only after `download arm`, and a new tab
+- After `attach`, and with the nodriver backend: only dialogs of the active tab are reported, downloads only after `download arm`, and a new tab
   can be missing until the next answer.
 - A `go` that starts the session itself no longer reports success if the page crashes while it settles.
 

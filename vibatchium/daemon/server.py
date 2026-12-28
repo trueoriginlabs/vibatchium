@@ -183,7 +183,7 @@ def _to_json(resp: dict) -> bytes:
     the rest the caller hears that the command ran, but its answer can't be sent."""
     try:
         line = json.dumps(resp, default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, RecursionError) as exc:
         line = json.dumps({"id": resp.get("id", ""), "ok": False,
                            "error": f"the command ran, but its answer can't be sent as JSON: {exc}"})
     return (line + "\n").encode()
