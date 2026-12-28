@@ -4,7 +4,7 @@ All notable changes to vibatchium are documented here. Versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0,
 minor bumps may include breaking changes; we'll always call them out here.
 
-## [Unreleased]
+## [0.25.0] — 2026-12-29
 
 vb reported things as done, right or finished that weren't. This release is about that.
 
@@ -17,7 +17,9 @@ vb reported things as done, right or finished that weren't. This release is abou
 - A click whose new page is slow is a success with `still_loading: true`, not an error.
 - Any answer of a session command can have `page_events`. The command line writes lines that start with
   `vb: ` to stderr.
-- `search` no longer goes on to Bing when DuckDuckGo refuses, but to DuckDuckGo in a browser of its own.
+- `search` no longer goes on to Bing when DuckDuckGo refuses, but to DuckDuckGo in a browser of its own. With
+  `--json` and `--urls`, too, `vb search` exits with 1 if no engine gave an answer.
+- `extract` can have more text than before, for example on a page that sits inside a form.
 - SDK: a lost connection used to be a JSON error. Now it is `client.NoAnswer`, and so is the time limit. It is a
   `DaemonError` and still a `TimeoutError`.
 
@@ -95,10 +97,12 @@ vb reported things as done, right or finished that weren't. This release is abou
   answered with pages about something else, and vb said `ok: true`. **Now** the last step is DuckDuckGo's page in
   a throwaway browser. It uses the places that `explore` uses, waits up to 20 s for one, and costs a browser
   start. It always goes out directly, so there is no such step with `--proxy`. Bing is there as `--engine bing`.
-- `match` is the share of the query's words found in title, snippet or address, over the best three results. Bing's
-  results are left out below 0.6 (`ok: false`, `reason: "unrelated"`). DuckDuckGo's are always given, below 0.34
-  with a `hint`. Limit: it compares words, so good results in other words or another language match badly.
-- `did_you_mean` is what DuckDuckGo has searched for instead of a misspelled query.
+- `match` is the share of the query's words found in title, snippet or address, over the best three results. Of
+  a long query, 12 words are enough. Bing's results are left out below 0.6 (`ok: false`, `reason: "unrelated"`).
+  DuckDuckGo's are always given, below 0.34 with a `hint`. Limit: it compares words, so good results in other
+  words or another language match badly.
+- `did_you_mean` is what DuckDuckGo has searched for as well, if it takes the query for misspelled. `match` then
+  counts for the better of the two.
 - DuckDuckGo gives no answer to a query of more than 500 characters (fewer in scripts other than Latin). vb
   doesn't send it, and says `reason: "query_too_long"`.
 - `no_matches` is there only if DuckDuckGo's page says so itself. A page that vb can't read counts as declined.
