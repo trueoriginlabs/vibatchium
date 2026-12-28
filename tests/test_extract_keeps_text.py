@@ -40,17 +40,38 @@ FORM = """<form><h1>Report</h1><p>All of the page is in here.</p><select><option
 <textarea>typed</textarea><script>code</script><header>Menu</header><p>The end</p></form>"""
 
 
-def test_a_page_inside_one_form_is_kept_and_a_form_on_a_page_is_not():
-    md, sig = extract_with_signals("<p>Hi</p>" + FORM + "<p>after</p>")
-    assert md == "Hi\n\n# Report\n\nAll of the page is in here.\n\nThe end\n\nafter"
-    assert sig["forms_kept"] == 1 and sig["forms"] == 0
-    md, sig = extract_with_signals("<p>" + "A page with text of its own. " * 9 + "</p>" + FORM)
-    assert "Report" not in md and sig["forms"] == 1 and "forms_kept" not in sig
+def test_only_the_named_forms_are_kept():
+    page = "<p>Hi</p>" + FORM + "<textarea>out</textarea><nav><form>Menu</form></nav><form>Second</form><p>after</p>"
+    md, sig = extract_with_signals(page, keep_forms=[0])
+    assert md == "Hi\n\n# Report\n\nAll of the page is in here.\n\nThe end\n\nout\n\nafter"
+    assert sig["forms_kept"] == 1 and sig["forms"] == 1 and sig["form_chars"] == len("Second")
+    md, sig = extract_with_signals(page, keep_forms=[1])
+    assert md == "Hi\n\nout\nSecond\n\nafter" and sig["forms_kept"] == 1
+    md, sig = extract_with_signals(page)
+    assert "Report" not in md and "Second" not in md and sig["forms"] == 2 and "forms_kept" not in sig
+
+
+def test_only_text_at_the_first_level_of_a_form_is_counted():
+    """What is in its buttons, lists and menus isn't text that gets lost."""
+    boxes = "<button>Send it</button><select><option>Pick me</option></select><nav>Menu</nav><textarea>typed</textarea>"
+    assert extract_with_signals(f"<form>four{boxes}</form>")[1]["form_chars"] == 4
+    assert extract_with_signals(f"<nav><form>four</form></nav>{boxes}")[1]["form_chars"] == 0
+
+
+@pytest.mark.parametrize("words, forms, keep", [
+    (0, [(True, False)], [0]), (199, [(True, False), (False, True)], [0]), (200, [(True, False)], []),
+    (5000, [(True, True), (True, False)], [0]), (0, [(False, True)], []), (0, [(True, True)] * 2, []), (0, [], [])])
+def test_which_forms_are_the_page(words, forms, keep):
+    sig = {"words": words, "forms": len(forms) if len(forms) != 2 or forms[0] != forms[1] else 1}
+    assert extract.forms_to_keep(sig, [{"seen": a, "holds": b} for a, b in forms]) == keep
 
 
 @pytest.mark.parametrize("html, md", [
     (f"<p>a <img src='{PNG}' alt='A red dot'> b</p>", "a A red dot b"), (f"<p>a<img src=' {PNG}'></p>", "a"),
-    ("<img src='DATA:image/gif;base64,R0lG' alt=x>", "x"), ("<img src=/a.png alt=x>", "![x](/a.png)")])
+    ("<img src='DATA:image/gif;base64,R0lG' alt=x>", "x"),
+    (f"<a href=/item/0><img src='{PNG}' data-src=/a.jpg alt=''></a>", "[image](/item/0)"),
+    (f"<a href=/item/0><img src='{PNG}'><b>Lamp</b></a><a href=/1><img src='{PNG}' alt=Chair></a>", "[**Lamp**](/item/0)[Chair](/1)"),
+    (f"<a><img src='{PNG}'></a><a href=/x></a>", ""), ("<img src=/a.png alt=x>", "![x](/a.png)")])
 def test_a_picture_in_the_page_itself_is_its_alt_text(html, md):
     assert html_to_markdown(html) == md
 
@@ -69,9 +90,25 @@ def test_a_parser_that_fails_says_so(monkeypatch):
 
 # ─── with a real page ────────────────────────────────────────────────────
 MENU = "".join(f"<li>Department {n} of the shop</li>" for n in range(40))
+COOKIES = " ".join(["We use cookies for this and that, and a cookie for the rest."] * 40)
+RESULTS = "".join(f"<p>Result number {n} of the search, with some words.</p>" for n in range(40))
+BUTTONS = "".join(f"<button>Size number {n} of this shoe</button>" for n in range(12))
 PAGES = {
     "/form": f"<title>f</title><form>{LONG}<button>Send</button></form>",
-    "/menu": f"<title>m</title><nav><ul>{MENU}</ul></nav><p>Choose one</p>",
+    "/menu": f"<title>m</title><nav><ul>{MENU}</ul></nav><a href=/home><img src=/logo.png></a>",
+    "/order": f"<title>o</title><nav><ul>{MENU}</ul></nav><p>Your order 8841 was cancelled. <a href='/refund?id=8841'>Refund form</a></p>",
+    "/only-form": "<title>of</title><aside><form><button>Pay the bill</button></form></aside>",
+    "/hidden-form": f"<title>h</title><p>The order was sent.</p><form style='display:none'>{COOKIES}</form>",
+    "/invisible-form": f"<title>h</title><p>The order was sent.</p><div style='visibility:hidden'><form>{COOKIES}</form></div>",
+    "/results-in-form": f"""<title>r</title><div id=all><p>{"Words around the form. " * 12}</p><nav><form>Menu</form></nav>
+<form><h1>Results</h1>{RESULTS}</form></div>""",
+    "/box-in-form": f"""<title>b</title><div id=all><article><p>{"Words of the article. " * 12}</p>
+<form>{"<p>Tell us what you think about this page.</p>" * 20}</form></article></div>""",
+    "/watches": f"""<title>0</title><div id=all><p>x</p><form><h1>R</h1>{RESULTS}</form></div><script>
+for (const what of ['checkVisibility', 'closest', 'matches']) {{ const real = Element.prototype[what];
+  Element.prototype[what] = function (...a) {{ document.title = +document.title + 1; return real.apply(this, a) }} }}</script>""",
+    "/buttons": f"""<title>bt</title><nav><ul>{MENU}</ul></nav><main><p>Pick a size.</p>{BUTTONS}</main>""",
+    "/only-buttons": f"""<title>bt</title><p>Something about us</p><main>{BUTTONS}</main>""",
     "/short": "<title>s</title><nav>Home About</nav><p>Only a few words here.</p>",
     "/article": f"<title>a</title><article id=a><header><h1>Headline</h1></header>{LONG}</article>{WORDS}",
 }
@@ -90,21 +127,107 @@ def test_a_page_in_one_form_is_read(vb):
     vb.go("/form")
     out = vb("extract")
     assert out["markdown"].count("ordinary words") == 160 and "Send" not in out["markdown"]
-    assert "plain_text" not in out and "their text is in the markdown" in out["forms_hint"]
+    assert "plain_text" not in out and "text is in the markdown" in out["forms_hint"] and out["forms"] == 1
 
 
-def test_the_visible_text_if_the_markdown_is_nearly_empty(vb):
+@pytest.mark.parametrize("args", [{}, {"target": "body"}])
+def test_a_form_that_nobody_sees_does_not_fill_a_short_page(vb, args):
+    for page in ("/hidden-form", "/invisible-form"):
+        vb.go(page)
+        out = vb("extract", **args)
+        assert "cookie" not in out["markdown"] and "The order was sent." in out["markdown"], page
+        assert "left out" in out["forms_hint"] and str(len(COOKIES)) in out["forms_hint"]
+
+
+@pytest.mark.parametrize("args", [{}, {"target": "#all"}, {"mode": "main"}])
+@pytest.mark.parametrize("page, there, gone", [
+    ("/results-in-form", "Result number 39", None),         # a headline in the form, and text around it
+    ("/box-in-form", None, "Tell us what you think")])      # a box beside an article
+def test_a_form_stays_if_it_holds_the_content(vb, args, page, there, gone):
+    vb.go(page)
+    md = vb("extract", **args)["markdown"]
+    assert (there is None or there in md) and (gone is None or gone not in md)
+
+
+def test_the_question_about_the_forms_is_asked_only_if_there_is_more_text_in_them(vb):
+    """In vb's own world, and the page doesn't see it."""
+    vb.go("/watches")
+    vb("extract")
+    vb("extract", target="#all")
+    assert vb("title")["title"] == "0"
+
+
+def test_a_short_page_stays_as_it_is(vb):
+    """A confirmation is short. The menus of the shop were given in its place."""
+    vb.go("/order")
+    md = "Your order 8841 was cancelled. [Refund form](/refund?id=8841)"
+    out = vb("extract")
+    assert out["markdown"] == md and "plain_text" not in out
+    assert out["more_text"] == len(vb("text")["text"].strip()) - len(md) > 800
+    assert vb("extract", max_chars=30)["markdown"] == md[:30]
+    out = vb("extract", target="p")
+    assert out["markdown"] == md and "more_text" not in out
+    vb.go("/short")
+    out = vb("extract")
+    assert out["markdown"] == "Only a few words here." and "plain_text" not in out and "more_text" not in out
+
+
+def test_the_visible_text_follows_if_the_markdown_has_none(vb):
     vb.go("/menu")
     out = vb("extract")
-    assert out["plain_text"] is True and out["markdown"].count("Department") == 40 and "Choose one" in out["markdown"]
-    assert out["chars"] == len(out["markdown"])
+    assert out["plain_text"] is True and out["markdown"].count("Department") == 40 and "more_text" not in out
+    assert out["markdown"].startswith("[![](/logo.png)](/home)\n\n") and out["chars"] == len(out["markdown"])
     out = vb("extract", max_chars=50)
     assert len(out["markdown"]) == 50 and out["truncated"] is True and out["plain_text"] is True
     out = vb("extract", target="nav")
     assert "plain_text" not in out and "Department 39" in out["markdown"]
-    vb.go("/short")
-    out = vb("extract")
-    assert out["markdown"] == "Only a few words here." and "plain_text" not in out
+    vb.go("/only-form")
+    out = vb("extract", target="aside")
+    assert out["plain_text"] is True and "Pay" in out["markdown"]
+    assert "left out" not in out["forms_hint"] and "without" not in out["forms_hint"]       # all of it is there
+
+
+def test_main_does_not_give_the_whole_page_for_a_short_block(vb):
+    vb.go("/buttons")
+    out = vb("extract", mode="main")
+    assert out["main_content"] is True and "Pick a size." in out["markdown"]
+    assert "Department" not in out["markdown"] and "plain_text" not in out and "more_text" not in out
+    vb.go("/only-buttons")
+    out = vb("extract", mode="main")                    # that block has no text at all
+    assert out["main_content"] is False and out["main_fallback"] is True and "Something about us" in out["markdown"]
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_the_target_may_be_gone_after_the_first_question(monkeypatch, closed):
+    """The second one is whether it is inside of an article."""
+    from types import SimpleNamespace
+
+    from vibatchium.daemon import handlers
+    from vibatchium.daemon.server import Daemon
+
+    class Loc:
+        async def inner_html(self, **_):
+            return "<header>Sold out</header><p>The last one is gone.</p>"
+
+        async def evaluate_all(self, *_):
+            if closed:
+                raise RuntimeError("Page crashed")
+            return False
+
+        async def evaluate(self, *_a, **_k):
+            raise RuntimeError("Timeout 30000ms exceeded")
+
+        async def inner_text(self, **_):
+            return "The last one is gone."
+    monkeypatch.setattr(handlers, "_resolve_target", lambda *_: Loc())
+    d = Daemon()
+    monkeypatch.setattr(d.registry, "get", lambda *_: SimpleNamespace())
+    ask = d._handlers["extract"](d, {"target": "#x"})
+    if closed:
+        with pytest.raises(RuntimeError, match="crashed"):
+            asyncio.run(ask)
+    else:
+        assert asyncio.run(ask)["markdown"] == "The last one is gone."
 
 
 @pytest.mark.parametrize("args", [{}, {"mode": "main"}, {"target": "#a"}])
@@ -113,19 +236,28 @@ def test_the_headline_is_there_in_each_mode(vb, args):
     assert vb("extract", **args)["markdown"].startswith("# Headline")
 
 
-@pytest.mark.parametrize("read, plain", [("The whole visible text", True), (None, False)])
-def test_after_a_failed_parse_the_visible_text_is_given(read, plain):
+@pytest.mark.parametrize("read", ["The whole visible text", None])
+def test_after_a_failed_parse_the_visible_text_follows(read):
     from vibatchium.daemon import handlers
 
     async def text():
         if read is None:
             raise TimeoutError
         return read
-    sig = {**extract._EMPTY_SIGNALS, "parse_failed": True}
-    md, is_plain = asyncio.run(handlers._or_visible_text("The", sig, text))
-    out = handlers._markdown_response(md, sig, 40_000, is_plain)
-    assert out["parse_failed"] is True and out.get("plain_text", False) is plain
-    assert out["markdown"] == (read or "The")
+    sig = {**extract._EMPTY_SIGNALS, "parse_failed": True, "words": 3}
+    md, seen = asyncio.run(handlers._beside_the_visible_text("The", sig, text))
+    out = handlers._markdown_response(md, sig, 40_000, seen)
+    assert out["parse_failed"] is True and out.get("plain_text", False) is bool(read)
+    assert out["markdown"] == ("The\n\nThe whole visible text" if read else "The")
+
+
+def test_a_page_that_crashes_while_its_text_is_read_is_no_success():
+    from vibatchium.daemon import handlers
+
+    async def crashes():
+        raise RuntimeError("Page.inner_text: Page crashed")
+    with pytest.raises(RuntimeError, match="crashed"):
+        asyncio.run(handlers._beside_the_visible_text("", dict(extract._EMPTY_SIGNALS), crashes))
 
 
 # ─── a daemon from before the update ─────────────────────────────────────
@@ -160,6 +292,6 @@ def test_a_daemon_of_0_24_can_use_these_modules():
         md, sig = extract_with_signals(html)
         assert isinstance(md, str) and isinstance(sig["structure_loss"], bool)
         assert all(isinstance(sig[k], int) for k in ("tables", "table_rows", "table_cells", "svg", "canvas", "img"))
-        assert sig.get("forms") in (0, None)        # else it would say that they are left out
+        assert "forms_kept" not in sig              # it only knows that they are left out
     # handlers._extract_fields
     assert extract.parse_field_specs({"a[]": "img@src"}) == [{"name": "a", "selector": "img", "mode": "src", "array": True}]

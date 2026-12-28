@@ -250,12 +250,30 @@ _FORMS_CORE = r"""
 FORMS_PAGE, FORMS_EL = _page_el(_FORMS_CORE)
 
 
+# The forms that `extract` leaves out, in their order and without those in other boxes that it leaves
+# out as well (extract._SKIP_SUBTREE): can the form be seen, and does it hold the content?
+_FORMS_OF = r"""const formsOf = root => {
+  const skipped = el => {
+    for (let n = el.parentElement; n && n !== root; n = n.parentElement) {
+      if (n.matches('form, nav, footer, aside, button, select, svg, object, canvas')) return true;
+      if (n.localName === 'header' && !n.parentElement.closest('article, main, section')) return true;
+    }
+    return false;
+  };
+  return [...root.querySelectorAll('form')].filter(f => !skipped(f))
+    .map(f => ({ seen: f.checkVisibility({visibilityProperty: true}), holds: !!f.querySelector('h1, main, article') }));
+};
+"""
+
+KEEP_FORMS_PAGE = "() => {" + _FORMS_OF + "return formsOf(document); }"
+KEEP_FORMS_ALL = "els => {" + _FORMS_OF + "return els.length === 1 ? formsOf(els[0]) : []; }"      # for `evaluate_all`
+
+
 # ── dump mode: main-content (Readability-lite text-density scorer) ──────────
 # Picks the block whose (text length − 3×link-text length) is highest — favours
 # prose over nav/link farms. Always whole-page: "the article" is document-level.
 # obscura's `text` dump has no density scorer, so this is a genuine improvement.
-MAIN_PAGE = r"""
-(arg) => {
+MAIN_PAGE = "(arg) => {" + _FORMS_OF + r"""
   const body = document.body;
   const bodyLen = body ? (body.innerText || body.textContent || '').replace(/\s+/g, ' ').trim().length : 0;
   let best = null, bestScore = -1;
@@ -270,6 +288,6 @@ MAIN_PAGE = r"""
   if (!best) return { html: null, ratio: 0, bodyLen: bodyLen };
   const chosenLen = (best.innerText || best.textContent || '').replace(/\s+/g, ' ').trim().length;
   return { html: best.innerHTML, ratio: bodyLen ? chosenLen / bodyLen : 0, bodyLen: bodyLen,
-    inside: !!best.closest('article, main, section') };
+    inside: !!best.closest('article, main, section'), forms: formsOf(best) };
 }
 """

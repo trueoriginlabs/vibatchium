@@ -97,7 +97,7 @@ CONTENT_FIELDS: dict[str, tuple[str, ...]] = {
     # the default flag-only mode never saw the most-read text in the product.
     "explore": ("text", "title"),
     "fetch": ("body",),
-    "search": ("results",),
+    "search": ("results", "did_you_mean"),
     "observe": ("plan",),
     "console_dump": ("events",),
     "network_dump": ("events",),

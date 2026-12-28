@@ -1282,7 +1282,9 @@ def register_extra(daemon) -> None:
     async def _in_a_browser(d, url, timeout_ms):
         """The last step of `search`: the page in a throwaway browser. (status, body, error)"""
         from . import caller
+        from .browser import GO_DIRECT
         from .registry import current_session_ctx
+        direct = GO_DIRECT.set(True)        # the answer says `proxied: false`
         try:
             caller.stop_if_gone("search")
             async with d.one_shot(SEARCH_QUEUE_S):
@@ -1302,6 +1304,8 @@ def register_extra(daemon) -> None:
         except Exception as exc:  # noqa: BLE001 — no browser is an answer too, not a crash
             log.info("search: the browser step failed: %s", exc)
             return None, "", f"browser: {str(exc).partition(chr(10))[0][:300]}"
+        finally:
+            GO_DIRECT.reset(direct)
 
     @daemon.handler("search")
     async def _search(d, args):

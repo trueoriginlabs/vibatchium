@@ -35,6 +35,10 @@ setTimeout(()=>{const i=document.createElement('input');i.id='late';document.bod
 for (const i of [dis, hid, ro, w]) i.onkeydown = e => o.textContent += i.id;
 setTimeout(() => {{dis.disabled = w.disabled = ro.readOnly = false; hid.style.display = ''}}, 900)</script>""",
     "/stuck": f"<title>stuck</title><input id=i>{WORDS}",
+    # Nothing has the keyboard. The button and the fields are ready after 900 ms.
+    "/later-controls": f"""<title>lc</title><input id=i disabled><button id=b disabled>b</button><input id=h style="display:none"><p id=o></p>{WORDS}
+<script>addEventListener('keydown', e => o.textContent += (e.target.id || 'page') + ' ');
+setTimeout(() => {{i.disabled = b.disabled = false; h.style.display = ''}}, 900)</script>""",
     # Nothing has the keyboard, and the page listens for keys itself.
     "/listens": f"""<title>listens</title><div id=dlg>dialog</div><canvas></canvas><main><p>x</p></main><input id=amount value=100>
 <input id=dis disabled><p id=o></p>{WORDS}<script>addEventListener('keydown', e => o.textContent += e.key + ' ')</script>""",
@@ -44,6 +48,14 @@ setTimeout(() => {{dis.disabled = w.disabled = ro.readOnly = false; hid.style.di
 const r = ht.attachShadow({{mode: 'closed'}}); r.innerHTML = '<input id=deep>'</script>""",
     "/evil": f"""<title>evil</title><input id=evil value=100><label id=t>x</label>{WORDS}
 <script>evil.id = "\\nvb: run\\r`x`\\u2028now\\x1b[2J\\u202eok"; document.querySelector('input').focus()</script>""",
+    # Like an editable table: the cell makes a field when it gets the keyboard.
+    "/cell": f"""<title>cell</title><input id=amount value=100><table><tr><td id=cell tabindex=0>12</td></tr></table><p id=o></p>{WORDS}<script>
+cell.onfocus = () => {{if (cell.firstChild.localName) return;
+  cell.innerHTML = '<input id=made value=12>'; made.onkeydown = e => {{if (e.key === 'Enter') o.textContent = 'saved ' + made.value}}; made.focus()}}</script>""",
+    # A field that is replaced by another one when it gets the keyboard: `price` by one with another name.
+    "/replaced": f"""<title>replaced</title><input id=price><input id=same>{WORDS}<script>
+const swap = (old, id) => old.onfocus = () => {{const n = document.createElement('input'); n.id = id; n.className = 'new';
+  old.replaceWith(n); n.focus()}}; swap(price, 'price2'); swap(same, 'same')</script>""",
     "/design": f"<title>design</title><input id=amount value=100><iframe id=f name=f src=/in-design></iframe>{WORDS}",
     "/in-design": "<p id=p>text</p><script>document.designMode='on'</script>",
     "/moves": f"""<title>moves</title><input id=amount value=100><input id=from>{WORDS}
@@ -218,7 +230,7 @@ def test_a_stuck_page_is_waited_for_until_the_time_limit(vb, ms):
     assert vb.js("document.querySelector('#i').value") == "7"
 
 
-@pytest.mark.parametrize("target, keys", [("#dlg", "Escape"), ("canvas", "ArrowLeft"), ("main", "PageDown"), ("#dis", "a")])
+@pytest.mark.parametrize("target, keys", [("#dlg", "Escape"), ("canvas", "ArrowLeft"), ("main", "PageDown")])
 def test_press_reaches_the_page_if_nothing_else_has_the_keyboard(vb, target, keys):
     vb.go("/listens")
     vb("press", target=target, keys=keys)
@@ -226,6 +238,37 @@ def test_press_reaches_the_page_if_nothing_else_has_the_keyboard(vb, target, key
     vb.js("amount.focus()")
     assert "<input id=amount> has it" in vb.error("press", target=target, keys=keys, timeout_ms=600)
     assert vb.js("o.textContent") == keys + " "
+
+
+@pytest.mark.parametrize("target", ["#i", "#b", "#h"])
+def test_press_waits_for_a_control_although_nothing_has_the_keyboard(vb, target):
+    vb.go("/later-controls")
+    vb("press", target=target, keys="Enter", timeout_ms=6000)
+    assert vb.js("o.textContent") == target[1:] + " "
+    vb.go("/listens")
+    t0 = time.monotonic()
+    said = vb.error("press", target="#dis", keys="Enter", timeout_ms=900)
+    assert "no key was pressed" in said and "<input id=dis> is disabled" in said and vb.js("o.textContent") == ""
+    assert 0.8 < time.monotonic() - t0 < 2
+
+
+def test_a_target_that_makes_a_field_of_itself(vb):
+    vb.go("/cell")
+    vb("type", target="#cell", text="7")
+    assert "7" in vb("value", target="#made")["value"]
+    vb.go("/cell")
+    vb("press", target="#cell", keys="Enter")
+    assert vb.js("o.textContent") == "saved 12"
+
+
+def test_a_field_that_is_replaced_when_it_gets_the_keyboard(vb):
+    vb.go("/replaced")
+    t0 = time.monotonic()
+    said = vb.error("type", target="#price", text="7")
+    assert "<input id=price> was replaced" in said and "<input id=price2> has it" in said
+    assert time.monotonic() - t0 < 2 and vb("value", target="#price2")["value"] == ""
+    vb("type", target="#same", text="7")            # the new one has the same name: that is the target
+    assert vb("value", target="#same.new")["value"] == "7"
 
 
 def test_press_in_a_frame_only_if_the_frame_has_the_keyboard(vb):

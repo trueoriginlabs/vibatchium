@@ -56,9 +56,11 @@ def _svg_is_icon(attrs) -> bool:
 
 
 class _MarkdownExtractor(HTMLParser):
-    def __init__(self, *, keep_forms: bool = False, inside_content: bool = False) -> None:
+    def __init__(self, *, keep_forms=(), inside_content: bool = False) -> None:
         super().__init__(convert_charrefs=True)
-        self._keep_forms = keep_forms
+        self._keep_forms = keep_forms                   # their numbers, from 0
+        self._forms = 0
+        self._in_kept_form = False
         self._content_depth = int(inside_content)       # open article, main and section
         # How much text is outside of forms, and how much in the forms that are dropped.
         self._in_form = False
@@ -68,6 +70,7 @@ class _MarkdownExtractor(HTMLParser):
         self._list_stack: list[list] = []   # each: [kind, counter]
         self._a_href: str | None = None
         self._a_text: list[str] = []
+        self._a_picture = False       # a picture without address and name is in the open link
         self._pre_depth = 0
         self._box_edge = False        # a box began or ended; the next text starts a line
         self._line_open = False       # there is text on the current line
@@ -136,8 +139,8 @@ class _MarkdownExtractor(HTMLParser):
         if tag == "header":
             return not self._content_depth
         if tag == "form":
-            return not self._keep_forms
-        return tag in _SKIP_SUBTREE or tag == "textarea" and self._keep_forms
+            return not self._in_kept_form and self._forms not in self._keep_forms
+        return tag in _SKIP_SUBTREE or tag == "textarea" and self._in_kept_form
 
     # ── tags ────────────────────────────────────────────────────────────
     def handle_starttag(self, tag, attrs):
@@ -159,13 +162,16 @@ class _MarkdownExtractor(HTMLParser):
             # already-skipped subtree (nav>form) returns above, so only top-level
             # content forms are tallied.
             elif tag == "form":
+                self._forms += 1
                 self.sig["forms"] += 1
                 self._in_form = True
             self._skip_depth += 1
             return
         if tag in _CONTENT:
             self._content_depth += 1
-        elif tag == "form":
+        elif tag == "form" and not self._in_kept_form:
+            self._forms += 1
+            self._in_kept_form = True
             self.sig["forms_kept"] = self.sig.get("forms_kept", 0) + 1
         ad = {k: v or "" for k, v in attrs}     # <img alt> has None
         # structure-loss accounting (independent of the emission chain below).
@@ -218,6 +224,7 @@ class _MarkdownExtractor(HTMLParser):
         elif tag == "a":
             self._a_href = dict(attrs).get("href")
             self._a_text = []
+            self._a_picture = False
             if self._a_href is not None:
                 self._outside = (self._box_edge, self._line_open, self._marks)
                 self._box_edge, self._marks = False, 0
@@ -226,6 +233,7 @@ class _MarkdownExtractor(HTMLParser):
             src = ad.get("src", "").strip()
             if src[:5].lower() == "data:":      # the picture itself, up to megabytes of it
                 src = ""
+                self._a_picture = not alt
             if src or alt:
                 self._visible()
             if src:
@@ -248,6 +256,8 @@ class _MarkdownExtractor(HTMLParser):
             return
         if tag in _CONTENT:
             self._content_depth = max(0, self._content_depth - 1)
+        elif tag == "form":
+            self._in_kept_form = False
         if tag in _HEADINGS:
             self._nl(2)
             self._one_line = self._around.pop() if self._around else False
@@ -278,7 +288,8 @@ class _MarkdownExtractor(HTMLParser):
         elif tag == "li":
             self._box_edge = True
         elif tag == "a":
-            text = "".join(self._a_text).strip()
+            # Shops put a placeholder where a picture comes later: the address is worth keeping.
+            text = "".join(self._a_text).strip() or ("image" if self._a_picture and self._a_href else "")
             href = self._a_href
             self._a_href = None
             self._a_text = []
@@ -343,8 +354,19 @@ def html_to_markdown(html: str) -> str:
 _EMPTY_SIGNALS: dict[str, object] = {
     "tables": 0, "table_rows": 0, "table_cells": 0, "svg": 0, "svg_icon": 0,
     "canvas": 0, "img": 0, "forms": 0, "text_chars": 0, "html_chars": 0,
-    "structure_loss": False,
+    "structure_loss": False, "words": 0, "form_chars": 0,
 }
+
+# With less text than this outside of the forms, a form is the page.
+_LITTLE = 200
+
+
+def forms_to_keep(sig: dict, forms: list[dict]) -> list[int]:
+    """Some sites wrap the whole page or their results in a form. Which ones are that, and not a box
+    for cookies or a search field? ``forms``: what the page says about each (`dom_js.KEEP_FORMS_PAGE`)."""
+    if len(forms) != sig["forms"]:      # it has changed since then
+        return []
+    return [n for n, f in enumerate(forms) if f["seen"] and (f["holds"] or sig["words"] < _LITTLE)]
 
 # A field-spec suffix after the last ``@`` is treated as the extraction mode only
 # when it's a bare ``html`` or attribute-name token — so an ``@`` inside an
@@ -426,27 +448,27 @@ def _parse(html: str, **how) -> tuple[_MarkdownExtractor, bool]:
     return parser, False
 
 
-def extract_with_signals(html: str, *, inside_content: bool = False) -> tuple[str, dict]:
+def extract_with_signals(html: str, *, inside_content: bool = False, keep_forms=()) -> tuple[str, dict]:
     """Like :func:`html_to_markdown`, but also return *structure-loss signals*
     so a caller can decide whether to escalate to a pixel (VLM) read.
 
     Returns ``(markdown, signals)`` where ``signals`` carries the element
     counts plus ``text_chars``, ``html_chars`` and a ``structure_loss`` bool.
-    ``parse_failed`` is there if the parser gave up on the way, and ``forms_kept``
-    instead of ``forms`` if the text of the forms is in the Markdown, because
-    there is more of it than of other text: some sites wrap the whole page in one.
+    ``parse_failed`` is there if the parser gave up on the way. ``words`` is how much text went
+    into the Markdown, without names of pictures and addresses, and ``form_chars`` how much is in
+    the forms that are left out. ``keep_forms``: the numbers of those that stay (`forms_to_keep`),
+    counted from 0 without those in other boxes that are left out.
     ``inside_content``: the HTML is from inside an article, main or section.
     Pure and cheap, no extra dependency.
     """
     if not html:
         return "", dict(_EMPTY_SIGNALS)
-    parser, failed = _parse(html, inside_content=inside_content)
-    if parser.form_chars > parser.outside_chars:
-        parser, failed = _parse(html, inside_content=inside_content, keep_forms=True)
+    parser, failed = _parse(html, inside_content=inside_content, keep_forms=keep_forms)
     md = parser.result()
     sig = dict(parser.sig)
     if failed:
         sig["parse_failed"] = True
+    sig["words"], sig["form_chars"] = parser.outside_chars, parser.form_chars
     sig["text_chars"] = len(md)
     sig["html_chars"] = len(html)
     sig["structure_loss"] = _structure_loss(sig, len(md), len(html))

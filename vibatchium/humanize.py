@@ -601,14 +601,16 @@ def budgeted_type_delays(n: int, *, max_total_ms: float = 20000,
 async def humanized_type(page, loc, text: str, *, timeout_ms: int = 30000) -> None:
     """Type `text` into `loc` with heavy-tailed inter-key timing.
 
-    Focuses the validated element first, then dispatches one character at a
+    Focuses the validated element first (without ``loc``: whatever has the keyboard
+    stays as it is), then dispatches one character at a
     time, with the total time bounded (see `budgeted_type_delays`). Keys are
     sent to the focused element — same targeting as `press_sequentially`, so
     the typed value is unchanged; on a page that actively steals focus
     mid-type they could land elsewhere (same exposure as `press_sequentially`,
     marginally widened by the inter-key pauses).
     """
-    await loc.focus(timeout=timeout_ms)
+    if loc is not None:
+        await loc.focus(timeout=timeout_ms)
     for ch, delay_ms in zip(text, budgeted_type_delays(len(text)), strict=True):
         await bounded(page.keyboard.type(ch), "typing", 30, acts=True)
         await asyncio.sleep(delay_ms / 1000)

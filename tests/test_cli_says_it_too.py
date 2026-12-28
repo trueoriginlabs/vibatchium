@@ -47,11 +47,16 @@ def vb(monkeypatch):
     ({**CLICK, "url": "https://x.test/next"}, ("click", "#b"), "#b", ["the address is now https://x.test/next"]),
     ({"pressed": "Enter", "on": "#i", "url": "https://x.test/a?b=1#c"}, ("press", "#i", "Enter"), "Enter",
      ["the address is now https://x.test/a?…"]),
+    ({**CLICK, "url": "http://user:geheim@x.test/dis?code=SECRET"}, ("click", "#b"), "#b", ["the address is now http://x.test/dis?…"]),
+    ({**CLICK, "url": "https://x.test/@me/a@b"}, ("click", "#b"), "#b", ["the address is now https://x.test/@me/a@b"]),
+    ({"page_events": [{"new_tab": "http://user:geheim@x.test", "active": True}], **CLICK}, ("click", "#b"), "#b",
+     ["a new tab opened: http://x.test. "]),
     ({"text": "hi", "prompt_injection_risk": "medium", "signals": ["x"]}, ("text",), "hi", ["instructions"]),
     ({"text": "hi", "prompt_injection_risk": "high", "signals": ["x"]}, ("map",), "hi", ["instructions"]),
     ({"markdown": "hi", "structure_loss": True}, ("extract",), "hi", ["tables or charts", "screenshot --tiles"]),
     ({"markdown": "hi", "truncated": True}, ("extract",), "hi", ["cut off", "--max-chars"]),
-    ({"markdown": "hi", "plain_text": True}, ("extract",), "hi", ["visible text", "nearly empty"]),
+    ({"markdown": "hi", "plain_text": True}, ("extract",), "hi", ["visible text", "had no text"]),
+    ({"markdown": "hi", "more_text": 2483}, ("extract",), "hi", ["the page shows 2483 more characters", "vb text` reads all of it"]),
     ({"markdown": "hi", "parse_failed": True}, ("extract",), "hi", ["could not read all", "may be missing"]),
     ({"markdown": "hi", "parse_failed": True, "plain_text": True}, ("extract",), "hi", ["could not read all", "visible text"]),
     ({"markdown": "hi", "still_rendering": True}, ("extract",), "hi", ["still loading"]),
@@ -96,6 +101,19 @@ def test_accept_dialog_reaches_the_daemon(monkeypatch):
     CliRunner().invoke(cli.cli, ["click", "#b", "--accept-dialog"], obj={})
     CliRunner().invoke(cli.cli, ["click", "#b"], obj={})
     assert asked[0][1]["accept_dialog"] is True and not asked[1][1].get("accept_dialog")
+
+
+def test_the_name_of_a_screenshot_has_the_session_that_is_in_use(monkeypatch, tmp_path):
+    """The one that `vb session use` has chosen, if no other is named."""
+    from vibatchium.daemon import paths
+    (tmp_path / "active-session").write_text("shop")
+    monkeypatch.setattr(paths, "ACTIVE_SESSION_PATH", tmp_path / "active-session")
+    monkeypatch.setenv("VIBATCHIUM_SESSION", "")
+    asked = []
+    monkeypatch.setattr(cli, "call", lambda cmd, args=None, **k: asked.append(args["path"]) or {"path": args["path"]})
+    CliRunner().invoke(cli.cli, ["screenshot"], obj={})
+    CliRunner().invoke(cli.cli, ["--session", "other", "screenshot"], obj={})
+    assert "-shop-" in asked[0] and "-other-" in asked[1]
 
 
 def test_two_screenshots_in_one_second_have_two_names(monkeypatch):

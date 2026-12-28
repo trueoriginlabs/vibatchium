@@ -17,11 +17,12 @@ DESIGN NOTES, each one paid for:
 * **Engine LADDER, not a single engine.** Reachability is time- and
   IP-dependent: the same DuckDuckGo HTML endpoint that serves 200s in one
   session answers a 202 challenge in the next. So ``ENGINE_ORDER`` is walked
-  until one yields rows that have to do with the query (``match``). The last
-  step is the same page in a throwaway browser: it still answered while the
-  light request was refused (2026-12). Bing used to be last. Over the light
-  request its pages were mostly about something else (18 of 18 ordinary queries
-  on one day), so it is only asked by name.
+  until one yields rows. The last step is the same page in a throwaway browser:
+  it still answered while the light request was refused (2026-12). Bing used to
+  be last. Over the light request its pages were mostly about something else (18
+  of 18 ordinary queries on one day), so it is only asked by name, and its rows
+  are left out if they don't match the query. DuckDuckGo's are always given: 50
+  pages had no junk, and good ones match badly after a typing mistake.
 * **Sessionless by construction.** Unlike ``fetch``, this lane never reuses a
   browser session's cookies — you do not want a logged-in identity attached to
   your search traffic, and a SERP needs no authentication. That makes the verb
@@ -63,10 +64,15 @@ _ENGINE_ENDPOINTS: dict[str, str] = {
     "bing": "https://www.bing.com/search?q={q}",
 }
 
-# Results that match the query less than this are about something else. Bing also
-# fills up with pages that share one word of it.
+# Below this the answer has a hint to look twice.
 MIN_MATCH = 0.34
-_MIN_MATCH_OF = {"bing": 0.6}
+# Below this Bing's results are left out: it fills up with pages that share one word of the query.
+MIN_MATCH_BING = 0.6
+# Of a long question, a result can only have some of the words.
+_ENOUGH_WORDS = 12
+# DuckDuckGo doesn't answer a longer query. Bytes, not characters: 265 Cyrillic ones (490 bytes)
+# worked, 281 (519) didn't.
+MAX_QUERY = 500
 
 # Markers that mean "this response is a wall, not a result page". Checked
 # case-insensitively against the body. Kept deliberately short and specific:
@@ -83,7 +89,7 @@ _WALL_MARKERS: tuple[str, ...] = (
 
 # DuckDuckGo's own box for "No results found for ...". The class, not the words: those come
 # back in the query too.
-_NOTHING_RE = re.compile(r"<\w+\b[^>]*\bclass=[\"'][^\"']*\bno-results\b", re.I)
+_NOTHING_RE = re.compile(r"<\w{1,20}\b[^<>]{0,2000}\bclass=[\"'][^\"'<>]{0,2000}\bno-results\b", re.I)
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
@@ -100,23 +106,26 @@ _WS_RE = re.compile(r"\s+")
 # it; anything longer is malformed and deserves to be skipped.
 _MAX_INNER = 4000
 
-# The lazy bounded repeat every inner-span capture below shares. Spliced in by
-# concatenation rather than an f-string: these patterns are dense with literal
-# regex braces, and doubling each one to satisfy f-string escaping would make
-# them harder to read — and to keep correct — than the bound is to inline.
-_INNER = "(." + "{0," + str(_MAX_INNER) + "}?)"
+def _inner(tag: str) -> str:
+    """What is between the tags, up to the next one of the same kind: these aren't put into each
+    other, and without that many `<a>` that are never closed cost 15 s per MB."""
+    return rf"((?:(?!<{tag}\b).)" + "{0," + str(_MAX_INNER) + "}?)"
 
-_ANCHOR_RE = re.compile(r"<a\b([^>]*)>" + _INNER + r"</a>", re.S | re.I)
-_H2_RE = re.compile(r"<h2\b[^>]*>" + _INNER + r"</h2>", re.S | re.I)
+
+# The same for the attributes of a tag: many `<a class="x" ` without a `>` cost as much.
+_ATTRS = "[^<>]{0,4000}"
+
+_ANCHOR_RE = re.compile(r"<a\b(" + _ATTRS + ")>" + _inner("a") + r"</a>", re.S | re.I)
+_H2_RE = re.compile(r"<h2\b" + _ATTRS + ">" + _inner("h2") + r"</h2>", re.S | re.I)
 _DDG_SNIPPET_RE = re.compile(
-    r"<a\b[^>]*class=[\"']result__snippet[\"'][^>]*>" + _INNER + r"</a>",
+    r"<a\b" + _ATTRS + r"class=[\"']result__snippet[\"']" + _ATTRS + ">" + _inner("a") + r"</a>",
     re.S | re.I)
 _LITE_SNIPPET_RE = re.compile(
-    r"<td\b[^>]*class=[\"']result-snippet[\"'][^>]*>" + _INNER + r"</td>",
+    r"<td\b" + _ATTRS + r"class=[\"']result-snippet[\"']" + _ATTRS + ">" + _inner("td") + r"</td>",
     re.S | re.I)
 _BING_SNIPPET_RE = re.compile(
-    r"<p\b[^>]*class=[\"'][^\"']*b_lineclamp[^\"']*[\"'][^>]*>"
-    + _INNER + r"</p>", re.S | re.I)
+    r"<p\b" + _ATTRS + r"class=[\"'][^\"'<>]{0,2000}b_lineclamp[^\"'<>]{0,2000}[\"']" + _ATTRS + ">"
+    + _inner("p") + r"</p>", re.S | re.I)
 
 #: Hosts that belong to the engines themselves. A result URL still pointing at
 #: one of these is a redirector or an ad shim we failed to unwrap — emitting it
@@ -141,12 +150,14 @@ def engine_url(engine: str, query: str, *, site: str | None = None) -> str:
     if engine not in _ENGINE_ENDPOINTS:
         raise ValueError(
             f"unknown engine {engine!r} — known: {', '.join(ENGINES)}")
+    return _ENGINE_ENDPOINTS[engine].format(q=quote_plus(_whole_query(query, site)))
+
+
+def _whole_query(query: str, site: str | None) -> str:
     q = query.strip()
     if not q:
         raise ValueError("search requires a non-empty query")
-    if site:
-        q = f"site:{site.strip()} {q}"
-    return _ENGINE_ENDPOINTS[engine].format(q=quote_plus(q))
+    return f"site:{site.strip()} {q}" if site else q
 
 
 def looks_walled(status: int | None, body: str) -> str | None:
@@ -415,7 +426,8 @@ def _words(query: str) -> list[str]:
 
 def match(query: str, rows: list[dict]) -> float:
     """How well the results match the query, 0 to 1: the share of its words that a result has in
-    title, snippet or address, on average over the best three. 1 if there is no word to compare."""
+    title, snippet or address, on average over the best three. 1 if there is no word to compare.
+    Of a long question, `_ENOUGH_WORDS` of them are enough."""
     words = _words(query)
     if not words or not rows:
         return 1.0 if rows else 0.0
@@ -425,9 +437,18 @@ def match(query: str, rows: list[dict]) -> float:
         # A short word has to begin one there: `ai` is in half of all addresses.
         found = sum(bool(re.search(rf"(?<![^\W_]){re.escape(w)}", text))
                     if len(w) <= 3 and not _PAIRS_RE.match(w) else w in text for w in words)
-        shares.append(found / len(words))
+        shares.append(min(1.0, found / min(len(words), _ENOUGH_WORDS)))
     best = sorted(shares, reverse=True)[:3]
     return round(sum(best) / len(best), 2)
+
+
+def did_you_mean(body: str) -> str:
+    """What DuckDuckGo has searched for as well, because it takes the query for misspelled. Its
+    results are about that then."""
+    at = body.find('id="did_you_mean"')
+    box = body[at:at + _MAX_INNER].partition("</div>")[0] if at >= 0 else ""
+    link = _ANCHOR_RE.search(box)
+    return _clean(link.group(2))[:MAX_QUERY] if link else ""
 
 
 def says_nothing_found(body: str) -> bool:
@@ -456,8 +477,9 @@ async def run_ladder(fetcher, query: str, *, engine: str | None = "auto",
     ``fetcher`` is an async ``(url) -> (status, body, error)`` callable, so the
     transport stays out of this module: the handler injects curl_cffi, and tests
     inject a dict. ``browse`` is the same for the ``browser`` step. A daemon from
-    before 0.25.0 that goes on after an update loads this file without having one. Policy (what counts as an answer, what order to try, what to
-    record) lives here where it can be tested without a network.
+    before 0.25.0 that goes on after an update loads this file without having one. Policy
+    (what counts as an answer, what order to try, what to record) lives here where it can
+    be tested without a network.
 
     Every rejection is accumulated into ``attempts`` rather than swallowed —
     "DuckDuckGo rate-limited, Bing served this" is the difference between
@@ -465,8 +487,11 @@ async def run_ladder(fetcher, query: str, *, engine: str | None = "auto",
     make that judgement.
     """
     attempts: list[dict] = []
+    ladder = resolve_ladder(engine)
     reason = "all_declined"
-    for eng in resolve_ladder(engine):
+    if ladder[0] in ENGINE_ORDER and len(_whole_query(query, site).encode()) > MAX_QUERY:
+        ladder, reason = [], "query_too_long"
+    for eng in ladder:
         get = browse if eng == "browser" else fetcher
         status, body, error = (await get(engine_url(eng, query, site=site)) if get else
                                (None, "", "not asked: the running vb daemon is older than this step"))
@@ -487,16 +512,23 @@ async def run_ladder(fetcher, query: str, *, engine: str | None = "auto",
                 reason = "no_matches"
                 break
             continue
-        how_well = match(query, rows)
+        meant = did_you_mean(body) if eng in ENGINE_ORDER else ""
+        how_well = max(match(query, rows), match(meant, rows) if meant else 0.0)
         attempts.append({"engine": eng, "status": status, "results": len(rows[:max_results]), "match": how_well})
-        if how_well < _MIN_MATCH_OF.get(eng, MIN_MATCH):
+        if eng == "bing" and how_well < MIN_MATCH_BING:
             attempts[-1]["rejected"] = "the results are about something else"
             reason = "unrelated"
             continue
         rows = rows[:max_results]
-        return {"query": query, "site": site or None, "engine": eng, "ok": True,
-                "count": len(rows), "results": rows, "match": how_well, "attempts": attempts,
-                "reason": None}
+        out = {"query": query, "site": site or None, "engine": eng, "ok": True,
+               "count": len(rows), "results": rows, "match": how_well, "attempts": attempts,
+               "reason": None}
+        if meant:
+            out["did_you_mean"] = meant
+        if how_well < MIN_MATCH:
+            out["hint"] = ("few words of the query are in these results: check that they are about "
+                           "the right thing")
+        return out
 
     # Different outcomes share ok=false, and conflating them sent users to change
     # their proxy when the web simply had no match. Say which happened.
@@ -504,9 +536,13 @@ async def run_ladder(fetcher, query: str, *, engine: str | None = "auto",
         "no_matches": (
             "the engine says that it has no results — this is an empty result set, not a "
             "wall. Broaden the query or drop `--site`."),
+        "query_too_long": (
+            f"DuckDuckGo answers no query of more than {MAX_QUERY} characters (about half as many in "
+            f"Cyrillic or Greek, a third in Chinese or Japanese), so it was not asked. Shorten it"
+            f"{', `site` counts too' if site else ''}."),
         "unrelated": (
-            "the results had nothing to do with the query, so they are left out. Use other "
-            "or fewer words, check the spelling, or try another search tool."),
+            "Bing's results had nothing to do with the query, so they are left out. Leave out "
+            "`--engine bing`, or use other words."),
         "all_declined": (
             "no engine served a result page. Engines rate-limit PER IP, so "
             "route through a different egress (`--proxy`) or retry after a pause "

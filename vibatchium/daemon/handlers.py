@@ -427,7 +427,8 @@ _HEAR_REFUSED_JS = "([el, byKey]) => {" + _HOLDER_JS + """
 
 # Puts the focus on the element, the way Playwright does right before it types, and looks where
 # the keyboard is now. `why`: the reason if a key would go elsewhere. `later`: that can change by
-# itself. `stay`: the keyboard is on a field inside, and Playwright would take it away from there.
+# itself. `stay`: the keyboard is on a field inside, or on the field of the label, and Playwright
+# would take it away from there. `replaced`: the page has put something else in its place.
 _TAKE_FOCUS_JS = "([el, {types, atStart, sends: enter}]) => {" + _REFUSED_JS + _HOLDER_JS + r"""
   const doc = el.ownerDocument, page = n => n === doc.body || n === doc.documentElement;
   // The page chooses these names. They stay in the line that they are put into.
@@ -442,7 +443,7 @@ _TAKE_FOCUS_JS = "([el, {types, atStart, sends: enter}]) => {" + _REFUSED_JS + _
     return {why: name(el) + ' is a part of the editor ' + name(editor) + ', which takes the keys. Target that one'};
   const before = holder(el), had = before === el, frame = /^i?frame$/.test(el.localName);
   // In a closed web component it can't be seen what has the keyboard, only that something has.
-  const stay = had ? frame || types && el.localName.includes('-')
+  let stay = had ? frame || types && el.localName.includes('-')
     : types && !page(el) && within(el, before) && (before.isContentEditable || before.matches('input, textarea, iframe, frame'));
   if (!stay) el.focus();
   const label = el.closest('label');
@@ -451,6 +452,9 @@ _TAKE_FOCUS_JS = "([el, {types, atStart, sends: enter}]) => {" + _REFUSED_JS + _
     label.focus();      // goes on to its field
     has = holder(el);
   }
+  // The focus can have made a field in it, as in an editable table. For `press`, Playwright's focus
+  // moves it only from inside of something that can have it itself, and it waits for the new page.
+  if (has !== el) stay ||= types ? !page(el) : within(el, has) && !page(el) && el.hasAttribute('tabindex');
   if (atStart && !had && has === el && el.localName === 'input') try { has.setSelectionRange(0, 0); } catch (e) {}
   // A field in a frame has the keyboard only if the frame has it.
   let outside = null;
@@ -459,11 +463,14 @@ _TAKE_FOCUS_JS = "([el, {types, atStart, sends: enter}]) => {" + _REFUSED_JS + _
     if (there !== w.frameElement) outside = there || w.parent.document.body;
   }
   const target = ' Target the field itself (`map` lists it)', nobody = !has || page(has);
-  // A key goes to the page if nothing has the keyboard, and the page may listen for it.
-  const ok = !outside && (page(el) ? !types || nobody : nobody ? !types : within(el, has) || label && label.control === has);
+  if (!el.isConnected) return {replaced: true, why: name(el) + ' was replaced when it got the keyboard, and ' + name(has) + ' has it now'};
+  const field = label && label.control || el;
+  const off = field.matches(':disabled') ? ' is disabled' : field.checkVisibility({visibilityProperty: true}) ? '' : ' is hidden';
+  // A key goes to the page if nothing has the keyboard, and the page may listen for it. But one for
+  // a field or a button that isn't ready is not meant for the page.
+  const forPage = !types && !(off && field.matches('button, input, select, textarea'));
+  const ok = !outside && (page(el) ? !types || nobody : nobody ? forPage : within(el, has) || label && label.control === has);
   if (!ok) {
-    const field = label && label.control || el;
-    const off = field.matches(':disabled') ? ' is disabled' : field.checkVisibility({visibilityProperty: true}) ? '' : ' is hidden';
     return {later: !!off,
       why: (page(el) ? "the page itself doesn't have the keyboard" : off ? name(field) + off : name(el) + " can't take the keyboard")
         + ', and ' + name(outside || has) + ' has it.' + target};
@@ -588,7 +595,9 @@ async def _heard_refused(heard) -> list:
     if heard is None:
         return []
     try:
-        return await bounded(heard.evaluate("stop => stop ? stop() : []"), "form", 2)
+        refused = await bounded(heard.evaluate("stop => stop ? stop() : []"), "form", 2)
+        await bounded(heard.dispose(), "form", 2)
+        return refused
     except Exception as exc:  # noqa: BLE001
         log.debug("refused fields: %s", exc)
         return []
@@ -616,6 +625,7 @@ async def _take_focus(loc, target: str, until: _Until, *, types: bool, at_start:
     won't send the form on Enter (``sends``), and `stay`: the keyboard is on a field inside the
     target, and Playwright would take it away."""
     ask = {"types": types, "atStart": at_start, "sends": sends}
+    replaced = None
     while True:
         limit, seen = max(0.2, until.left_ms() / 1000), None
         try:
@@ -628,6 +638,12 @@ async def _take_focus(loc, target: str, until: _Until, *, types: bool, at_start:
         _caller.stop_if_gone(until.what)
         if seen and not seen["why"]:
             return seen
+        if seen and seen.get("replaced") and not replaced:
+            replaced = seen     # the new one may have the same name, and the keyboard
+            continue
+        if replaced:
+            seen = seen or replaced
+            break
         if seen and not seen.get("later") or until.left_ms() <= 0:
             break
         await asyncio.sleep(_ASK_EVERY_S)
@@ -687,9 +703,10 @@ _MAIN_MIN_RATIO = 0.10           # extract --mode main: densest block must be
 _NEARLY_EMPTY = 200
 
 
-def _markdown_response(md: str, sig: dict, max_chars: int, plain: bool = False) -> dict:
+def _markdown_response(md: str, sig: dict, max_chars: int, seen: dict | None = None) -> dict:
     """Shape the shared markdown-verb response — truncation, structure-loss, and
-    the forms hint. Used by both `extract` (default) and `extract --mode main`."""
+    the forms hint. Used by both `extract` (default) and `extract --mode main`.
+    ``seen``: what `_beside_the_visible_text` says."""
     truncated = False
     if max_chars and len(md) > max_chars:
         md = md[:max_chars]
@@ -701,43 +718,70 @@ def _markdown_response(md: str, sig: dict, max_chars: int, plain: bool = False) 
             k: sig[k] for k in ("tables", "table_rows", "table_cells",
                                 "svg", "canvas", "img")
         }
-    if sig.get("forms"):
+    dropped, kept = sig.get("forms", 0), sig.get("forms_kept", 0)
+    if dropped or kept:
         # forms are dropped from markdown (interaction, not prose) — surface a
         # cue to the ref path instead of silently swallowing the page's forms.
-        out["forms"] = sig["forms"]
-        out["forms_hint"] = (
-            f"{sig['forms']} form(s) present but dropped from markdown — run `map` for "
-            f"@eN refs (or `extract_fields` for specific values)."
-        )
-    elif sig.get("forms_kept"):
-        out["forms"] = sig["forms_kept"]
-        out["forms_hint"] = (
-            f"{sig['forms_kept']} form(s) present: their text is in the markdown, their fields and buttons are "
-            f"not — run `map` for @eN refs (or `extract_fields` for specific values).")
+        said = []
+        if dropped:
+            said.append(f"{dropped} form(s) left out of the markdown, with {sig.get('form_chars', 0)} characters of text")
+        if kept:
+            said.append(f"{kept} form(s) whose text is in the markdown, without their fields and buttons")
+        if (seen or {}).get("plain_text"):
+            said = [f"{dropped + kept} form(s) present"]        # the visible text has all of them
+        out["forms"] = dropped + kept
+        out["forms_hint"] = "; ".join(said) + ". Run `map` for @eN refs (or `extract_fields` for specific values)."
     if sig.get("parse_failed"):
         out["parse_failed"] = True
-    if plain:
-        out["plain_text"] = True
+    out.update(seen or {})
     if truncated:
         out["truncated"] = True
     return out
 
 
-async def _or_visible_text(md: str, sig: dict, read) -> tuple[str, bool]:
-    """The Markdown, or the visible text of the page if the Markdown came out nearly empty and there
-    is much more to see, or if the parser failed. And whether it is that. ``read``: gets that text."""
-    if len(md) >= _NEARLY_EMPTY and not sig.get("parse_failed"):
-        return md, False
+async def _beside_the_visible_text(md: str, sig: dict, read) -> tuple[str, dict]:
+    """The Markdown can miss what the page shows. Without any text, or if the parser failed, the
+    visible text comes after it (`plain_text`). A short one stays as it is, because a confirmation
+    is short, and `more_text` says how many characters more the page shows. ``read``: gets that text."""
+    broken = sig.get("parse_failed") or not sig.get("words")
+    if len(md) >= _NEARLY_EMPTY and not broken:
+        return md, {}
     try:
         text = (await read()).strip()
     except Exception as exc:  # noqa: BLE001 — then the Markdown has to do
         if is_crash_error(exc):
             raise
         log.debug("no visible text: %s", exc)
-        return md, False
-    more = len(text) > len(md) if sig.get("parse_failed") else (
-        len(text) - len(md) >= _NEARLY_EMPTY and len(text) >= 3 * len(md))
-    return (text, True) if more else (md, False)
+        return md, {}
+    if broken:
+        return (f"{md}\n\n{text}".strip(), {"plain_text": True}) if text else (md, {})
+    more = len(text) - len(md)
+    return md, {"more_text": more} if more >= _NEARLY_EMPTY and len(text) >= 3 * len(md) else {}
+
+
+async def _markdown(html: str, inside: bool, forms) -> tuple[str, dict]:
+    """The Markdown and its signals. If there is more text in forms than outside of them, ``forms``
+    asks the page what they are, and those that hold the content stay."""
+    from ..extract import extract_with_signals, forms_to_keep
+    md, sig = extract_with_signals(html, inside_content=inside)
+    if sig["form_chars"] <= sig["words"]:
+        return md, sig
+    try:
+        keep = forms_to_keep(sig, await forms())
+    except Exception as exc:  # noqa: BLE001 — then they are left out
+        if is_crash_error(exc):
+            raise
+        log.debug("forms: %s", exc)
+        keep = []
+    return extract_with_signals(html, inside_content=inside, keep_forms=keep) if keep else (md, sig)
+
+
+async def _whole_page(surface, timeout_s: float) -> tuple[str, dict, dict]:
+    from ..dom_js import KEEP_FORMS_PAGE
+    html = await asyncio.wait_for(_read_html(surface), timeout_s)
+    md, sig = await _markdown(html, False, lambda: asyncio.wait_for(surface.evaluate(KEEP_FORMS_PAGE), timeout_s))
+    md, seen = await _beside_the_visible_text(md, sig, lambda: asyncio.wait_for(_read_text(surface), timeout_s))
+    return md, sig, seen
 
 
 # ─── Wave 7.8: housekeeping helpers (used by the `clean` handler) ─────────
@@ -3016,11 +3060,11 @@ def register_all(daemon) -> None:
                        (document-level only — rejects a target/selector).
         `max_chars` caps markdown output (default 40000). structure_loss + a
         forms hint are surfaced on the markdown modes. `plain_text`: the page's
-        visible text instead, because the markdown came out nearly empty.
-        `parse_failed`: the HTML parser gave up on the way.
+        visible text follows the markdown, which had no text or isn't complete.
+        `more_text`: the markdown is short, and the page shows that many characters
+        more. `parse_failed`: the HTML parser gave up on the way.
         """
         import asyncio as _asyncio
-        from ..extract import extract_with_signals
         mode = str(args.get("mode") or "markdown").lower()
         timeout = int(args.get("timeout_ms", 30_000))
         sel = args.get("target") or args.get("selector")
@@ -3061,11 +3105,15 @@ def register_all(daemon) -> None:
             raw_html = picked.get("html")
             ratio = picked.get("ratio") or 0
             fallback = (not raw_html) or ratio < _MAIN_MIN_RATIO
+            seen: dict = {}
+            if not fallback:
+                async def forms():
+                    return picked.get("forms") or []
+                md, sig = await _markdown(raw_html, bool(picked.get("inside")), forms)
+                fallback = not sig["words"]         # a short block is an answer, one without text isn't
             if fallback:
-                raw_html = await _asyncio.wait_for(_read_html(s.target), timeout / 1000)
-            md, sig = extract_with_signals(raw_html or "", inside_content=not fallback and bool(picked.get("inside")))
-            md, plain = await _or_visible_text(md, sig, lambda: _asyncio.wait_for(_read_text(s.target), timeout / 1000))
-            out = _markdown_response(md, sig, int(args.get("max_chars", 40_000)), plain)
+                md, sig, seen = await _whole_page(s.target, timeout / 1000)
+            out = _markdown_response(md, sig, int(args.get("max_chars", 40_000)), seen)
             out["mode"] = "main"
             out["main_content"] = not fallback
             if fallback:
@@ -3075,20 +3123,21 @@ def register_all(daemon) -> None:
 
         # ── default: whole-page / subtree markdown (unchanged behavior) ──────
         if sel:
+            from ..dom_js import KEEP_FORMS_ALL
             loc = _resolve_target(d, sel)
             raw_html = await loc.inner_html(timeout=timeout)
-            inside = await _asyncio.wait_for(loc.evaluate("e => !!e.closest('article, main, section')"), timeout / 1000)
+            # `evaluate_all` runs in our own world, and has an answer if the element is gone by now.
+            inside = await _asyncio.wait_for(loc.evaluate_all(
+                "els => els.length === 1 && !!els[0].closest('article, main, section')"), timeout / 1000)
             url = None
-            read = lambda: loc.inner_text(timeout=timeout)      # noqa: E731
+            md, sig = await _markdown(raw_html, inside, lambda: _asyncio.wait_for(
+                loc.evaluate_all(KEEP_FORMS_ALL), timeout / 1000))
+            md, seen = await _beside_the_visible_text(md, sig, lambda: loc.inner_text(timeout=timeout))
         else:
             s = _need_session(d)
-            raw_html = await _asyncio.wait_for(_read_html(s.target), timeout / 1000)
-            inside = False
             url = s.target.url
-            read = lambda: _asyncio.wait_for(_read_text(s.target), timeout / 1000)      # noqa: E731
-        md, sig = extract_with_signals(raw_html, inside_content=inside)
-        md, plain = await _or_visible_text(md, sig, read)
-        out = _markdown_response(md, sig, int(args.get("max_chars", 40_000)), plain)
+            md, sig, seen = await _whole_page(s.target, timeout / 1000)
+        out = _markdown_response(md, sig, int(args.get("max_chars", 40_000)), seen)
         if url is not None:
             out["url"] = url
             s = _need_session(d)
@@ -3461,12 +3510,12 @@ def register_all(daemon) -> None:
         left = max(200, until.left_ms())
         try:
             delay = int(args.get("delay_ms", 0))
+            if humanize:
+                from ..humanize import humanized_type
+                await humanized_type(entry.session.page, None if seen["stay"] else loc, args["text"], timeout_ms=left)
+                return {"typed": args["target"], "humanized": True}
             if seen["stay"]:
                 await bounded(entry.session.page.keyboard.type(args["text"], delay=delay), "type", left / 1000)
-            elif humanize:
-                from ..humanize import humanized_type
-                await humanized_type(entry.session.page, loc, args["text"], timeout_ms=left)
-                return {"typed": args["target"], "humanized": True}
             else:
                 await loc.press_sequentially(args["text"], delay=delay, timeout=left)
         except (TimeoutError, PlaywrightTimeoutError) as exc:

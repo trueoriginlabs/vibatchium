@@ -376,6 +376,20 @@ def test_no_answer_is_a_daemon_error_in_one_line(tmp_path):
         d.sock.close()
 
 
+@pytest.mark.parametrize("kind", [DaemonError, TimeoutError, OSError])
+def test_scripts_can_catch_the_time_limit_as_before(tmp_path, kind):
+    """In 0.24.0 it was a `TimeoutError`. An error that the daemon answers with isn't one."""
+    silent = _Daemon(tmp_path / "a", lambda line: (line.recv(9999), time.sleep(5)))
+    with pytest.raises(kind, match="no answer from vb in 0.3 s: 'click' may be done"):
+        client.call_on(tmp_path / "a", "click", {"target": "#b"}, timeout=0.3)
+    says_no = _Daemon(tmp_path / "b", lambda line: (line.recv(9999), line.sendall(b'{"id": "1", "ok": false, "error": "x"}\n'), line.close()))
+    with pytest.raises(DaemonError) as err:
+        client.call_on(tmp_path / "b", "click", {"target": "#b"})
+    assert not isinstance(err.value, OSError)
+    silent.sock.close()
+    says_no.sock.close()
+
+
 def test_a_daemon_that_never_answers_is_not_alive(tmp_path):
     from vibatchium import login, sdk
     for name, act in (("a", lambda line: (line.recv(9999), time.sleep(9))), ("b", lambda line: (line.recv(9999), line.close()))):

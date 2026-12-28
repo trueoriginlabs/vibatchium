@@ -22,8 +22,10 @@ class DaemonError(RuntimeError):
     pass
 
 
-class NoAnswer(DaemonError):
-    """The time was up, or the connection was lost: nobody knows whether the daemon lives."""
+class NoAnswer(DaemonError, TimeoutError):
+    """The time was up, or the connection was lost: nobody knows whether the daemon lives. Until
+    0.25.0 the first was a plain `TimeoutError`, which scripts catch. That makes it an `OSError`
+    too: catch this one first."""
 
 
 class Line:

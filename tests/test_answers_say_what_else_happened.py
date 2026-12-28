@@ -488,6 +488,7 @@ def test_a_crash_during_the_first_go_is_no_success(monkeypatch):
             return await d.dispatch({"cmd": "go", "id": "1", "args": {"_session": name, "url": site.url + "/sent"}})
         finally:
             await d.registry.close_all()
+            await d.registry.delete_profile_dir(name)       # it is in the folder of whoever runs this
     out = asyncio.run(go())
     site.close()
     assert out["ok"] is False and "crashed during 'go'" in out["error"], out

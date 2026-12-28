@@ -8,6 +8,7 @@ try the next one" is testable without waiting for an engine to actually wall us.
 from __future__ import annotations
 
 import asyncio
+import os
 import socket
 import time
 import types
@@ -412,7 +413,7 @@ def test_good_results_match_in_many_languages(query, titles, least):
 
 @pytest.mark.parametrize("query", [
     "東京 明日の天気", "Tokyo weather tomorrow", "rust ownership explained", "wetter morgen berlin", "서울 지하철 노선도",
-    "ai agents"])
+    "ai agents", "go air"])
 def test_junk_does_not_match(query):
     rows = _rows("Gmail", "Sign in - Google Accounts", "Winter jackets for women, sale", "Fair prices again")
     assert search.match(query, rows) < search.MIN_MATCH
@@ -426,14 +427,99 @@ def test_only_the_best_three_count_and_the_address_does_too():
     assert search.match("東京", rows[:6]) == 0.33
 
 
-def test_unrelated_results_are_left_out_and_said():
-    page = _fixture("serp_ddg.html")
-    out = _run(search.run_ladder(_fetcher({"": (200, page, None)}), "tokyo weather tomorrow"))
-    assert out["ok"] is False and out["results"] == [] and out["reason"] == "unrelated"
-    assert out["attempts"][0]["match"] < 0.34 and "something else" in out["attempts"][0]["rejected"]
-    assert "nothing to do with the query" in out["hint"]
-    good = _run(search.run_ladder(_fetcher({"": (200, page, None)}), QUERY, max_results=1))
+def test_a_short_word_has_to_begin_a_word():
+    assert search.match("ai", _rows("Winter chairs for the fair", "Maintain", "Said")) == 0
+    assert search.match("ai", _rows("The AI chair")) == 1
+
+
+@pytest.mark.parametrize("engine, page", [("ddg", "serp_ddg.html"), ("ddg-lite", "serp_ddg_lite.html"), ("browser", "serp_ddg.html")])
+def test_results_of_duckduckgo_are_always_given(engine, page):
+    """A query with a typing mistake matches good results badly."""
+    asked = []
+
+    async def get(url):
+        asked.append(url)
+        return 200, _fixture(page), None
+    out = _run(search.run_ladder(get, "tokyo weather tomorrow", engine=engine, browse=get))
+    assert out["ok"] is True and out["count"] == len(out["results"]) >= 5 and out["reason"] is None
+    assert out["match"] < 0.34 and "few words of the query" in out["hint"] and len(asked) == 1
+    assert "rejected" not in out["attempts"][0]
+    good = _run(search.run_ladder(get, QUERY, engine=engine, browse=get, max_results=1))
     assert good["match"] >= 0.7 and good["attempts"][0]["match"] == good["match"] and good["count"] == 1
+    assert "hint" not in good and "did_you_mean" not in good
+
+
+def test_ten_rows_are_judged_although_fewer_are_wanted():
+    """The first one alone would say that they are about something else."""
+    links = "".join(f'<a class="result__a" href="https://x.test/{n}">{t}</a>' for n, t in enumerate(
+        ["Home", *["Rust ownership explained"] * 3]))
+    out = _run(search.run_ladder(_fetcher({"": (200, links, None)}), "rust ownership", max_results=1))
+    assert out["match"] == 1 and [r["title"] for r in out["results"]] == ["Home"]
+
+
+LONG_QUESTION = ("why does my python script that reads a large file line by line and writes every matching line to another file "
+                 "become slower after some minutes although memory stays level and processor load drops while disk activity "
+                 "remains high on linux with ext4 and encryption enabled")
+
+
+def test_a_long_question_needs_only_some_of_its_words():
+    rows = _rows(*["Python script reads large file line by line slower, memory, disk"] * 3)
+    assert search.match(LONG_QUESTION, rows) >= 0.6
+    assert search.match(LONG_QUESTION, _rows("Python download", "Python kindergarten", "Python snake")) < 0.2
+    assert search.match(LONG_QUESTION, _rows(LONG_QUESTION)) == 1
+
+
+@pytest.mark.parametrize("engine, page, meant", [("ddg", "serp_ddg.html", 1), ("ddg-lite", "serp_ddg_lite.html", 1), ("bing", "serp_bing.html", 0)])
+def test_the_corrected_spelling_counts(engine, page, meant):
+    box = """<div id="did_you_mean"> Including results for <a href="/html/?q=x">playwright  <b>stealth</b> detection</a><br>
+Search only for <a href="/html/?q=y">plawrigt stelth detektion</a></div>"""
+    body = _fixture(page).replace("<body", box + "<body", 1)
+    assert "did_you_mean" in body
+    out = _run(search.run_ladder(_fetcher({"": (200, body, None)}), "plawrigt stelth detektion", engine=engine))
+    if not meant:
+        assert out["ok"] is False and out["reason"] == "unrelated"
+        return
+    assert out["did_you_mean"] == QUERY and out["match"] >= 0.7 and "hint" not in out
+    # Only a link in that box: the next one on the page is a result.
+    out = _run(search.run_ladder(_fetcher({"": (200, body.replace(box, '<div id="did_you_mean">x</div>'), None)}), QUERY, engine=engine))
+    assert "did_you_mean" not in out
+
+
+def test_unrelated_results_of_bing_are_left_out_and_said():
+    out = _run(search.run_ladder(_fetcher({"": (200, _fixture("serp_bing.html"), None)}), "tokyo weather tomorrow", engine="bing"))
+    assert out["ok"] is False and out["results"] == [] and out["reason"] == "unrelated"
+    assert "something else" in out["attempts"][0]["rejected"] and "nothing to do with the query" in out["hint"]
+
+
+@pytest.mark.parametrize("engine", ["auto", "ddg", "ddg-lite", "browser"])
+def test_a_query_that_duckduckgo_does_not_answer_is_not_asked(engine):
+    asked = []
+
+    async def get(url):
+        asked.append(url)
+        return 200, _fixture("serp_ddg_lite.html" if "lite." in url else "serp_ddg.html"), None
+    for query, site in (("x" * 501, None), ("x" * 490, "example.test"), ("я" * 251, None), ("京" * 167, None)):
+        out = _run(search.run_ladder(get, query, engine=engine, site=site, browse=get))
+        assert out["ok"] is False and out["reason"] == "query_too_long" and "500 characters" in out["hint"]
+        assert out["results"] == [] and out["attempts"] == [] and "proxy" not in out["hint"]
+    assert asked == []
+    for query in (" " + "x" * 500 + " ", "я" * 250):
+        assert _run(search.run_ladder(get, query, engine=engine, browse=get))["ok"] is True
+    asked.clear()
+    assert _run(search.run_ladder(get, "x" * 501, engine="bing"))["reason"] != "query_too_long" and asked
+
+
+@pytest.mark.parametrize("engine", ["ddg", "ddg-lite", "bing"])
+@pytest.mark.parametrize("junk", ["<div class=x ", "<div class='x ", '<a class="x" ', "<a class='", '<h2 class="x" ', "<td class='x' ", "<p class='x' ",
+                                  '<div id="did_you_mean">', "<" * 20, "<a>", "<td class='result-snippet'>", "<h2>"])
+def test_a_broken_page_does_not_block_the_daemon(engine, junk):
+    body = junk * (260_000 // len(junk))
+    t0 = time.monotonic()
+    search.parse(engine, body, 10)
+    search.says_nothing_found(body)
+    if hasattr(search, "did_you_mean"):
+        search.did_you_mean(body)
+    assert time.monotonic() - t0 < 2
 
 
 def test_bing_is_asked_by_name_only_and_has_to_match_better():
@@ -446,20 +532,34 @@ def test_bing_is_asked_by_name_only_and_has_to_match_better():
 
 # ─── the exit code ───────────────────────────────────────────────────────
 @pytest.mark.parametrize("flags", [[], ["--urls"], ["--json"]])
-@pytest.mark.parametrize("reason", ["all_declined", "unrelated", "no_matches", None])
+@pytest.mark.parametrize("reason", ["all_declined", "unrelated", "query_too_long", "no_matches", None])
 def test_the_exit_code_says_whether_there_is_an_answer(monkeypatch, flags, reason):
     from click.testing import CliRunner
 
     from vibatchium import cli
     rows = [] if reason else [{"rank": 1, "title": "T", "url": "https://x.test/", "snippet": ""}]
     answer = {"ok": not reason, "results": rows, "reason": reason, "engine": None if reason else "ddg",
-              "attempts": [{"engine": "ddg", "rejected": "http 202"}], "hint": "wait"}
+              "attempts": [{"engine": "ddg", "rejected": "http 202"}], **({"hint": "wait"} if reason else {})}
     monkeypatch.setattr(cli, "call", lambda *a, **k: answer)
     top = [f for f in flags if f == "--json"]
     out = CliRunner().invoke(cli.cli, [*top, "search", "x", *[f for f in flags if f not in top]], obj={})
-    assert out.exit_code == (1 if reason else 0)
+    assert out.exit_code == (0 if reason in (None, "no_matches") else 1)
     if "--urls" in flags:
         assert out.stdout == ("" if reason else "https://x.test/\n") and ("wait" in out.stderr) == bool(reason)
+
+
+@pytest.mark.parametrize("flags", [[], ["--urls"], ["--json"]])
+def test_a_hint_beside_results_goes_to_stderr(monkeypatch, flags):
+    from click.testing import CliRunner
+
+    from vibatchium import cli
+    answer = {"ok": True, "results": [{"rank": 1, "title": "T", "url": "https://x.test/", "snippet": ""}], "reason": None,
+              "engine": "ddg", "attempts": [], "match": 0.1, "hint": "check them"}
+    monkeypatch.setattr(cli, "call", lambda *a, **k: answer)
+    top = [f for f in flags if f == "--json"]
+    out = CliRunner().invoke(cli.cli, [*top, "search", "x", *[f for f in flags if f not in top]], obj={})
+    assert out.exit_code == 0 and out.stderr == ("" if top else "vb: check them\n")
+    assert ("check them" in out.stdout) is bool(top)
 
 
 # ─── the browser step ────────────────────────────────────────────────────
@@ -508,9 +608,17 @@ def searching(monkeypatch):
 
 
 def _no_trace(d):
+    """Another daemon may have an `_ex-*` of its own in that folder."""
     from vibatchium.daemon.registry import PROFILES_DIR
     assert d.registry.count_ephemeral() == 0
-    assert not [p for p in PROFILES_DIR.glob("_ex-*")]
+    assert not [p for p in PROFILES_DIR.glob(f"_ex-{os.getpid()}-*")]
+
+
+@pytest.fixture(autouse=True, scope="module")
+def nothing_left_in_the_profile_folder():
+    from vibatchium.daemon.registry import PROFILES_DIR
+    yield
+    assert not [p.name for p in PROFILES_DIR.glob(f"_ex-{os.getpid()}-*")]
 
 
 def test_the_browser_answers_when_the_light_request_is_refused(searching):
@@ -596,5 +704,47 @@ def test_no_browser_with_a_proxy_or_for_a_caller_that_left(searching, monkeypatc
         with caller.on(here):
             await ask()
         assert len(started) == 1 and site.count("/serp") == 0        # that one was our own
+    searching(steps)
+    here.close()
+
+
+def test_the_browser_step_ignores_a_proxy_of_the_environment(searching, monkeypatch):
+    """The answer says `proxied: false`."""
+    from .local_site import Site
+    proxy = Site({})        # takes any request, and notes it
+    for name in ("XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "GNOME_DESKTOP_SESSION_ID", "KDE_FULL_SESSION", "NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.setenv(name, proxy.url)
+
+    async def steps(ask, d, site):
+        # Chrome doesn't use a proxy for this machine, so another name.
+        monkeypatch.setitem(search._ENGINE_ENDPOINTS, "browser", "http://search.invalid/?q={q}")
+        out = (await ask(engine="browser", timeout_ms=15_000))["result"]
+        assert out["proxied"] is False and not [h for h in proxy.hits if "search.invalid" in h], proxy.hits
+        # And it is only this session: no client can ask for that, and an `explore` is as before.
+        await d.dispatch({"cmd": "explore", "id": "1", "args": {"url": "http://page.invalid/", "screenshot": "never", "skip_verify": True}})
+        assert [h for h in proxy.hits if "page.invalid" in h]
+    searching(steps)
+    proxy.close()
+
+
+def test_a_caller_that_left_starts_no_page(searching):
+    """It goes while the browser starts: `one_shot` waits, and looks again before the page."""
+    from vibatchium.daemon import caller
+    here, there = socket.socketpair()
+
+    async def steps(ask, d, site):
+        start = d._handlers["start"]
+
+        async def leaves(daemon, args):
+            out = await start(daemon, args)
+            there.close()
+            return out
+        d._handlers["start"] = leaves
+        with caller.on(here):
+            assert "caller had gone" in (await ask())["result"]["attempts"][-1]["rejected"]
+        assert site.count("/serp") == 0
+        _no_trace(d)
     searching(steps)
     here.close()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 import os
 import re
@@ -27,6 +28,9 @@ log = logging.getLogger("vibatchium.browser")
 
 # How long the requests of a tab are watched after its last input.
 WATCH_FOR_S = 60.0
+# A Chrome that starts while this is set ignores the proxy of the daemon's environment or of the
+# desktop. Not an argument of `start`, so that no client can set it.
+GO_DIRECT: contextvars.ContextVar[bool] = contextvars.ContextVar("go_direct", default=False)
 
 _driver_guard.install()
 
@@ -705,6 +709,8 @@ async def launch_session(profile_dir: Path, headless: bool = False,
                     if executable_path else await coherent_headless_ua(pw))
         if clean_ua:
             extra_args = list(extra_args) + [f"--user-agent={clean_ua}"]
+    if GO_DIRECT.get():
+        extra_args = [*extra_args, "--no-proxy-server"]
     # Wave 6.2a: WebRTC leak guard when a proxy is configured.
     if proxy:
         from ..proxy import webrtc_leak_guard_args
