@@ -2416,34 +2416,35 @@ def register_all(daemon) -> None:
                 _lease_gate()
                 return await _pinned_body()
 
-        # OFF-BUDGET LANE (0.7.0): no pinned session → mint a transient,
-        # uniquely-named ephemeral session so one-shot exploration never
-        # competes with persistent/production sessions for a slot and never
-        # leaves state on `default`.
-        minted = d.registry.mint_ephemeral_name()
-        tok = current_session_ctx.set(minted)
-        try:
-            # EXPLICIT ephemeral start — `go`'s auto-start passes NO ephemeral
-            # flag, so it would create a PERSISTENT, on-budget, never-deleted
-            # session. Wrap the cap-check→insert in mutate_lock: explore is
-            # UNLOCKED and calls start() in-process (bypassing dispatch's
-            # mutate_lock), so without this N concurrent no-pin explores would
-            # all pass the ephemeral cap check and overshoot VIBATCHIUM_MAX_EPHEMERAL.
-            queued_ms = await _start_explore_session(d)
+        # OFF-BUDGET LANE (0.7.0): no pinned session → a one-shot one.
+        async with _one_shot(d, get_explore_queue_s()) as queued_ms:
             out = await _run_body()
             out["lane"] = "ephemeral"
             if queued_ms:
                 out["queued_ms"] = queued_ms
-            # The minted session is unaddressable after this call (the contextvar
-            # resets on return and the `_ex-` name is rejected by validate_name),
-            # so keep_open is meaningless here — ALWAYS reclaim the off-budget
-            # slot + profile, or a keep_open=True caller would leak the lane.
+        # The minted session is unaddressable after this call (the `_ex-` name is
+        # rejected by validate_name), so keep_open is meaningless here: it is
+        # always closed, or a keep_open=True caller would leak the lane.
+        out["closed"] = True
+        if keep_open:
+            out["keep_open_ignored"] = True
+        out["elapsed_ms"] = int((_time.time() - t0) * 1000)
+        return out
+
+    @contextlib.asynccontextmanager
+    async def _one_shot(d, wait_s: float):
+        """A throwaway browser session, for `explore` and the browser step of `search`: what runs
+        in here has it as its session, and it is gone afterwards, whatever happens. Yields the ms
+        spent waiting for a place.
+
+        A transient, uniquely-named ephemeral session never competes with
+        persistent/production sessions for a slot and never leaves state on
+        `default`."""
+        minted = d.registry.mint_ephemeral_name()
+        tok = current_session_ctx.set(minted)
+        try:
+            yield await _start_one_shot(d, wait_s)
             await d.registry.close(minted)
-            out["closed"] = True
-            if keep_open:
-                out["keep_open_ignored"] = True
-            out["elapsed_ms"] = int((_time.time() - t0) * 1000)
-            return out
         finally:
             # Free the slot + profile even if start/go/text raised mid-flight.
             if d.registry.has(minted):
@@ -2465,12 +2466,14 @@ def register_all(daemon) -> None:
                     pass
             current_session_ctx.reset(tok)
 
-    async def _start_explore_session(d) -> int:
-        """Start the minted explore session, waiting for a slot when the lane
-        is full. A burst of parallel explores is normal agent behaviour, and a
-        refusal drops that work, so it queues instead. Returns ms spent waiting.
+    daemon.one_shot = lambda wait_s: _one_shot(daemon, wait_s)
+
+    async def _start_one_shot(d, wait_s: float) -> int:
+        """Start the minted session, waiting for a slot when the lane is full. A
+        burst of parallel explores is normal agent behaviour, and a refusal drops
+        that work, so it queues instead. Returns ms spent waiting.
         """
-        deadline = time.monotonic() + get_explore_queue_s()
+        deadline = time.monotonic() + wait_s
         cap = get_max_ephemeral()
         waited = 0.0
         while True:
@@ -2481,6 +2484,12 @@ def register_all(daemon) -> None:
                 await asyncio.sleep(0.25)
                 waited += 0.25
             try:
+                # EXPLICIT ephemeral start — `go`'s auto-start passes NO ephemeral
+                # flag, so it would create a PERSISTENT, on-budget, never-deleted
+                # session. Wrap the cap-check→insert in mutate_lock: the callers are
+                # UNLOCKED and call start() in-process (bypassing dispatch's
+                # mutate_lock), so without this N concurrent ones would all pass the
+                # cap check and overshoot VIBATCHIUM_MAX_EPHEMERAL.
                 async with d.registry.mutate_lock:
                     await d._handlers["start"](d, {"ephemeral": True,
                                                    "headless": resolve_headless({})})

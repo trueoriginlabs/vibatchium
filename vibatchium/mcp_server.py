@@ -597,22 +597,20 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "fetch", None),
     ("search",
      "Search the web through the Chrome-fingerprinted curl_cffi lane — NO "
-     "browser, NO session, NO API key. The discovery half of a research loop: "
-     "`search` finds URLs, `fetch`/`explore` read them. Engines are tried as a "
-     "LADDER (ddg → ddg-lite → bing) until one answers, because reachability "
-     "moves around — an endpoint that serves results now may rate-limit (HTTP "
-     "202) on the next call. The `attempts` array records every engine that "
-     "declined and why, so a thin result set is never mistaken for a thin web; "
-     "ok=false means all engines declined, NOT that the web has nothing. "
-     "Returns [{rank, title, url, snippet}]. Never reuses a session's cookies "
-     "(a SERP needs no login, and attaching one deanonymises the request). "
+     "session, NO API key. The discovery half of a research loop: `search` "
+     "finds URLs, `fetch`/`explore` read them. Engines are tried in order "
+     "(ddg → ddg-lite → browser, a throwaway one) until one answers; `attempts` "
+     "says why the others didn't. ok=false: `reason` is all_declined (walls or "
+     "rate limits, NOT an empty web), unrelated (the results had nothing to do "
+     "with the query) or no_matches. Returns [{rank, title, url, snippet}] and "
+     "`match`, how well they fit (0 to 1). Never reuses a session's cookies. "
      "Needs `pip install vibatchium[fetch]`; gated behind the `search` cap "
      "(off by default). No date filter is exposed on purpose — DuckDuckGo's "
      "mislabels article dates badly enough to corrupt a timeline; confirm "
      "dates by opening the page.",
      {"type": "object", "properties": {
          "query": _str("Search query — required."),
-         "engine": {"type": "string", "enum": ["auto", "ddg", "ddg-lite", "bing"],
+         "engine": {"type": "string", "enum": ["auto", "ddg", "ddg-lite", "browser", "bing"],
                     "default": "auto",
                     "description": "Pin one engine, or 'auto' to walk the ladder."},
          "max_results": _int("Results to return.", 10),

@@ -8,6 +8,9 @@ try the next one" is testable without waiting for an engine to actually wall us.
 from __future__ import annotations
 
 import asyncio
+import socket
+import time
+import types
 from pathlib import Path
 
 import pytest
@@ -208,6 +211,9 @@ def test_resolve_ladder_rejects_unknown():
         search.resolve_ladder("google")
 
 
+QUERY = "playwright stealth detection"       # of the saved pages
+
+
 def _fetcher(responses: dict[str, tuple]):
     """Build an async fetcher that answers by engine-host substring."""
     async def get(url):
@@ -225,23 +231,22 @@ def _run(coro):
 def test_ladder_stops_at_the_first_engine_that_answers():
     out = _run(search.run_ladder(
         _fetcher({"duckduckgo.com/html": (200, _fixture("serp_ddg.html"), None)}),
-        "q", max_results=3))
+        QUERY, max_results=3))
     assert out["ok"] is True
     assert out["engine"] == "ddg"
     assert out["count"] == 3
     assert [a["engine"] for a in out["attempts"]] == ["ddg"]
 
 
-def test_ladder_advances_past_a_rate_limited_engine():
+def test_ladder_advances_past_a_rate_limited_engine_to_the_browser():
     out = _run(search.run_ladder(
         _fetcher({
             "html.duckduckgo.com": (202, "<html>challenge</html>", None),
             "lite.duckduckgo.com": (429, "", None),
-            "bing.com": (200, _fixture("serp_bing.html"), None),
-        }), "q", max_results=3))
-    assert out["ok"] is True and out["engine"] == "bing"
+        }), QUERY, max_results=3, browse=_fetcher({"html.duckduckgo.com": (200, _fixture("serp_ddg.html"), None)})))
+    assert out["ok"] is True and out["engine"] == "browser"
     assert [(a["engine"], a.get("rejected")) for a in out["attempts"]] == [
-        ("ddg", "http 202"), ("ddg-lite", "http 429"), ("bing", None)]
+        ("ddg", "http 202"), ("ddg-lite", "http 429"), ("browser", None)]
 
 
 def test_ladder_advances_past_a_transport_failure():
@@ -249,7 +254,7 @@ def test_ladder_advances_past_a_transport_failure():
         _fetcher({
             "html.duckduckgo.com": (None, "", "transport: connection reset"),
             "lite.duckduckgo.com": (200, _fixture("serp_ddg_lite.html"), None),
-        }), "q", max_results=2))
+        }), QUERY, max_results=2))
     assert out["engine"] == "ddg-lite"
     assert out["attempts"][0]["rejected"] == "transport: connection reset"
 
@@ -259,7 +264,7 @@ def test_ladder_advances_when_a_200_parses_to_nothing():
         _fetcher({
             "html.duckduckgo.com": (200, "<html><body>nothing here</body></html>", None),
             "lite.duckduckgo.com": (200, _fixture("serp_ddg_lite.html"), None),
-        }), "q", max_results=2))
+        }), QUERY, max_results=2))
     assert out["engine"] == "ddg-lite"
     assert out["attempts"][0]["rejected"] == "no results parsed"
 
@@ -291,7 +296,7 @@ def test_ladder_threads_the_site_operator_through():
         seen.append(url)
         return 200, _fixture("serp_ddg.html"), None
 
-    out = _run(search.run_ladder(get, "cdp leak", site="github.com", max_results=1))
+    out = _run(search.run_ladder(get, QUERY, site="github.com", max_results=1))
     assert out["site"] == "github.com"
     assert "site%3Agithub.com" in seen[0]
 
@@ -315,7 +320,7 @@ def test_marker_in_the_QUERY_does_not_reject_a_page_full_of_results():
     assert search.marker_wall(body) is not None             # marker IS present
     out = _run(search.run_ladder(
         _fetcher({"duckduckgo.com/html": (200, body, None)}),
-        "verify you are human", max_results=5))
+        "verify you are human playwright stealth detection", max_results=5))
     assert out["ok"] is True and out["count"] == 5
 
 
@@ -327,12 +332,29 @@ def test_marker_still_rejects_a_challenge_page_that_yields_nothing():
     assert out["reason"] == "all_declined"
 
 
-def test_empty_result_set_is_reported_as_no_matches_not_a_wall():
-    out = _run(search.run_ladder(
-        _fetcher({"": (200, "<html><body>nothing at all</body></html>", None)}), "q"))
-    assert out["ok"] is False
-    assert out["reason"] == "no_matches"
-    assert "not a wall" in out["hint"]
+NOTHING = """<div class="no-results__container result__title"><span class='no-results'><h1>No results found for
+<strong>x</strong></h1></span></div>"""
+
+
+def test_no_matches_only_if_the_page_says_so():
+    asked = []
+
+    async def get(url):
+        asked.append(url)
+        return 200, NOTHING, None
+    out = _run(search.run_ladder(get, QUERY))
+    assert out["ok"] is False and out["reason"] == "no_matches" and "not a wall" in out["hint"]
+    assert len(asked) == 1          # the other steps ask the same index
+    # A page that vb can't read is not "nothing found", nor is one that repeats the words of the query.
+    for page in ("<html><body>nothing at all</body></html>", "<p>class=no-results: No results found</p>"):
+        out = _run(search.run_ladder(_fetcher({"": (200, page, None)}), QUERY))
+        assert out["reason"] == "all_declined", page
+
+
+def test_bings_challenge_is_a_wall():
+    page = "<html><h1>One last step</h1>Please solve the challenge below to continue</html>"
+    out = _run(search.run_ladder(_fetcher({"": (200, page, None)}), QUERY, engine="bing"))
+    assert "challenge marker" in out["attempts"][0]["rejected"]
 
 
 @pytest.mark.parametrize("href", [
@@ -362,3 +384,217 @@ def test_unbalanced_anchors_do_not_blow_up_parse_time():
     t0 = time.monotonic()
     search.parse("ddg", body, 10)
     assert time.monotonic() - t0 < 2.0
+
+
+# ─── results that have nothing to do with the query ──────────────────────
+def _rows(*titles):
+    return [{"title": t, "url": f"https://x.test/{n}", "snippet": ""} for n, t in enumerate(titles)]
+
+
+@pytest.mark.parametrize("query, titles, least", [
+    ("rust ownership explained", ["What is Ownership? The Rust Book", "Rust borrowing, an explanation", "Rust: explaining ownership"], 0.6),
+    ("best hiking boots for wide feet", ["Best Hiking Boot for a Wide Foot 2026", "Wide feet: hiking boots"], 0.7),
+    ("wetter morgen berlin", ["Das Wetter in Berlin morgen", "Wetterbericht Berlin"], 0.7),
+    ("Straße nach Köln", ["Die Strasse nach Koeln und Köln"], 1),
+    ("recette crêpes légères", ["Crêpe légère : la recette facile"], 1),
+    ("рецепт борщу з пампушками", ["Рецепт Борщ с пампушками", "Борщ с пампушками"], 0.5),
+    ("καιρός Αθήνα αύριο", ["Ο ΚΑΙΡΟΣ ΣΤΗΝ ΑΘΗΝΑ ΑΥΡΙΟ"], 1),
+    ("東京 明日の天気", ["東京の天気予報(1時間・今日明日・週間)", "東京都の天気 - 日本気象協会"], 0.5),
+    ("北京明天天气", ["北京天气预报 明天"], 0.6),
+    ("서울 지하철 노선도", ["서울 지하철 노선도 | 1~9호선"], 1),
+    ("วิธีทำต้มยำกุ้ง", ["สูตร ต้มยำกุ้งน้ำข้น พร้อมวิธีทำ"], 0.8),
+    ("أخبار اليوم", ["أَخبار اليَوم العاجلة"], 1),
+    ("हिन्दी समाचार आज", ["आज का हिन्दी समाचार"], 1),
+    ("the who", ["The Who"], 1), ("site:x.test -y", ["Anything"], 1)])
+def test_good_results_match_in_many_languages(query, titles, least):
+    assert search.match(query, _rows(*titles)) >= least
+
+
+@pytest.mark.parametrize("query", [
+    "東京 明日の天気", "Tokyo weather tomorrow", "rust ownership explained", "wetter morgen berlin", "서울 지하철 노선도",
+    "ai agents"])
+def test_junk_does_not_match(query):
+    rows = _rows("Gmail", "Sign in - Google Accounts", "Winter jackets for women, sale", "Fair prices again")
+    assert search.match(query, rows) < search.MIN_MATCH
+    assert search.match(query, []) == 0
+
+
+def test_only_the_best_three_count_and_the_address_does_too():
+    rows = [*_rows("a", "b", "c", "d"), *[{"title": "", "snippet": "", "url": u} for u in (
+        "https://x.test/rust-ownership", "https://x.test/%E6%9D%B1%E4%BA%AC", "https://x.test/?q=rust+ownership")]]
+    assert search.match("rust ownership", rows) == 0.67
+    assert search.match("東京", rows[:6]) == 0.33
+
+
+def test_unrelated_results_are_left_out_and_said():
+    page = _fixture("serp_ddg.html")
+    out = _run(search.run_ladder(_fetcher({"": (200, page, None)}), "tokyo weather tomorrow"))
+    assert out["ok"] is False and out["results"] == [] and out["reason"] == "unrelated"
+    assert out["attempts"][0]["match"] < 0.34 and "something else" in out["attempts"][0]["rejected"]
+    assert "nothing to do with the query" in out["hint"]
+    good = _run(search.run_ladder(_fetcher({"": (200, page, None)}), QUERY, max_results=1))
+    assert good["match"] >= 0.7 and good["attempts"][0]["match"] == good["match"] and good["count"] == 1
+
+
+def test_bing_is_asked_by_name_only_and_has_to_match_better():
+    assert "bing" not in search.resolve_ladder("auto") and search.resolve_ladder("bing") == ["bing"]
+    get = _fetcher({"": (200, _fixture("serp_bing.html"), None)})
+    assert _run(search.run_ladder(get, QUERY, engine="bing"))["ok"] is True
+    half = _run(search.run_ladder(get, "playwright kindergarten", engine="bing"))
+    assert 0.34 < half["attempts"][0]["match"] < 0.6 and half["reason"] == "unrelated"
+
+
+# ─── the exit code ───────────────────────────────────────────────────────
+@pytest.mark.parametrize("flags", [[], ["--urls"], ["--json"]])
+@pytest.mark.parametrize("reason", ["all_declined", "unrelated", "no_matches", None])
+def test_the_exit_code_says_whether_there_is_an_answer(monkeypatch, flags, reason):
+    from click.testing import CliRunner
+
+    from vibatchium import cli
+    rows = [] if reason else [{"rank": 1, "title": "T", "url": "https://x.test/", "snippet": ""}]
+    answer = {"ok": not reason, "results": rows, "reason": reason, "engine": None if reason else "ddg",
+              "attempts": [{"engine": "ddg", "rejected": "http 202"}], "hint": "wait"}
+    monkeypatch.setattr(cli, "call", lambda *a, **k: answer)
+    top = [f for f in flags if f == "--json"]
+    out = CliRunner().invoke(cli.cli, [*top, "search", "x", *[f for f in flags if f not in top]], obj={})
+    assert out.exit_code == (1 if reason else 0)
+    if "--urls" in flags:
+        assert out.stdout == ("" if reason else "https://x.test/\n") and ("wait" in out.stderr) == bool(reason)
+
+
+# ─── the browser step ────────────────────────────────────────────────────
+@pytest.fixture
+def searching(monkeypatch):
+    """`searching(steps)` runs `steps(ask, daemon, site)` with a daemon whose light requests are refused.
+    The search page is a local one."""
+    from vibatchium import fetch
+    from vibatchium.daemon.server import Daemon
+
+    from .local_site import Site
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    site = Site({"/serp": _fixture("serp_ddg.html")})
+    for engine in search.ENGINE_ORDER:
+        monkeypatch.setitem(search._ENGINE_ENDPOINTS, engine, site.url + "/serp?q={q}")
+
+    class Refused:
+        def __init__(self, **_):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def get(self, url, **_):
+            return types.SimpleNamespace(status_code=202, content=b"")
+    monkeypatch.setattr(fetch, "load_curl_cffi", lambda _: types.SimpleNamespace(AsyncSession=Refused))
+    monkeypatch.setattr(fetch, "pick_impersonate", lambda *_: "chrome")
+
+    def run(steps):
+        async def go():
+            d = Daemon()
+
+            async def ask(**args):
+                return await asyncio.wait_for(
+                    d.dispatch({"cmd": "search", "id": "1", "args": {"query": QUERY, **args}}), 60)
+            try:
+                await steps(ask, d, site)
+            finally:
+                await d.registry.close_all()
+        asyncio.run(go())
+    yield run
+    site.close()
+
+
+def _no_trace(d):
+    from vibatchium.daemon.registry import PROFILES_DIR
+    assert d.registry.count_ephemeral() == 0
+    assert not [p for p in PROFILES_DIR.glob("_ex-*")]
+
+
+def test_the_browser_answers_when_the_light_request_is_refused(searching):
+    async def steps(ask, d, site):
+        out = (await ask(max_results=3))["result"]
+        assert out["ok"] is True and out["engine"] == out["via"] == "browser" and out["count"] == 3, out
+        assert [a["engine"] for a in out["attempts"]] == ["ddg", "ddg-lite", "browser"]
+        assert out["results"][0]["url"].startswith("https://") and site.count("/serp") == 1
+        _no_trace(d)
+        only = (await ask(engine="browser"))["result"]
+        assert only["ok"] is True and len(only["attempts"]) == 1
+    searching(steps)
+
+
+def test_a_search_gives_up_waiting_for_a_place(searching, monkeypatch):
+    from vibatchium.daemon import handlers_extra
+    assert handlers_extra.SEARCH_QUEUE_S == 20
+    monkeypatch.setattr(handlers_extra, "SEARCH_QUEUE_S", 1.0)
+    monkeypatch.setenv("VIBATCHIUM_MAX_EPHEMERAL", "1")
+
+    async def steps(ask, d, site):
+        async with d.one_shot(0):                       # an explore has the only place
+            t0 = time.monotonic()
+            out = (await ask())["result"]
+            assert 0.9 < time.monotonic() - t0 < 4
+            assert out["ok"] is False and "MAX_EPHEMERAL" in out["attempts"][-1]["rejected"]
+            assert d.registry.count_ephemeral() == 1 and site.count("/serp") == 0
+            waits = asyncio.ensure_future(ask())
+            await asyncio.sleep(0.3)
+        assert (await waits)["result"]["ok"] is True        # the place was free in time
+        _no_trace(d)
+    searching(steps)
+
+
+def test_an_error_frees_the_place(searching, monkeypatch):
+    monkeypatch.setenv("VIBATCHIUM_MAX_EPHEMERAL", "1")
+
+    async def steps(ask, d, site):
+        monkeypatch.setitem(search._ENGINE_ENDPOINTS, "browser", "http://127.0.0.1:9/{q}")
+        out = (await ask())["result"]
+        assert "browser: " in out["attempts"][-1]["rejected"] and "\n" not in out["attempts"][-1]["rejected"]
+        _no_trace(d)
+        monkeypatch.setitem(search._ENGINE_ENDPOINTS, "browser", site.url + "/serp?ms=5000&q={q}")
+        out = (await ask(timeout_ms=1500))["result"]
+        assert "browser: " in out["attempts"][-1]["rejected"] and out["reason"] == "all_declined"
+        _no_trace(d)
+        start = d._handlers["start"]
+
+        async def broken(*_):
+            raise RuntimeError("no Chrome here")
+        d._handlers["start"] = broken
+        assert "no Chrome here" in (await ask())["result"]["attempts"][-1]["rejected"]
+        _no_trace(d)
+        d._handlers["start"] = start
+        monkeypatch.setitem(search._ENGINE_ENDPOINTS, "browser", site.url + "/serp?q={q}")
+        assert (await ask())["result"]["ok"] is True
+    searching(steps)
+
+
+def test_no_browser_with_a_proxy_or_for_a_caller_that_left(searching, monkeypatch):
+    from vibatchium.daemon import caller, handlers_extra
+    monkeypatch.setenv("VIBATCHIUM_MAX_EPHEMERAL", "1")
+    here, there = socket.socketpair()
+
+    async def steps(ask, d, site):
+        started, start = [], d._handlers["start"]
+
+        async def counted(daemon, args):
+            started.append(args)
+            return await start(daemon, args)
+        d._handlers["start"] = counted
+        out = (await ask(proxy="http://127.0.0.1:9", allow_internal=True))["result"]
+        assert "--proxy" in out["attempts"][-1]["rejected"] and out["proxied"] is True
+        monkeypatch.setattr(handlers_extra, "SEARCH_QUEUE_S", 8.0)
+        async with d.one_shot(0):
+            with caller.on(here):
+                waits = asyncio.ensure_future(ask())        # it leaves while it waits for a place
+                await asyncio.sleep(0.5)
+                there.close()
+                t0 = time.monotonic()
+                assert "caller had gone" in (await waits)["result"]["attempts"][-1]["rejected"]
+                assert time.monotonic() - t0 < 2
+        with caller.on(here):
+            await ask()
+        assert len(started) == 1 and site.count("/serp") == 0        # that one was our own
+    searching(steps)
+    here.close()

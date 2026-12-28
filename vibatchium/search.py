@@ -16,10 +16,12 @@ DESIGN NOTES, each one paid for:
 
 * **Engine LADDER, not a single engine.** Reachability is time- and
   IP-dependent: the same DuckDuckGo HTML endpoint that serves 200s in one
-  session answers a 202 challenge in the next, and Bing has been both the
-  fallback that worked and the one that captcha'd. A single hard-coded engine
-  is a coin flip, so ``parse``/``ENGINE_ORDER`` are built to be walked in order
-  until one yields rows.
+  session answers a 202 challenge in the next. So ``ENGINE_ORDER`` is walked
+  until one yields rows that have to do with the query (``match``). The last
+  step is the same page in a throwaway browser: it still answered while the
+  light request was refused (2026-12). Bing used to be last. Over the light
+  request its pages were mostly about something else (18 of 18 ordinary queries
+  on one day), so it is only asked by name.
 * **Sessionless by construction.** Unlike ``fetch``, this lane never reuses a
   browser session's cookies — you do not want a logged-in identity attached to
   your search traffic, and a SERP needs no authentication. That makes the verb
@@ -40,23 +42,31 @@ from __future__ import annotations
 import base64
 import binascii
 import re
+import unicodedata
 from html import unescape
-from urllib.parse import parse_qs, quote_plus, urlsplit
+from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
 
 # ─── engines ─────────────────────────────────────────────────────────────
 #
 # Ordered cheapest/most-parseable first. `ddg` carries the richest snippets;
 # `ddg-lite` is the same index behind a much smaller table-based page (a useful
-# second try, since the two endpoints rate-limit independently); `bing` is a
-# different index entirely, which is the point of having it last — when DDG is
-# challenging every request, another provider is the only thing that helps.
-ENGINE_ORDER: tuple[str, ...] = ("ddg", "ddg-lite", "bing")
+# second try, since the two endpoints rate-limit independently); `browser` is
+# the page of `ddg` in a throwaway browser session, which costs a Chrome start.
+ENGINE_ORDER: tuple[str, ...] = ("ddg", "ddg-lite", "browser")
+# `bing` is only used if the caller names it.
+ENGINES: tuple[str, ...] = (*ENGINE_ORDER, "bing")
 
 _ENGINE_ENDPOINTS: dict[str, str] = {
     "ddg": "https://html.duckduckgo.com/html/?q={q}",
     "ddg-lite": "https://lite.duckduckgo.com/lite/?q={q}",
+    "browser": "https://html.duckduckgo.com/html/?q={q}",
     "bing": "https://www.bing.com/search?q={q}",
 }
+
+# Results that match the query less than this are about something else. Bing also
+# fills up with pages that share one word of it.
+MIN_MATCH = 0.34
+_MIN_MATCH_OF = {"bing": 0.6}
 
 # Markers that mean "this response is a wall, not a result page". Checked
 # case-insensitively against the body. Kept deliberately short and specific:
@@ -68,7 +78,12 @@ _WALL_MARKERS: tuple[str, ...] = (
     "please solve this captcha",
     "/sorry/index",
     "detected unusual activity",
+    "solve the challenge below",
 )
+
+# DuckDuckGo's own box for "No results found for ...". The class, not the words: those come
+# back in the query too.
+_NOTHING_RE = re.compile(r"<\w+\b[^>]*\bclass=[\"'][^\"']*\bno-results\b", re.I)
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
@@ -113,8 +128,8 @@ _ENGINE_HOSTS = frozenset({
 
 
 def engines() -> tuple[str, ...]:
-    """The engine tokens this build knows, in ladder order."""
-    return ENGINE_ORDER
+    """The engine tokens this build knows, those of the automatic order first."""
+    return ENGINES
 
 
 def engine_url(engine: str, query: str, *, site: str | None = None) -> str:
@@ -125,7 +140,7 @@ def engine_url(engine: str, query: str, *, site: str | None = None) -> str:
     """
     if engine not in _ENGINE_ENDPOINTS:
         raise ValueError(
-            f"unknown engine {engine!r} — known: {', '.join(ENGINE_ORDER)}")
+            f"unknown engine {engine!r} — known: {', '.join(ENGINES)}")
     q = query.strip()
     if not q:
         raise ValueError("search requires a non-empty query")
@@ -349,6 +364,7 @@ def _parse_bing(body: str, max_results: int) -> list[dict]:
 _PARSERS = {
     "ddg": _parse_ddg,
     "ddg-lite": _parse_ddg_lite,
+    "browser": _parse_ddg,
     "bing": _parse_bing,
 }
 
@@ -362,8 +378,61 @@ def parse(engine: str, body: str, max_results: int = 10) -> list[dict]:
     """
     if engine not in _PARSERS:
         raise ValueError(
-            f"unknown engine {engine!r} — known: {', '.join(ENGINE_ORDER)}")
+            f"unknown engine {engine!r} — known: {', '.join(ENGINES)}")
     return _PARSERS[engine](body or "", max_results)
+
+
+# ─── do the results have to do with the query? ───────────────────────────
+
+_OPERATOR_RE = re.compile(
+    r"(?<!\S)(?:-\S+|-?(?:site|intitle|allintitle|inurl|allinurl|intext|inbody|inanchor|filetype|ext|"
+    r"before|after|lang|loc|region|related):\S*)", re.I)
+_WORD_RE = re.compile(r"[^\W_]+")
+# Written without spaces between words, or, as Korean, with endings on them: compared in pairs.
+_PAIRS_RE = re.compile("[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\u0e00-\u0e7f]+")
+_SMALL_WORDS = frozenset(
+    "a an and are as at be by can do does for from how i in is it my not of on or s that the this to "
+    "vs was what when where which who why will with you your".split())
+
+
+def _fold(text: str) -> str:
+    """Without case, accents and vowel signs, so that `Café` is found as `cafe`."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text) if unicodedata.category(c)[0] != "M")
+    return unicodedata.normalize("NFC", plain).casefold()
+
+
+def _words(query: str) -> list[str]:
+    """What to look for: the words without their endings, pairs of characters for Chinese,
+    Japanese, Korean and Thai."""
+    out: list[str] = []
+    for word in _WORD_RE.findall(_fold(_OPERATOR_RE.sub(" ", query))):
+        for run in _PAIRS_RE.findall(word):
+            out += [run[i:i + 2] for i in range(max(1, len(run) - 1))]
+        out += [w[:-2] if len(w) >= 7 else w[:-1] if len(w) >= 5 else w
+                for w in _PAIRS_RE.sub(" ", word).split() if w not in _SMALL_WORDS]
+    return list(dict.fromkeys(out))
+
+
+def match(query: str, rows: list[dict]) -> float:
+    """How well the results match the query, 0 to 1: the share of its words that a result has in
+    title, snippet or address, on average over the best three. 1 if there is no word to compare."""
+    words = _words(query)
+    if not words or not rows:
+        return 1.0 if rows else 0.0
+    shares = []
+    for row in rows:
+        text = _fold(" ".join((row["title"], row["snippet"], unquote(row["url"]))))
+        # A short word has to begin one there: `ai` is in half of all addresses.
+        found = sum(bool(re.search(rf"(?<![^\W_]){re.escape(w)}", text))
+                    if len(w) <= 3 and not _PAIRS_RE.match(w) else w in text for w in words)
+        shares.append(found / len(words))
+    best = sorted(shares, reverse=True)[:3]
+    return round(sum(best) / len(best), 2)
+
+
+def says_nothing_found(body: str) -> bool:
+    """Does the page itself say that there are no results? A page that vb can't read doesn't."""
+    return _NOTHING_RE.search(body or "") is not None
 
 
 # ─── the ladder ──────────────────────────────────────────────────────────
@@ -373,20 +442,21 @@ def resolve_ladder(engine: str | None) -> list[str]:
     token = (engine or "auto").lower()
     if token == "auto":
         return list(ENGINE_ORDER)
-    if token in ENGINE_ORDER:
+    if token in ENGINES:
         return [token]
     raise ValueError(
-        f"unknown engine {token!r} — known: {', '.join(ENGINE_ORDER)}, "
+        f"unknown engine {token!r} — known: {', '.join(ENGINES)}, "
         "or 'auto' for the full ladder")
 
 
 async def run_ladder(fetcher, query: str, *, engine: str | None = "auto",
-                     max_results: int = 10, site: str | None = None) -> dict:
+                     max_results: int = 10, site: str | None = None, browse=None) -> dict:
     """Walk the engine ladder until one answers; return the result envelope.
 
     ``fetcher`` is an async ``(url) -> (status, body, error)`` callable, so the
     transport stays out of this module: the handler injects curl_cffi, and tests
-    inject a dict. Policy (what counts as an answer, what order to try, what to
+    inject a dict. ``browse`` is the same for the ``browser`` step. A daemon from
+    before 0.25.0 that goes on after an update loads this file without having one. Policy (what counts as an answer, what order to try, what to
     record) lives here where it can be tested without a network.
 
     Every rejection is accumulated into ``attempts`` rather than swallowed —
@@ -395,49 +465,54 @@ async def run_ladder(fetcher, query: str, *, engine: str | None = "auto",
     make that judgement.
     """
     attempts: list[dict] = []
-    answered = False        # did ANY engine serve a real SERP that simply had no hits?
+    reason = "all_declined"
     for eng in resolve_ladder(engine):
-        url = engine_url(eng, query, site=site)
-        status, body, error = await fetcher(url)
-        if error:
-            attempts.append({"engine": eng, "status": status, "results": 0,
-                             "rejected": error})
-            continue
-        walled = status_wall(status)
-        if walled:
-            attempts.append({"engine": eng, "status": status, "results": 0,
-                             "rejected": walled})
+        get = browse if eng == "browser" else fetcher
+        status, body, error = (await get(engine_url(eng, query, site=site)) if get else
+                               (None, "", "not asked: the running vb daemon is older than this step"))
+        rejected = error or status_wall(status)
+        if rejected:
+            attempts.append({"engine": eng, "status": status, "results": 0, "rejected": rejected})
             continue
         # PARSE BEFORE scanning for challenge text. The body echoes the query
         # back, so a query containing a marker phrase would otherwise reject a
         # page full of valid results.
-        rows = parse(eng, body, max_results)
+        rows = parse(eng, body, max(max_results, 10))
         if not rows:
-            marker = marker_wall(body)
-            if marker is None:
-                answered = True     # a real SERP; it just had nothing
+            nothing = says_nothing_found(body)
             attempts.append({"engine": eng, "status": status, "results": 0,
-                             "rejected": marker or "no results parsed"})
+                             "rejected": "it says that there are no results" if nothing else
+                             marker_wall(body) or "no results parsed"})
+            if nothing:     # the other steps ask the same index
+                reason = "no_matches"
+                break
             continue
-        attempts.append({"engine": eng, "status": status, "results": len(rows)})
+        how_well = match(query, rows)
+        attempts.append({"engine": eng, "status": status, "results": len(rows[:max_results]), "match": how_well})
+        if how_well < _MIN_MATCH_OF.get(eng, MIN_MATCH):
+            attempts[-1]["rejected"] = "the results are about something else"
+            reason = "unrelated"
+            continue
+        rows = rows[:max_results]
         return {"query": query, "site": site or None, "engine": eng, "ok": True,
-                "count": len(rows), "results": rows, "attempts": attempts,
+                "count": len(rows), "results": rows, "match": how_well, "attempts": attempts,
                 "reason": None}
 
-    # Two very different outcomes share ok=false, and conflating them sent users
-    # to change their proxy when the web simply had no match. Say which happened.
-    if answered:
-        reason, hint = "no_matches", (
-            "at least one engine served a real result page with no hits — this "
-            "is an empty result set, not a wall. Broaden the query or drop "
-            "`--site`.")
-    else:
-        reason, hint = "all_declined", (
+    # Different outcomes share ok=false, and conflating them sent users to change
+    # their proxy when the web simply had no match. Say which happened.
+    hint = {
+        "no_matches": (
+            "the engine says that it has no results — this is an empty result set, not a "
+            "wall. Broaden the query or drop `--site`."),
+        "unrelated": (
+            "the results had nothing to do with the query, so they are left out. Use other "
+            "or fewer words, check the spelling, or try another search tool."),
+        "all_declined": (
             "no engine served a result page. Engines rate-limit PER IP, so "
-            "route through a different egress (`--proxy`), retry after a pause "
-            "(the limit recovers), or run `explore` against a search URL to use "
-            "a full browser. Check `attempts` — a transport error there is a "
-            "client-side fault, not a wall.")
+            "route through a different egress (`--proxy`) or retry after a pause "
+            "(the limit recovers). Check `attempts` — a transport error there is a "
+            "client-side fault, not a wall."),
+    }[reason]
     return {
         "query": query, "site": site or None, "engine": None, "ok": False,
         "count": 0, "results": [], "attempts": attempts,

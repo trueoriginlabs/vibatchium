@@ -1880,7 +1880,7 @@ def fetch(ctx, url, method, headers, data, impersonate, no_cookies, user_agent, 
 @click.option("-n", "--max-results", type=int, default=10, show_default=True,
               help="Results to return.")
 @click.option("-e", "--engine", default="auto", show_default=True,
-              help="Engine to use: auto (walk the ladder) | ddg | ddg-lite | bing.")
+              help="Engine to use: auto (ddg, ddg-lite, browser) | ddg | ddg-lite | browser | bing.")
 @click.option("--site", default=None,
               help="Restrict to one domain (adds a `site:` operator).")
 @click.option("--urls", "urls_only", is_flag=True,
@@ -1902,7 +1902,7 @@ def fetch(ctx, url, method, headers, data, impersonate, no_cookies, user_agent, 
 @click.pass_context
 def search(ctx, query, max_results, engine, site, urls_only, impersonate,
            user_agent, proxy, allow_internal, timeout_ms):
-    """Search the web through the stealth lane — no browser, no session, no API key.
+    """Search the web through the stealth lane — no session, no API key.
 
     The discovery half of a research loop: `search` finds the URLs, `fetch` or
     `explore` reads them. It runs over the same Chrome-fingerprinted curl_cffi
@@ -1911,11 +1911,16 @@ def search(ctx, query, max_results, engine, site, urls_only, impersonate,
     endpoint is exactly what gets walled.
 
     \b
-    Engines are tried as a LADDER (ddg → ddg-lite → bing) until one answers,
+    Engines are tried as a LADDER (ddg → ddg-lite → browser) until one answers,
     because reachability moves around: the same endpoint that serves results in
-    one session rate-limits (HTTP 202) in the next. `attempts` in the JSON
-    records every engine that declined and why, so a thin result set is never
-    silently mistaken for a thin web.
+    one session rate-limits (HTTP 202) in the next. `browser` is DuckDuckGo's
+    page in a throwaway browser; not with --proxy. `attempts` in the JSON records
+    every engine that declined and why.
+
+    \b
+    Results that have nothing to do with the query don't count. `match` (0 to 1)
+    is the share of its words found in the best three. Without an answer the
+    exit code is 1, and `reason` is all_declined, unrelated or no_matches.
 
     \b
     Examples:
@@ -1946,29 +1951,26 @@ def search(ctx, query, max_results, engine, site, urls_only, impersonate,
 
     result = call("search", args)
 
+    rows = result.get("results", [])
     if ctx.obj["json"]:
         _emit(result, True, None)
-        return
-    if urls_only:
-        for row in result.get("results", []):
+    elif urls_only:
+        for row in rows:
             click.echo(row["url"])
-        return
-
-    rows = result.get("results", [])
-    if not rows:
+    if not result.get("ok"):
         # Surface the ladder trace: "every engine is walled right now" and "the
-        # web has nothing" are different problems with different fixes.
-        click.echo(f"no results for {query!r}")
-        for a in result.get("attempts", []):
-            click.echo(f"  {a['engine']}: {a.get('rejected', 'no results')}")
-        if result.get("hint"):
-            click.echo(f"  → {result['hint']}")
-        # Exit non-zero only when nothing ANSWERED. A genuine empty result set is
-        # a valid answer and must stay exit 0; a walled ladder is a failure, and
-        # exiting 0 there made the documented `--urls | xargs` pipeline print
-        # nothing and report success.
-        if result.get("reason") == "all_declined":
-            sys.exit(1)
+        # web has nothing" are different problems with different fixes. With
+        # --urls it must not get into the pipe.
+        if not ctx.obj["json"]:
+            click.echo(f"no results for {query!r}", err=urls_only)
+            for a in result.get("attempts", []):
+                click.echo(f"  {a['engine']}: {a.get('rejected', 'no results')}", err=urls_only)
+            if result.get("hint"):
+                click.echo(f"  → {result['hint']}", err=urls_only)
+        # Without this the documented `--urls | xargs` pipeline printed nothing
+        # and reported success.
+        sys.exit(1)
+    if ctx.obj["json"] or urls_only:
         return
     for row in rows:
         click.echo(f"{row['rank']}. {row['title']}")
@@ -2127,6 +2129,7 @@ def screenshot(ctx, path_arg, output, full_page, annotate, tiles, tile_height, m
               ctx.obj["json"])
         return
     if output is None:
+        # Two agents often take one in the same second.
         cache = secure_mkdir(CACHE_DIR / "screenshots")
         output = str(cache / f"screenshot-{int(_time.time())}.png")
     else:

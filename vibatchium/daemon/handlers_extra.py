@@ -29,6 +29,9 @@ def _entry(d):
 
 log = logging.getLogger("vibatchium.handlers_extra")
 
+# How long the browser step of `search` waits for a place among the one-shot sessions.
+SEARCH_QUEUE_S = 20.0
+
 
 def _body_capture_fields(raw: bytes, max_body: int) -> dict:
     """Truncate a response body to max_body and decode it into capture fields.
@@ -1276,6 +1279,30 @@ def register_extra(daemon) -> None:
     # browser work. Never reusing session cookies is a deliberate property —
     # attaching a logged-in identity to search traffic is a deanonymisation
     # vector, and a SERP needs no authentication to begin with.
+    async def _in_a_browser(d, url, timeout_ms):
+        """The last step of `search`: the page in a throwaway browser. (status, body, error)"""
+        from . import caller
+        from .registry import current_session_ctx
+        try:
+            caller.stop_if_gone("search")
+            async with d.one_shot(SEARCH_QUEUE_S):
+                caller.stop_if_gone("search")
+                entry = d.registry.peek(current_session_ctx.get())
+                entry.inflight += 1         # keeps the idle-freezer off
+                try:
+                    async with asyncio.timeout(timeout_ms / 1000):
+                        page = await d._handlers["go"](d, {"url": url, "timeout_ms": timeout_ms,
+                                                           "wait_for_render": False})
+                        body = (await d._handlers["html"](d, {"timeout_ms": timeout_ms}))["html"]
+                finally:
+                    entry.inflight -= 1
+                return page["status"], body[:5_000_000], None
+        except TimeoutError:
+            return None, "", f"browser: no page within {timeout_ms / 1000:g} s"
+        except Exception as exc:  # noqa: BLE001 — no browser is an answer too, not a crash
+            log.info("search: the browser step failed: %s", exc)
+            return None, "", f"browser: {str(exc).partition(chr(10))[0][:300]}"
+
     @daemon.handler("search")
     async def _search(d, args):
         from .. import fetch as _f, search as _s
@@ -1324,12 +1351,17 @@ def register_extra(daemon) -> None:
                     return resp.status_code, "", "non-text response"
                 return resp.status_code, body, None
 
+            async def _browse(url):
+                if proxies is not None:
+                    return None, "", "not asked: the browser step can't use --proxy, it would go out directly"
+                return await _in_a_browser(d, url, timeout_ms)
+
             out = await _s.run_ladder(_get, query, engine=engine_arg,
-                                      max_results=max_results, site=site)
+                                      max_results=max_results, site=site, browse=_browse)
 
         out["impersonate"] = impersonate
         out["elapsed_ms"] = int((time.monotonic() - t0) * 1000)
-        out["via"] = "curl_cffi"
+        out["via"] = "browser" if out["engine"] == "browser" else "curl_cffi"
         # Report THAT egress was proxied, never the proxy URL — it can carry
         # user:pass. A caller debugging a walled ladder needs to know which IP
         # the queries left from; it does not need the credentials back.
