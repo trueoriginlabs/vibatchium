@@ -22,6 +22,10 @@ class DaemonError(RuntimeError):
     pass
 
 
+class NoAnswer(DaemonError):
+    """The time was up, or the connection was lost: nobody knows whether the daemon lives."""
+
+
 class Line:
     """Lets another thread hang up on a call. That tells the daemon that nobody waits any more."""
 
@@ -86,14 +90,13 @@ def _exchange(s: socket.socket, cmd: str, payload_args: dict[str, Any]) -> Any:
                 break
             buf += chunk
     except TimeoutError:
-        raise DaemonError(
-            f"no answer from vb in {s.gettimeout():g} s. If {cmd!r} hasn't done anything yet, vb calls it off "
-            f"now; else it is done. Look at the page before you repeat it") from None
+        raise NoAnswer(f"no answer from vb in {s.gettimeout():g} s: {cmd!r} may be done or may still happen. Look at "
+                       f"the page before you repeat it") from None
     except OSError:
         pass            # said below
     if not buf.endswith(b"\n"):
-        raise DaemonError(f"the daemon closed the connection before it answered {cmd!r}, so it may be done or "
-                          f"not. Look at the page before you repeat it (`vb logs --tail 20` says more)")
+        raise NoAnswer(f"the daemon closed the connection before it answered {cmd!r}, so it may be done or "
+                       f"not. Look at the page before you repeat it (`vb logs --tail 20` says more)")
     resp = json.loads(buf.decode())
     if not resp.get("ok"):
         raise DaemonError(resp.get("error", "unknown error"))

@@ -227,10 +227,10 @@ def _sock_alive(sock_path: Path, timeout: float = 1.5) -> bool:
     try:
         _client.call_on(sock_path, "status", timeout=timeout)
         return True
+    except (_client.NoAnswer, _client.DaemonNotRunning, OSError):
+        return False
     except _client.DaemonError:
         return True  # answered (even an error) → socket is live
-    except (_client.DaemonNotRunning, OSError):
-        return False
 
 
 def _spawn_login_daemon(env: dict[str, str], sock_path: Path,

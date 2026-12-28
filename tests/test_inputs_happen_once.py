@@ -38,6 +38,12 @@ PAGES = {
 <div id=cover style='position:fixed;inset:0'></div>{WORDS}""" + LATER % "cover.remove()",
     "/disabled-long": f"""<title>long</title><button id=b disabled onclick="{BUY}">Buy</button>{WORDS}
 <script>setTimeout(()=>b.disabled=false,9000)</script>""",
+    # `count` sees into a closed web component, a script in the page doesn't.
+    "/closed": f"""<title>closed</title><x-c></x-c>{WORDS}<script>
+const r = document.querySelector('x-c').attachShadow({{mode: 'closed'}});
+r.innerHTML = '<button id=b>Order now</button><input id=i><button id=late disabled>Later</button><i class=two></i><i class=two></i>';
+for (const b of r.querySelectorAll('button')) b.onclick = () => {BUY};
+setTimeout(() => r.querySelector('#late').disabled = false, 900)</script>""",
     "/hidden-checked": f"<title>h</title><input id=c type=checkbox checked style='display:none'>{WORDS}",
 }
 
@@ -187,6 +193,35 @@ def test_text_that_was_typed_unheard_is_not_typed_again(vb):
     assert vb.js("document.querySelector('#i').value") == "abcdef"
 
 
+def test_what_is_remembered_of_an_unheard_input_has_no_text_in_it(monkeypatch):
+    from types import SimpleNamespace
+
+    from vibatchium.daemon import caller, server
+    monkeypatch.setattr(caller, "gone", lambda: True)
+    d, entry, args = server.Daemon(), SimpleNamespace(unheard=None), {"target": "#p", "text": "hunter2", "_lease": "a"}
+    d._note_if_unheard("type", args, entry)
+    assert entry.unheard and "hunter2" not in repr(entry.unheard)
+    kept = entry.unheard
+    d._refuse_a_repeat("type", {**args, "text": "hunter3"}, entry)              # another text is another command
+    entry.unheard = kept
+    with pytest.raises(caller.NotDone, match="not done again"):
+        d._refuse_a_repeat("type", {**args, "timeout_ms": 5, "_lease": "b"}, entry)
+    d._refuse_a_repeat("type", args, entry)                                     # once only
+    entry.unheard = (kept[0], time.monotonic() - server.REPEAT_S + 1)
+    with pytest.raises(caller.NotDone):
+        d._refuse_a_repeat("type", args, entry)
+    entry.unheard = (kept[0], time.monotonic() - server.REPEAT_S - 1)           # 2 minutes later it is a new one
+    d._refuse_a_repeat("type", args, entry)
+
+
+def test_an_input_that_may_have_gone_out_unheard_is_not_repeated(vb):
+    """The page is stuck, so the click ends with an error, and its caller has gone before that."""
+    vb.go("/busy")
+    vb.and_leave("click", target="#b", timeout_ms=1000)
+    assert "not done again" in vb.error("click", target="#b", timeout_ms=1000)
+    assert vb.site.wait_for("/buy") and vb.site.count("/buy") == 1
+
+
 # ─── vb itself doesn't click twice, and says what it did ────────────────
 
 
@@ -215,11 +250,9 @@ def test_an_input_that_may_have_gone_out_is_an_error_that_says_so(vb, cmd, args)
 
 
 def test_the_time_limit_is_kept_and_the_error_names_it(vb):
-    vb.go("/disabled")
-    vb.js("void (document.querySelector('#b').id = 'x')")       # stays disabled for our click
-    vb.js("void setInterval(() => document.querySelector('#x').disabled = true, 20)")
+    vb.go("/disabled-long")
     t0 = time.monotonic()
-    said = vb.error("click", target="#x", timeout_ms=2500)
+    said = vb.error("click", target="#b", timeout_ms=2500)
     assert "after 2500ms" in said and "is disabled" in said
     assert 2.2 < time.monotonic() - t0 < 3.6
     t0 = time.monotonic()
@@ -238,6 +271,25 @@ def test_a_box_that_is_checked_already_is_not_waited_for(vb):
     t0 = time.monotonic()
     vb("check", target="#c", timeout_ms=8000)
     assert time.monotonic() - t0 < 2
+
+
+@pytest.mark.parametrize("target", ["#b", "@role:button[name=Order now]", "@text:Order now"])
+def test_a_click_in_a_closed_web_component_goes_out_at_once(vb, target):
+    vb.go("/closed")
+    t0 = time.monotonic()
+    vb("click", target=target, timeout_ms=9000)
+    assert vb.site.wait_for("/buy") and time.monotonic() - t0 < 3
+
+
+def test_the_rest_in_a_closed_web_component(vb):
+    vb.go("/closed")
+    t0 = time.monotonic()
+    vb("click", target="#late", timeout_ms=9000)            # waits until it is enabled
+    assert vb.site.wait_for("/buy")
+    vb("fill", target="#i", text="abc", timeout_ms=9000)
+    assert vb("value", target="#i")["value"] == "abc"
+    assert "Locator.click" in vb.error("click", target=".two", timeout_ms=9000)     # two of them
+    assert time.monotonic() - t0 < 5
 
 
 # ─── the clients ────────────────────────────────────────────────────────
@@ -312,7 +364,8 @@ def test_no_answer_is_a_daemon_error_in_one_line(tmp_path):
     with pytest.raises(DaemonError) as err:
         client.call_on(tmp_path / "a", "click", {"target": "#b"}, timeout=0.5)
     assert "no answer from vb in 0.5 s" in str(err.value) and "\n" not in str(err.value)
-    assert "ook at the page" in str(err.value)
+    assert "may be done or may still happen" in str(err.value) and "ook at the page" in str(err.value)
+    assert "calls it off" not in str(err.value)         # not true for `select` and others
     gone = _Daemon(tmp_path / "b", lambda line: (line.recv(9999), line.close()))
     with pytest.raises(DaemonError, match="closed the connection|lost"):
         client.call_on(tmp_path / "b", "click", {"target": "#b"})
@@ -321,6 +374,24 @@ def test_no_answer_is_a_daemon_error_in_one_line(tmp_path):
         client.call_on(tmp_path / "c", "click", {"target": "#b"})
     for d in (silent, gone, half):
         d.sock.close()
+
+
+def test_a_daemon_that_never_answers_is_not_alive(tmp_path):
+    from vibatchium import login, sdk
+    for name, act in (("a", lambda line: (line.recv(9999), time.sleep(9))), ("b", lambda line: (line.recv(9999), line.close()))):
+        path = tmp_path / name
+        d = _Daemon(path, act)
+        assert sdk._daemon_socket_alive(path, attempts=2, timeout=0.3) is False
+        assert login._sock_alive(path, timeout=0.3) is False
+        starting = sdk.IsolatedDaemon(ready_timeout=1)
+        starting._sock_path = path
+        with pytest.raises(DaemonError, match="did not come up"):
+            starting._await_ready()
+        d.sock.close()
+    answers = _Daemon(tmp_path / "c", lambda line: (line.recv(9999), line.sendall(b'{"id": "1", "ok": false, "error": "x"}\n'),
+                                                    line.close()))
+    assert sdk._daemon_socket_alive(tmp_path / "c") and login._sock_alive(tmp_path / "c")     # an error is an answer
+    answers.sock.close()
 
 
 @pytest.mark.parametrize("args, limit", [

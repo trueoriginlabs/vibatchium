@@ -320,7 +320,7 @@ class IsolatedDaemon:
             try:
                 _client.call_on(self._sock_path, "status", timeout=2.0)
                 return
-            except _client.DaemonNotRunning as exc:
+            except (_client.DaemonNotRunning, _client.NoAnswer) as exc:
                 last_exc = exc
             except (json.JSONDecodeError, OSError) as exc:
                 # Socket appeared mid-bind, or a partial/empty response during
@@ -494,9 +494,9 @@ def _daemon_socket_alive(sock_path: str | os.PathLike,
         try:
             _client.call_on(Path(sock_path), "ping", timeout=timeout)
             return True
-        except _client.DaemonError:
-            return True   # answered (even an error) → socket is live
-        except Exception:  # noqa: BLE001 — DaemonNotRunning / OSError / timeout
+        except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, _client.DaemonError) and not isinstance(exc, _client.NoAnswer):
+                return True   # answered (even an error) → socket is live
             if i + 1 < attempts:
                 time.sleep(0.2)
     return False

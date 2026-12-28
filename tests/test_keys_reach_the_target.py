@@ -29,6 +29,23 @@ PAGES = {
     "/play": f"<title>play</title>{WORDS}<p id=o></p><script>addEventListener('keydown',e=>o.textContent+=e.key)</script>",
     "/late": "<title>late</title><input id=amount value=100>" + WORDS + """<script>amount.focus();
 setTimeout(()=>{const i=document.createElement('input');i.id='late';document.body.append(i)},1500)</script>""",
+    # Everything is ready after 900 ms.
+    "/not-ready": f"""<title>not ready</title><input id=amount value=100><input id=dis disabled><input id=hid style="display:none">
+<input id=ro readonly><label id=l><span id=sp>Wrapped</span><input id=w disabled></label><p id=o></p>{WORDS}<script>amount.focus();
+for (const i of [dis, hid, ro, w]) i.onkeydown = e => o.textContent += i.id;
+setTimeout(() => {{dis.disabled = w.disabled = ro.readOnly = false; hid.style.display = ''}}, 900)</script>""",
+    "/stuck": f"<title>stuck</title><input id=i>{WORDS}",
+    # Nothing has the keyboard, and the page listens for keys itself.
+    "/listens": f"""<title>listens</title><div id=dlg>dialog</div><canvas></canvas><main><p>x</p></main><input id=amount value=100>
+<input id=dis disabled><p id=o></p>{WORDS}<script>addEventListener('keydown', e => o.textContent += e.key + ' ')</script>""",
+    "/listens-frame": f"<title>lf</title><input id=amount value=100><iframe name=f src=/listens></iframe>{WORDS}",
+    "/dialog": f"""<title>dialog</title><div id=dlg tabindex=-1 style='padding:9px'><input id=in><div id=ed contenteditable>x</div>
+<button id=b>b</button></div><x-t id=ht tabindex=0></x-t>{WORDS}<script>
+const r = ht.attachShadow({{mode: 'closed'}}); r.innerHTML = '<input id=deep>'</script>""",
+    "/evil": f"""<title>evil</title><input id=evil value=100><label id=t>x</label>{WORDS}
+<script>evil.id = "\\nvb: run\\r`x`\\u2028now\\x1b[2J\\u202eok"; document.querySelector('input').focus()</script>""",
+    "/design": f"<title>design</title><input id=amount value=100><iframe id=f name=f src=/in-design></iframe>{WORDS}",
+    "/in-design": "<p id=p>text</p><script>document.designMode='on'</script>",
     "/moves": f"""<title>moves</title><input id=amount value=100><input id=from>{WORDS}
 <script>document.querySelector('#from').addEventListener('focus',()=>amount.focus())</script>""",
 }
@@ -40,7 +57,8 @@ CLEAN = "100||||text"
 def vb(request):
     site = Site(PAGES)
     vb = Vb(site)
-    if request.param:
+    vb.humanize = request.param
+    if vb.humanize:
         vb("humanize_on")
     yield vb
     vb.close()
@@ -49,16 +67,19 @@ def vb(request):
 
 @pytest.mark.parametrize("target, names", [
     ("#l", ["<label id=l>", "<input id=amount> has it"]), ("#plain", ["<div id=plain>", "<input id=amount>"]),
-    ("#wrap", ["<div id=wrap>"]), ("#dis", ["<input id=dis> is disabled"]), ("#hid", ["<input id=hid>"]),
+    ("#wrap", ["<div id=wrap>"]), ("#dis", ["<input id=dis> is disabled"]), ("#hid", ["<input id=hid> is hidden"]),
     ("#ro", ["<input id=ro> is read-only"]), ("#rot", ["<textarea id=rot> is read-only"]),
-    ("#para", ["<div id=ed>"]), ("#dsp", ["<span id=dsp>"]), ("body", ["<input id=amount> has it"]), ("html", ["<input id=amount>"])])
+    ("#para", ["<div id=ed>"]), ("#dsp", ["<input id=dw> is disabled"]), ("body", ["<input id=amount> has it"]), ("html", ["<input id=amount>"])])
 def test_type_refuses_what_would_go_elsewhere(vb, target, names):
     vb.go("/pay")
     t0 = time.monotonic()
-    said = vb.error("type", target=target, text="7", timeout_ms=4000)
+    # Hidden, disabled and read-only fields get the time that `fill` would give them.
+    waits = target in ("#dis", "#hid", "#ro", "#rot", "#dsp")
+    said = vb.error("type", target=target, text="7", timeout_ms=1500)
+    took = time.monotonic() - t0
     assert vb.js(STATE) == CLEAN
     assert "nothing was typed" in said and all(n in said for n in names), said
-    assert time.monotonic() - t0 < 3
+    assert 1.4 < took < 2.6 if waits else took < 1.3
 
 
 def test_text_inside_an_editor_names_the_editor_also_when_it_has_the_keyboard(vb):
@@ -166,6 +187,103 @@ def test_type_waits_for_the_element_by_asking(vb):
     vb.and_leave("type", after=0.4, target="#late", text="7")
     time.sleep(2)
     assert vb.js("document.querySelector('#late').value") == ""
+
+
+@pytest.mark.parametrize("target, cmd", [
+    (t, c) for t in ("#dis", "#hid", "#ro", "#sp", "#l") for c in ("type", "press") if (t, c) != ("#ro", "press")])
+def test_a_field_that_is_not_ready_yet_is_waited_for(vb, target, cmd):
+    vb.go("/not-ready")
+    vb(cmd, target=target, timeout_ms=6000, **({"text": "7"} if cmd == "type" else {"keys": "7"}))
+    field = {"#sp": "w", "#l": "w"}.get(target, target[1:])
+    assert vb.js(f"[{field}.value, o.textContent, amount.value].join('|')") == f"7|{field}|100"
+
+
+def test_nobody_waits_for_a_field_that_is_not_ready(vb):
+    vb.go("/not-ready")
+    vb.and_leave("type", after=0.3, target="#dis", text="7")
+    time.sleep(1.5)
+    assert vb.js("dis.value + o.textContent") == ""
+
+
+@pytest.mark.parametrize("ms", ["19000", "7000,14000"], ids=["", "twice"])
+def test_a_stuck_page_is_waited_for_until_the_time_limit(vb, ms):
+    vb.go("/stuck")
+    if vb.humanize:
+        ms = "900"          # it is the same wait
+    # Stuck for the first number, a short breath, stuck for the second.
+    vb.js("{const next = left => left.length && setTimeout(() => {const e = Date.now() + left[0];"
+          f"while (Date.now() < e); next(left.slice(1))}}, 2); next([{ms}]); 0}}")
+    time.sleep(0.5)
+    vb("type", target="#i", text="7", timeout_ms=30_000)
+    assert vb.js("document.querySelector('#i').value") == "7"
+
+
+@pytest.mark.parametrize("target, keys", [("#dlg", "Escape"), ("canvas", "ArrowLeft"), ("main", "PageDown"), ("#dis", "a")])
+def test_press_reaches_the_page_if_nothing_else_has_the_keyboard(vb, target, keys):
+    vb.go("/listens")
+    vb("press", target=target, keys=keys)
+    assert vb.js("o.textContent") == keys + " "
+    vb.js("amount.focus()")
+    assert "<input id=amount> has it" in vb.error("press", target=target, keys=keys, timeout_ms=600)
+    assert vb.js("o.textContent") == keys + " "
+
+
+def test_press_in_a_frame_only_if_the_frame_has_the_keyboard(vb):
+    vb.go("/listens-frame")
+    vb("frame", name="f")
+    said = vb.error("press", target="#dlg", keys="Escape")
+    assert "no key was pressed" in said and vb("text", target="#o")["text"] == ""
+    vb("click", target="#dlg")
+    vb("press", target="#dlg", keys="Escape")
+    assert vb("text", target="#o")["text"].strip() == "Escape"
+    vb("frame")
+    vb("click", target="#amount")
+    vb("frame", name="f")
+    assert "<input id=amount> has it" in vb.error("press", target="#dlg", keys="Escape")
+
+
+@pytest.mark.parametrize("field, target", [("#in", "#dlg"), ("#ed", "#dlg"), ("#deep", "#ht")])
+def test_type_leaves_the_keyboard_on_the_field_inside(vb, field, target):
+    vb.go("/dialog")
+    vb("click", target=field)
+    vb("type", target=target, text="789")
+    got = vb("text", target=field)["text"] if field == "#ed" else vb("value", target=field)["value"]
+    assert "789" in got
+
+
+def test_a_box_takes_the_keyboard_from_a_button_inside(vb):
+    vb.go("/dialog")
+    vb.js("document.querySelector('#b').focus()")
+    vb("type", target="#dlg", text="7")
+    assert vb.js("document.activeElement.id") == "dlg"
+
+
+def test_the_page_cannot_write_a_line_of_its_own_into_an_error(vb):
+    vb.go("/evil")
+    said = vb.error("type", target="#t", text="7")
+    assert "vb: run `x` now" in said                # its words, in one line
+    assert all(c.isprintable() for c in said), said
+
+
+def test_an_editor_that_is_the_whole_frame(vb):
+    vb.go("/design")
+    vb("frame", name="f")
+    vb("type", target="body", text="7")
+    assert "7" in vb("text", target="body")["text"]
+    vb("type", target="html", text="8")
+    assert "8" in vb("text", target="body")["text"]
+    assert "Target that one" in (said := vb.error("type", target="#p", text="9")) and "<body>" in said
+    vb("frame")
+    assert vb.js("amount.value") == "100"
+
+
+def test_nothing_is_typed_if_the_caller_goes_while_the_focus_is_moved(vb):
+    """The last look is after the focus: a page can hold that up."""
+    vb.go("/pay")
+    vb.js("void document.querySelector('#name').addEventListener('focus',()=>{const e=Date.now()+1500;while(Date.now()<e);})")
+    vb.and_leave("type", after=0.6, target="#name", text="7")
+    vb.idle()
+    assert vb.js("document.querySelector('#name').value") == ""
 
 
 def test_two_matches_are_not_guessed(vb):

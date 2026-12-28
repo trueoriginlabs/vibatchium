@@ -24,9 +24,10 @@ class Noticed:
     def __init__(self, session) -> None:
         self.session = session
         self.accept_from = None         # the page whose next question gets a yes (`accept_dialog`)
-        self._events: list = []         # an event, or a function that gives it when it is told
+        self._events: list = []         # an event, or for a tab a function that gives it when it is told
         self._coming: set[str] = set()  # tabs that a page has opened and that have no address yet
         self._came = asyncio.Event()
+        self._new: list = []            # tabs of which vb doesn't know yet who has opened them
         self._cdp = None                # None: Chrome's own early sign for a tab isn't there
         self._tasks: set = set()
 
@@ -78,19 +79,23 @@ class Noticed:
         here = asyncio.Event()
         page.once("framenavigated", lambda *_: here.set())
         page.once("close", lambda *_: here.set())
+        self._new.append(page)
         task = asyncio.ensure_future(self._follow(page, here))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
     async def _follow(self, page, here) -> None:
-        """Which tab is it, did a page open it, and has it an address?"""
+        """Which tab is it, did a page open it, and has it an address? Chrome answers these when
+        the server of the new page has, or when the tab closes."""
         try:
-            cdp = await bounded(page.context.new_cdp_session(page), "new tab", 5)
-            info = (await bounded(cdp.send("Target.getTargetInfo"), "new tab", 5))["targetInfo"]
-            await bounded(cdp.detach(), "new tab", 5)
+            cdp = await page.context.new_cdp_session(page)
+            info = (await cdp.send("Target.getTargetInfo"))["targetInfo"]
+            await cdp.detach()
         except Exception as exc:  # noqa: BLE001 — closed at once, like that of a download
             log.debug("new tab: %s", exc)
             return
+        finally:
+            self._new.remove(page)
         if not info.get("openerId"):
             return
         self.add(lambda: self._told(page))
@@ -122,8 +127,8 @@ class Noticed:
                 await asyncio.wait_for(self._came.wait(), min(left, 1))
         if self._coming:
             self._coming.clear()        # it is told when it comes, but not waited for again
-            if not self._events:
-                self.add({"new_tab": "", "active": False, "still_loading": True})
+            if not any(callable(e) for e in self._events):
+                self.add({"new_tab": "", "active": self.session.page in self._new, "still_loading": True})
 
     # ─── dialogs ─────────────────────────────────────────────────────────
 

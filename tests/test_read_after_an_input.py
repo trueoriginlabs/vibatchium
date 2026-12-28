@@ -29,6 +29,17 @@ PAGES = {
     "/drawn-late": _loads(1500, "setTimeout(()=>o.textContent=t,600)", more=LONG),
     "/busy-draw": _loads(1000, "setTimeout(()=>{const e=Date.now()+1300;while(Date.now()<e);o.textContent=t},30)", more=LONG),
     "/clock": _loads(2000, more="<p id=c>0</p><script>setInterval(()=>c.textContent=Date.now()%1000,50)</script>" + LONG),
+    # An answer that takes long, and then a way to another page.
+    "/then-on": f"""<title>then on</title><button id=b onclick="fetch('/slow?ms=6000')">b</button>
+<button id=c onclick="fetch('/slow?ms=2500').then(r=>r.text()).then(t=>document.title=t)">c</button><a id=same href=/plain>s</a><a id=site>o</a>
+<a id=ads href=/ads>a</a><a id=file href=/file.txt>f</a><a id=no href='/none?status=204'>n</a><a id=broken href=/broken>b</a>
+<form action=/plain><input id=i name=q></form>{WORDS}<script>site.href = location.origin.replace('127.0.0.1', 'localhost') + '/ads'</script>""",
+    "/plain": f"<title>plain</title><h1>The other page</h1>{WORDS}",
+    # Statistics and an ad that stay open for long.
+    "/ads": f"""<title>ads</title><h1>The other page</h1>{LONG}<script>fetch('/slow?ms=9000');const i=document.createElement('iframe');
+i.src='/doc?ms=8000';setTimeout(()=>document.body.append(i),50)</script>""",
+    "/none": "",
+    "/late-text": "<title>lt</title><p id=o>shell</p><script>fetch('/slow?ms=1200&body=ARRIVED').then(r=>r.text()).then(t=>o.textContent=t+' word'.repeat(50))</script>",
     "/poll": "<title>poll</title><script>fetch('/slow?ms=30000')</script><button id=b>b</button><p id=o>x</p>" + WORDS,
     "/away": f"<title>away</title><a id=b href='/doc?ms=1500'>go</a>{WORDS}",
     "/form": "<title>f</title><form action=/later-page><input id=i name=q></form>" + WORDS,
@@ -112,6 +123,75 @@ def test_the_page_gets_a_moment_to_show_the_answer(vb, page, shows, limit):
     vb("click", target="#b")
     text, flag, took = _settle(vb)
     assert shows in text and flag is None and took < limit
+
+
+@pytest.mark.parametrize("cmd, args", [
+    ("click", {"target": "#same"}), ("click", {"target": "#site"}), ("click", {"target": "#ads"}), ("press", {"target": "#i", "keys": "Enter"})])
+def test_after_a_move_to_another_page_it_reads_as_go_does(vb, cmd, args):
+    """What the old page has asked for doesn't count any more, nor do ads and statistics of the new one."""
+    vb.go("/then-on")
+    vb("click", target="#b")
+    vb(cmd, **args)
+    text, flag, took = _settle(vb)
+    assert "The other page" in text and flag is None and took < 3.6
+    assert "still_rendering" not in vb("text")
+
+
+def test_the_other_page_gets_the_time_that_go_gives_it(vb):
+    vb.go("/then-on")
+    vb.js("document.querySelector('#same').href='/late-text'")
+    vb("click", target="#same")
+    assert vb("text")["still_rendering"] is True
+    text, flag, _ = _settle(vb)
+    assert "ARRIVED" in text and flag is None
+
+
+@pytest.mark.parametrize("target", ["#file", "#no"])
+def test_a_download_or_an_empty_answer_leaves_the_page_and_what_it_asked_for(vb, target):
+    vb.go("/then-on")
+    vb("click", target="#c")
+    vb("click", target=target)
+    time.sleep(0.3)
+    assert vb("text")["still_rendering"] is True
+    _, flag, took = _settle(vb)
+    assert flag is None and took > 1.2 and vb("title")["title"] == "NEW RESULT"
+
+
+def test_an_input_on_the_new_page_is_waited_for_again(vb):
+    vb.go("/then-on")
+    vb.js("document.querySelector('#same').href='/short-2000'")
+    vb("click", target="#same")
+    _settle(vb)
+    vb("click", target="#b")
+    text, flag, _ = _settle(vb)
+    assert "NEW RESULT" in text and flag is None
+
+
+def test_what_a_page_asked_for_by_itself_is_no_answer_to_the_next_input(vb):
+    vb.go("/then-on")
+    vb("click", target="#ads")
+    time.sleep(2)
+    vb("hover", target="h1")
+    _, flag, took = _settle(vb)
+    assert flag is None and took < 3
+
+
+def test_only_a_document_of_the_main_frame_is_another_page():
+    def event(n, kind, frame):
+        return {"requestId": n, "type": kind, "frameId": frame}
+    watch = settle.RequestWatch(None, for_action=True)
+    watch._main_frame = "main"
+    watch.begin()
+    watch._started(event("1", "Fetch", "main"))
+    watch._started(event("2", "Document", "ad"))
+    watch._answered(event("2", "Document", "ad"))
+    watch._finished(event("2", None, None))
+    assert watch.busy() and not watch.pages
+    watch._started(event("3", "Document", "main"))
+    watch._answered(event("3", "Document", "main"))
+    assert watch.busy() and not watch.pages             # it counts until it is there completely
+    watch._finished(event("3", None, None))
+    assert not watch.busy() and watch.pages == 1
 
 
 def test_an_iframe_of_another_site_is_not_waited_for_forever(vb):

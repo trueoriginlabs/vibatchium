@@ -27,8 +27,9 @@ POLL_MS = 200
 YOUNG_REQUEST_S = 1.5
 _DATA_REQUESTS = ("xhr", "fetch", "document")
 
-# After an input it is different: what was asked for since then is waited for, however old. And
-# after the answer the page gets this long to show it, or less if its text has changed since.
+# After an input it is different, as long as the page stays: what was asked for since then is waited
+# for, however old. And after the answer the page gets this long to show it, or less if its text has
+# changed since.
 SHOW_ANSWER_MS = 1000
 SHOWN_MS = 400
 # Open for longer than this at the next input: a long poll, not an answer somebody waits for.
@@ -122,31 +123,49 @@ class RequestWatch:
         self.page = page
         self.for_action = for_action    # it began with an input: every request since then counts
         self.answered_at: float | None = None
-        self.new_page = False           # a document was asked for since the input
+        self.pages = 0                  # how many other pages have come since the input
         self._cdp = None
         self._main_frame = None
+        self._page: tuple | None = None     # the last document of the main frame: its request, and when it was answered
         self._live: dict[str, tuple[float, str]] = {}
 
     def begin(self) -> None:
         """An input is about to happen. What has been open for long has nothing to do with it."""
         now = time.monotonic()
-        self._live = {r: v for r, v in self._live.items() if now - v[0] < OLD_REQUEST_S}
-        self.new_page = self.open_for(OLD_REQUEST_S, "document")
+        self._live = {r: (t, kind) for r, (t, kind) in self._live.items() if now - t < self._counts(kind, OLD_REQUEST_S)}
+        self.pages = 0
 
     def _started(self, event) -> None:
         kind = (event.get("type") or "").lower()
-        if kind in _DATA_REQUESTS:
-            self._live.setdefault(event["requestId"], (time.monotonic(), kind))     # a redirect comes again
-            self.new_page = self.new_page or kind == "document"
+        if kind not in _DATA_REQUESTS:
+            return
+        if kind == "document" and event.get("frameId") == self._main_frame:
+            kind = "page"
+            self._page = event["requestId"], None
+        self._live.setdefault(event["requestId"], (time.monotonic(), kind))     # a redirect comes again
 
     def _ended(self, event) -> None:
         if self._live.pop(event["requestId"], None):
             self.answered_at = time.monotonic()
 
+    def _finished(self, event) -> None:
+        self._ended(event)
+        if self._page and event["requestId"] == self._page[0]:
+            # Another page is there. (After a download or an empty answer the old one stays, and
+            # Chrome says that the request failed.) What the old one has asked for is no matter now.
+            answered = self._page[1] or time.monotonic()
+            self._live = {r: v for r, v in self._live.items() if v[0] >= answered}
+            self._page = None
+            self.pages += 1
+
     def _answered(self, event) -> None:
-        """The rest of a page in an iframe may load in another process, and Chrome doesn't say
-        here when it ends: its server has answered, and that has to do."""
-        if (event.get("type") or "").lower() == "document" and event.get("frameId") != self._main_frame:
+        if (event.get("type") or "").lower() != "document":
+            return
+        if self._page and event["requestId"] == self._page[0]:
+            self._page = event["requestId"], time.monotonic()
+        elif event.get("frameId") != self._main_frame:
+            # The rest of a page in an iframe may load in another process, and Chrome doesn't say
+            # here when it ends: its server has answered, and that has to do.
             self._ended(event)
 
     async def start(self) -> RequestWatch:
@@ -154,7 +173,7 @@ class RequestWatch:
             self._cdp = await bounded(self.page.context.new_cdp_session(self.page), "request watch", 5)
             self._cdp.on("Network.requestWillBeSent", self._started)
             self._cdp.on("Network.responseReceived", self._answered)
-            self._cdp.on("Network.loadingFinished", self._ended)
+            self._cdp.on("Network.loadingFinished", self._finished)
             self._cdp.on("Network.loadingFailed", self._ended)
             target = await bounded(self._cdp.send("Target.getTargetInfo"), "request watch", 1)
             self._main_frame = target["targetInfo"]["targetId"]     # the same number
@@ -176,13 +195,20 @@ class RequestWatch:
     async def __aexit__(self, *_exc) -> None:
         await self.stop()
 
+    def _counts(self, kind: str, less_than_s: float) -> float:
+        """For how long. On another page it is as after `go`: it asks for ads and statistics too."""
+        return min(less_than_s, YOUNG_REQUEST_S) if self.pages and kind != "page" else less_than_s
+
     def open_for(self, less_than_s: float, *kinds: str) -> bool:
-        """Is a request open that isn't older than this?"""
+        """Is a request open that isn't older than this? A "page" is a document of the main frame."""
         now = time.monotonic()
-        return any(now - t < less_than_s and (not kinds or kind in kinds) for t, kind in self._live.values())
+        return any(now - t < self._counts(kind, less_than_s) and (not kinds or kind in kinds)
+                   for t, kind in self._live.values())
 
     def busy(self, small: bool = False) -> bool:
-        return self.open_for(math.inf if self.for_action or small else YOUNG_REQUEST_S)
+        if small:
+            return bool(self._live)
+        return self.open_for(math.inf if self.for_action else YOUNG_REQUEST_S)
 
 
 async def wait_settled(page, *, cap_ms: int = 5000, min_chars: int = 100,
@@ -200,6 +226,7 @@ async def wait_settled(page, *, cap_ms: int = 5000, min_chars: int = 100,
              "quietLong": QUIET_MS_LONG, "quietShort": QUIET_MS_SHORT, "until": 0, "answer": 0, "shown": SHOWN_MS}
     state = dict(fresh)
     while (remaining := deadline - time.monotonic()) > 0:
+        page_no = watch.pages if after_input else 0
         try:
             still = await bounded(page.wait_for_function(
                 _STILL_JS, arg=state, polling=POLL_MS, timeout=remaining * 1000),
@@ -210,7 +237,10 @@ async def wait_settled(page, *, cap_ms: int = 5000, min_chars: int = 100,
             continue
         if watch is None:
             return True
-        if not after_input:
+        if after_input and watch.pages != page_no:
+            state = dict(fresh)     # that was the page before
+            continue
+        if not after_input or page_no:
             if not watch.busy(state.get("small", False)):
                 return True
             state = dict(fresh)     # its answer may change the page: hold still once more
@@ -218,6 +248,9 @@ async def wait_settled(page, *, cap_ms: int = 5000, min_chars: int = 100,
             continue
         while watch.busy() and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
+        if watch.pages:
+            state = dict(fresh)
+            continue
         if watch.answered_at == seen_answer:
             if not watch.busy():
                 return True
@@ -228,8 +261,7 @@ async def wait_settled(page, *, cap_ms: int = 5000, min_chars: int = 100,
         seen_answer = watch.answered_at
         state["answer"] = min(state.get("polled", 0), max(0.0, seen_answer - began) * 1000) - POLL_MS / 2
         state["until"] = state["answer"] + SHOW_ANSWER_MS
-        if not watch.new_page:
-            state["quietShort"] = QUIET_MS_LONG     # no new page, so no shell of one
+        state["quietShort"] = QUIET_MS_LONG     # still the same page, so no shell of a new one
     return False
 
 

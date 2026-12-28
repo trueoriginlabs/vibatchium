@@ -40,6 +40,18 @@ def _emit(result, json_mode: bool, fallback_key: str | None = None):
     click.echo(result)
 
 
+def _no_line_of_its_own(error: str) -> str:
+    """An error can quote the page, for one what `eval` throws: no control codes, and what looks
+    like a line of vb begins with spaces."""
+    return "\n  ".join("".join(c if c.isprintable() else " " for c in line) for line in error.split("\n"))
+
+
+def _place(url: str) -> str:
+    """An address for stderr, which often ends up in a log file: what follows ? or # can be a secret."""
+    place = re.split(r"(?<=[?#])", url, maxsplit=1)[0]
+    return place[:200] + ("…" if place[:200] != url else "")
+
+
 def _say_the_rest(result: dict, printed: str) -> None:
     """The command has printed one value of its answer. What else matters goes to stderr, one line
     each. Much of it comes from the page: no line breaks, no control codes."""
@@ -61,16 +73,16 @@ def _say_the_rest(result: dict, printed: str) -> None:
                     said += f"; for yes: `{vb} click TARGET --accept-dialog`"
             lines.append(said)
         elif "new_tab" in e:
-            where = e["new_tab"] or "still without an address"
+            where = _place(e["new_tab"]) or "still without an address"
             lines.append(f"a new tab opened: {where}. " + ("It is the active one now" if e.get("active")
                          else "It is not the active one") + f"; `{vb} pages` lists all")
         elif "download" in e:
             lines.append(f"a file was downloaded: {e['download']}. `{vb} download save {e.get('index')} PATH` saves it")
     if refused := result.get("refused_fields"):
-        lines.append("the browser did not send the form. Refused: "
+        lines.append("the browser refused these fields: "
                      + "; ".join(f"{f.get('field')}: {f.get('reason')}" for f in refused))
-    if "url" in result and printed not in ("url", "text"):
-        lines.append(f"the address is now {result['url']}")
+    if "url" in result and printed in ("clicked", "pressed"):       # there only if it has changed
+        lines.append(f"the address is now {_place(result['url'])}")
     if result.get("still_rendering") or result.get("still_loading"):
         lines.append(f"the page is still loading. `{vb} text --settle` waits up to 5 s and reads it")
     if result.get("prompt_injection_risk") in ("medium", "high", "critical"):
@@ -5406,7 +5418,7 @@ def main():
     try:
         cli(obj={})
     except DaemonError as exc:
-        click.echo(f"error: {exc}", err=True)
+        click.echo(f"error: {_no_line_of_its_own(str(exc))}", err=True)
         sys.exit(1)
     except DaemonNotRunning as exc:
         click.echo(f"daemon not running: {exc}", err=True)

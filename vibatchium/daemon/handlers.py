@@ -370,8 +370,8 @@ async def _custom_option(frame, wanted: str):
         if await bounded(found.count(), "options") != 1:
             found = part
             if (n := await bounded(part.count(), "options")) > 1:
-                names = [" ".join(t.split()) for t in
-                         await bounded(part.all_inner_texts(), "options")]
+                names = [" ".join("".join(c if c.isprintable() else " " for c in t).split())
+                         for t in await bounded(part.all_inner_texts(), "options")]
                 raise ValueError(f"{wanted!r} matches {n} options, none of them exactly: "
                                  f"{', '.join(names[:8])}")
     text = await found.first.inner_text()
@@ -406,51 +406,69 @@ _CLICK_TARGET_JS = "els => {" + _REFUSED_JS + """
     refused: sends(button) ? refusedBy(button.form, button) : []};
 }"""
 
+# What has the keyboard, as deep as can be seen from here: closed web components show only themselves.
+_HOLDER_JS = """const holder = el => {
+  let has = el.getRootNode().activeElement || el.ownerDocument.activeElement;
+  while (has && has.shadowRoot && has.shadowRoot.activeElement) has = has.shadowRoot.activeElement;
+  return has;
+};"""
+
+# Remembers the fields that the browser refuses: it fires `invalid` at each. In our own world, where
+# the page can't see it.
+_HEAR_REFUSED_JS = "([el, byKey]) => {" + _HOLDER_JS + """
+  const from = byKey ? holder(el) : el.closest('button, input'), form = from && from.form, heard = new Map();
+  if (!form) return null;
+  const hear = e => e.target.form === form && heard.size < 10 && heard.set(e.target,
+    {field: String(e.target.name || e.target.id || e.target.type).slice(0, 60), reason: String(e.target.validationMessage).slice(0, 200)});
+  const root = from.getRootNode();
+  root.addEventListener('invalid', hear, true);
+  return () => { root.removeEventListener('invalid', hear, true); return [...heard.values()]; };
+}"""
+
 # Puts the focus on the element, the way Playwright does right before it types, and looks where
-# the keyboard is now. `why`: the reason if a key would go elsewhere.
-_TAKE_FOCUS_JS = "(el, {types, atStart, sends: enter}) => {" + _REFUSED_JS + """
+# the keyboard is now. `why`: the reason if a key would go elsewhere. `later`: that can change by
+# itself. `stay`: the keyboard is on a field inside, and Playwright would take it away from there.
+_TAKE_FOCUS_JS = "([el, {types, atStart, sends: enter}]) => {" + _REFUSED_JS + _HOLDER_JS + r"""
   const doc = el.ownerDocument, page = n => n === doc.body || n === doc.documentElement;
-  const name = n => {
-    const says = (k, v) => v ? ' ' + k + '=' + String(v).slice(0, 40) : '';
-    return n ? '<' + n.localName.slice(0, 40) + (says('id', n.id) || says('name', n.getAttribute('name'))) + '>' : 'nothing';
-  };
+  // The page chooses these names. They stay in the line that they are put into.
+  const word = v => String(v).slice(0, 40).replace(/[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ');
+  const says = (k, v) => v ? ' ' + k + '=' + word(v) : '';
+  const name = n => n ? '<' + word(n.localName) + (says('id', n.id) || says('name', n.getAttribute('name'))) + '>' : 'nothing';
   const within = (outer, n) => { for (; n; n = n.assignedSlot || n.parentNode || n.host) if (n === outer) return true; return false; };
-  // What has the keyboard, as deep as can be seen from here: closed web components show only themselves.
-  const holder = () => {
-    let has = el.getRootNode().activeElement || doc.activeElement;
-    while (has && has.shadowRoot && has.shadowRoot.activeElement) has = has.shadowRoot.activeElement;
-    return has;
-  };
   let editor = null;
   for (let n = el; n && n.isContentEditable; n = n.parentElement) editor = n;
-  if (editor && editor !== el && el.localName !== 'input' && el.localName !== 'textarea')
+  if (editor === doc.documentElement) editor = doc.body;
+  if (editor && editor !== el && !page(el) && el.localName !== 'input' && el.localName !== 'textarea')
     return {why: name(el) + ' is a part of the editor ' + name(editor) + ', which takes the keys. Target that one'};
-  const before = holder(), had = before === el;
-  if (editor && !had && before && before.blur) before.blur();
-  const frame = /^i?frame$/.test(el.localName);
-  if (!(frame && had)) el.focus();        // a second time would take it from the field inside
+  const before = holder(el), had = before === el, frame = /^i?frame$/.test(el.localName);
+  // In a closed web component it can't be seen what has the keyboard, only that something has.
+  const stay = had ? frame || types && el.localName.includes('-')
+    : types && !page(el) && within(el, before) && (before.isContentEditable || before.matches('input, textarea, iframe, frame'));
+  if (!stay) el.focus();
   const label = el.closest('label');
-  let has = holder();
+  let has = holder(el);
   if (label && !within(el, has) && !el.closest('a, input, textarea, button, select, [role=link], [role=button], [role=checkbox], [role=radio]')) {
     label.focus();      // goes on to its field
-    has = holder();
+    has = holder(el);
   }
   if (atStart && !had && has === el && el.localName === 'input') try { has.setSelectionRange(0, 0); } catch (e) {}
   // A field in a frame has the keyboard only if the frame has it.
   let outside = null;
   for (let w = doc.defaultView; !outside && w.frameElement; w = w.parent) {
     const there = w.frameElement.getRootNode().activeElement;
-    if (there !== w.frameElement) outside = there;
+    if (there !== w.frameElement) outside = there || w.parent.document.body;
   }
-  const target = ' Target the field itself (`map` lists it)';
-  const ok = !outside && (page(el) ? !types || !has || page(has)
-    : within(el, has) || label && label.control === has);
+  const target = ' Target the field itself (`map` lists it)', nobody = !has || page(has);
+  // A key goes to the page if nothing has the keyboard, and the page may listen for it.
+  const ok = !outside && (page(el) ? !types || nobody : nobody ? !types : within(el, has) || label && label.control === has);
   if (!ok) {
-    const what = page(el) ? 'the page itself' : name(el);
-    return {why: what + (page(el) ? " doesn't have the keyboard" : el.matches(':disabled') ? ' is disabled' : " can't take the keyboard")
-      + ', and ' + name(outside || has) + ' has it.' + target};
+    const field = label && label.control || el;
+    const off = field.matches(':disabled') ? ' is disabled' : field.checkVisibility({visibilityProperty: true}) ? '' : ' is hidden';
+    return {later: !!off,
+      why: (page(el) ? "the page itself doesn't have the keyboard" : off ? name(field) + off : name(el) + " can't take the keyboard")
+        + ', and ' + name(outside || has) + ' has it.' + target};
   }
-  if (types && has.readOnly) return {why: name(has) + ' is read-only'};
+  if (types && has.readOnly) return {later: true, why: name(has) + ' is read-only'};
   let refused = [];
   if (enter && has.form && has.form.elements instanceof HTMLFormControlsCollection) {
     if (sends(has)) refused = refusedBy(has.form, has);
@@ -461,7 +479,7 @@ _TAKE_FOCUS_JS = "(el, {types, atStart, sends: enter}) => {" + _REFUSED_JS + """
       refused = button || fields.length === 1 ? refusedBy(has.form, button) : [];
     }
   }
-  return {why: null, refused, frame};
+  return {why: null, refused, frame, stay};
 }"""
 
 # In the frame that is the target: the field that has the keyboard, or null.
@@ -492,18 +510,51 @@ class _Until:
                             f"all the same: look at the page before you repeat it")
 
 
-async def _until_ready(loc, until: _Until, *, editable: bool = False, checked: bool | None = None) -> tuple[int, list]:
+@contextlib.asynccontextmanager
+async def _its_frame(loc, what: str, limit: float):
+    """The element as a handle, and its frame, to run a script on it in our own world: `evaluate` of
+    a locator runs in the page's, where the page can see what it does."""
+    handle = await bounded(loc.element_handle(timeout=limit * 1000), what, limit)
+    try:
+        yield handle, await bounded(handle.owner_frame(), what, limit)
+    finally:
+        await bounded(handle.dispose(), what, limit)
+
+
+async def _look_at(loc, what: str, limit: float) -> dict:
+    """How many elements match, and what one is like. `evaluate_all` finds nothing in a closed web
+    component, but `count` does."""
+    seen = await bounded(loc.evaluate_all(_CLICK_TARGET_JS), what, limit)
+    if seen["n"] or not (n := await bounded(loc.count(), what, limit)):
+        return seen
+    if n > 1:
+        return {**seen, "n": n}
+    async with _its_frame(loc, what, limit) as (el, frame):
+        return await bounded(frame.evaluate(_CLICK_TARGET_JS, [el]), what, limit)
+
+
+async def _focus_on(loc, ask: dict, what: str, limit: float) -> dict | None:
+    """What `_TAKE_FOCUS_JS` says about the element. None: nothing matches."""
+    seen = await bounded(loc.evaluate_all(
+        "(els, ask) => els.length === 1 ? (" + _TAKE_FOCUS_JS + ")([els[0], ask]) : null", ask), what, limit)
+    if seen or not await bounded(loc.count(), what, limit):
+        return seen
+    async with _its_frame(loc, what, limit) as (el, frame):     # an error if there are two
+        return await bounded(frame.evaluate(_TAKE_FOCUS_JS, [el, ask]), what, limit)
+
+
+async def _until_ready(loc, until: _Until, *, editable: bool = False, checked: bool | None = None) -> tuple[int, bool]:
     """Wait until Playwright would act on it, only by asking: an action that waits in the driver
     can't be called off any more when nobody waits for it. Returns the time that is left for it,
-    and the fields for which the browser won't send the form of this button. In doubt it is ready:
+    and whether the browser would refuse to send the form of this button. In doubt it is ready:
     Playwright then says what is wrong. ``checked``: it is done already if the box is in this state."""
     last = min(_LAST_TRY_MS, until.limit_ms // 2)
-    refused: list = []
+    refuses = False
     while True:
         limit = max(0.2, min(5.0, until.left_ms() / 1000))
         try:
-            seen = await bounded(loc.evaluate_all(_CLICK_TARGET_JS), until.what, limit)
-            refused, n = seen["refused"], seen["n"]
+            seen = await _look_at(loc, until.what, limit)
+            refuses, n = bool(seen["refused"]), seen["n"]
             ready = n > 1 or n == 1 and (
                 (seen["plain"] or await bounded(loc.is_visible(), until.what, limit)
                  and await bounded(loc.is_enabled(), until.what, limit))
@@ -516,8 +567,31 @@ async def _until_ready(loc, until: _Until, *, editable: bool = False, checked: b
         _caller.stop_if_gone(until.what)
         left = until.left_ms()
         if ready or left <= last:
-            return max(left, last), refused
+            return max(left, last), refuses
         await asyncio.sleep(_ASK_EVERY_S)
+
+
+async def _hear_refused(loc, *, by_key: bool):
+    """From now on, remember what the browser refuses of the form that this input would send.
+    Asked only if a field looks wrong. What it is and whether the form goes out can still change:
+    the script of the button may fill it in, or send it in a way of its own."""
+    try:
+        async with _its_frame(loc, "form", 2) as (el, frame):
+            return await bounded(frame.evaluate_handle(_HEAR_REFUSED_JS, [el, by_key]), "form", 2)
+    except Exception as exc:  # noqa: BLE001 — then nothing is said about the form
+        log.debug("refused fields: %s", exc)
+        return None
+
+
+async def _heard_refused(heard) -> list:
+    """The fields that it did refuse, and the end of listening. None if the page is another one."""
+    if heard is None:
+        return []
+    try:
+        return await bounded(heard.evaluate("stop => stop ? stop() : []"), "form", 2)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("refused fields: %s", exc)
+        return []
 
 
 async def _act_once(act, left: int, until: _Until) -> dict:
@@ -537,33 +611,47 @@ async def _act_once(act, left: int, until: _Until) -> dict:
 
 async def _take_focus(loc, target: str, until: _Until, *, types: bool, at_start: bool = True, sends: bool = False) -> dict:
     """Put the focus on the target and make sure that it is there: keys go to whatever has it.
-    Returns `refused`, the fields for which the browser won't send the form on Enter (``sends``),
-    and `frame`: the target is one, and Playwright would take the focus from the field inside."""
-    while not await bounded(loc.count(), until.what, max(0.2, min(10.0, until.left_ms() / 1000))):
+    A field that isn't there, hidden, disabled or read-only gets the time limit to change that, and
+    so does a page that is too busy to answer. Returns `refused`, the fields for which the browser
+    won't send the form on Enter (``sends``), and `stay`: the keyboard is on a field inside the
+    target, and Playwright would take it away."""
+    ask = {"types": types, "atStart": at_start, "sends": sends}
+    while True:
+        limit, seen = max(0.2, until.left_ms() / 1000), None
+        try:
+            seen = await _focus_on(loc, ask, until.what, limit)
+            if types and seen and seen.get("frame"):
+                seen["why"] = await _no_field_in_frame(loc, until.what, limit)
+            failed = None
+        except (TimeoutError, PlaywrightTimeoutError) as exc:
+            failed = exc        # the page is busy, or the element went away just now
         _caller.stop_if_gone(until.what)
-        if until.left_ms() <= 0:
-            raise TimeoutError(f"{until.what} timed out after {until.limit_ms}ms: nothing on the page matched "
-                               f"{target}. Read the page again (map_compact) for current refs and names.")
+        if seen and not seen["why"]:
+            return seen
+        if seen and not seen.get("later") or until.left_ms() <= 0:
+            break
         await asyncio.sleep(_ASK_EVERY_S)
-    seen = await bounded(loc.evaluate(_TAKE_FOCUS_JS, {"types": types, "atStart": at_start, "sends": sends}), "focus check")
-    if types and seen.get("frame"):
-        handle = await loc.element_handle()
-        inside = await bounded(handle.content_frame(), "frame")
-        if inside is not None and not await bounded(inside.evaluate(_FIELD_IN_FRAME_JS), "focus check"):
-            seen["why"] = ("no field in this frame has the keyboard. Target the field: `map` lists those in "
-                           "frames too")
-    if seen["why"]:
+    if seen:
         raise RuntimeError(f"{'nothing was typed' if types else 'no key was pressed'}: {seen['why']}"
                            + ("" if types else ", or use `keys` for a key that is meant for the page"))
-    _caller.stop_if_gone(until.what)
-    return seen
+    why = (f"nothing on the page matched {target}. Read the page again (map_compact) for current refs and names."
+           if failed is None else "the page didn't answer. Its main thread is busy or it is navigating")
+    raise TimeoutError(f"{until.what} timed out after {until.limit_ms}ms: {why}")
+
+
+async def _no_field_in_frame(loc, what: str, limit: float) -> str | None:
+    """The target is a frame that has the keyboard. Has a field in it?"""
+    async with _its_frame(loc, what, limit) as (el, _):
+        inside = await bounded(el.content_frame(), what, limit)
+    if inside is None or await bounded(inside.evaluate(_FIELD_IN_FRAME_JS), what, limit):
+        return None
+    return "no field in this frame has the keyboard. Target the field: `map` lists those in frames too"
 
 
 def _more(s, page, was: str, refused: list) -> dict:
-    """What an input did beside: the page has another address, or its form was not sent."""
-    if s.page is page and page.url != was:
-        return {"url": page.url}
-    return {"refused_fields": refused} if refused else {}
+    """What an input did beside: the page has another address, or the browser refused fields."""
+    return {**({"url": page.url} if s.page is page and page.url != was else {}),
+            **({"refused_fields": refused} if refused else {})}
 
 
 async def _resolve_action_target(daemon, args):
@@ -3291,7 +3379,7 @@ def register_all(daemon) -> None:
         page, was = s.page, s.page.url
 
         async def _do_click(loc, until):
-            left, refused = await _until_ready(loc, until)
+            left, refuses = await _until_ready(loc, until)
             # When humanize is on, add a Bezier approach + dwell, but the actual
             # click stays Playwright's verified click (hit-tested at dispatch),
             # so we can never click the wrong element.
@@ -3304,12 +3392,18 @@ def register_all(daemon) -> None:
                     cursor=get_cursor(entry, entry.session.page))
                 if pos is not None:
                     set_cursor(entry, pos, entry.session.page)
-                _caller.stop_if_gone("click")
                 more["delay"] = sample_dwell_ms()
-            out = await _act_once(lambda ms: loc.click(timeout=ms, **more), left, until)
+            heard = await _hear_refused(loc, by_key=False) if refuses else None
+            try:
+                _caller.stop_if_gone("click")
+                # Only now: the page may ask something of its own before, and a banner too.
+                s.noticed.accept_from = page if args.get("accept_dialog") else None
+                out = await _act_once(lambda ms: loc.click(timeout=ms, **more), left, until)
+            finally:
+                s.noticed.accept_from = None
+                refused = await _heard_refused(heard)
             return {"clicked": target, **out, "humanized": humanize, **_more(s, page, was, refused)}
 
-        s.noticed.accept_from = page if args.get("accept_dialog") else None
         try:
             return await _do_click(loc, until)
         except Exception as exc:  # noqa: BLE001
@@ -3335,8 +3429,6 @@ def register_all(daemon) -> None:
             # Re-resolve (snapshot may have been invalidated by the banner click)
             loc = await _resolve_action_target(d, args)
             return {**await _do_click(loc, _Until("click", args)), "auto_dismissed": True}
-        finally:
-            s.noticed.accept_from = None
 
     @daemon.handler("dblclick")
     async def _dblclick(d, args):
@@ -3369,7 +3461,7 @@ def register_all(daemon) -> None:
         left = max(200, until.left_ms())
         try:
             delay = int(args.get("delay_ms", 0))
-            if seen["frame"]:
+            if seen["stay"]:
                 await bounded(entry.session.page.keyboard.type(args["text"], delay=delay), "type", left / 1000)
             elif humanize:
                 from ..humanize import humanized_type
@@ -3402,20 +3494,24 @@ def register_all(daemon) -> None:
         page, was = s.page, s.page.url
         seen = await _take_focus(loc, args["target"], until, types=False,
                                  sends=args["keys"] in ("Enter", "NumpadEnter"))
+        heard = await _hear_refused(loc, by_key=True) if seen["refused"] else None
         out = {"pressed": args["keys"], "on": args["target"]}
         left = max(200, until.left_ms())
         try:
-            if seen["frame"]:
+            _caller.stop_if_gone("press")
+            if seen["stay"]:
                 await bounded(page.keyboard.press(args["keys"]), "press", left / 1000, acts=True)
             else:
                 await loc.press(args["keys"], timeout=left)
         except PlaywrightTimeoutError as exc:
             # The log doesn't say whether the key went out. If a page was asked for since then, it did.
             watch = s.input_watch(page)
-            if watch is None or not watch.open_for(until.limit_ms / 1000 + 1, "document"):
+            if watch is None or not watch.open_for(until.limit_ms / 1000 + 1, "page"):
                 raise until.may_have_acted() from exc
             out["still_loading"] = True
-        return {**out, **_more(s, page, was, seen["refused"])}
+        finally:
+            refused = await _heard_refused(heard)
+        return {**out, **_more(s, page, was, refused)}
 
     @daemon.handler("check")
     async def _check(d, args):

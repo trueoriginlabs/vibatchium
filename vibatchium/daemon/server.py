@@ -25,6 +25,7 @@ import concurrent.futures
 import contextlib
 import copy
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -152,6 +153,7 @@ _PATH_WATCH_INTERVAL = 2.0
 # in, so a daemon that only lives for one job never asks.
 _UPDATE_CHECK_POLL = 3600.0
 
+_SALT = os.urandom(16)
 # How long vb remembers an input that went out unheard.
 REPEAT_S = 120.0
 # A read says that the page isn't finished if a request since the last input is open, but not
@@ -1007,9 +1009,11 @@ class Daemon:
         return result
 
     @staticmethod
-    def _same(cmd, args) -> tuple:
-        """The command, as far as it matters whether it is the same one again."""
-        return cmd, {k: v for k, v in args.items() if k not in ("timeout_ms", "_lease")}
+    def _same(cmd, args) -> bytes:
+        """The command, as far as it matters whether it is the same one again. A hash: what was
+        typed can be a password."""
+        what = {k: v for k, v in args.items() if k not in ("timeout_ms", "_lease")}
+        return hashlib.blake2b(json.dumps([cmd, what], sort_keys=True, default=str).encode(), key=_SALT).digest()
 
     def _note_if_unheard(self, cmd, args, entry) -> None:
         if cmd in self.ONCE_VERBS and _caller.gone():
