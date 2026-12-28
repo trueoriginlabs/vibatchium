@@ -290,7 +290,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
                      "auto_dismiss_banners": _bool(
                          "On 'intercepted' failure, dismiss cookie/consent banners once and retry.",
                          False),
-                     "accept_dialog": _bool("Answer yes to the question (confirm) that this click opens.", False)},
+                     "accept_dialog": _bool("Answer yes to the question (confirm) that the page asks during this click.", False)},
       "required": ["target"]},
      "click", None),
     ("dblclick", "Double-click an @eN ref or CSS selector.",

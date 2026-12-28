@@ -142,7 +142,8 @@ and repeat it only if you want it a second time.
 Limits: a click that waits for something covering its button can't be called
 off, only kept from being repeated. The same goes for `hover`, `select` and
 `upload`, which aren't kept from being repeated either. A retry that names the
-element differently is another command. REST clients that hang up aren't noticed.
+element differently is another command. REST clients that hang up aren't noticed,
+nor an MCP client that gives up without a cancel.
 The client waits 120s, or 30s longer than the command's own `--timeout`.
 
 To break out of a genuinely hung handler use `vb session close <name>` — it
@@ -196,7 +197,8 @@ level for a second, then fill in.
 After a click or another input, `vb text --settle` waits for what the page has
 asked its server since then, and says `still_rendering: true` if that takes over
 5s. Plain reads don't wait, but carry the same flag while such an answer is open.
-A site that keeps a request open, such as a video, costs the 5s and the flag.
+On another page it is as after `go`. A page that changes by script and keeps a
+request open, such as a video, costs the 5s and the flag.
 
 ### A deny that hits the browser by hand too is not a vb bug
 
@@ -640,8 +642,8 @@ not a native window.
 ## Output
 
 - `explore` → JSON to stdout `{url, title, text, screenshot_path?, screenshot_reason?, status, elapsed_ms, closed, blocked?, hint?, walled?, advice?, check_waited_ms?, still_rendering?, queued_ms?}`. `blocked: true` means a 401/403/429/503 or a bot check that vb recognises (`walled`), also with status 200: the text is most likely not the page, and for a check `advice` says what can be done. If Cloudflare checks the browser by itself ("Just a moment..."), `explore` waits up to 20 s for the real page (`check_waited_ms`), less if the check shows a box for a person to tick; `go` doesn't wait. **Text-first.** The MCP tool captures a screenshot *only* as a fallback when the page yields no usable text or is walled (`screenshot` = `auto`|`always`|`never`, `min_text_chars` tunes the auto threshold); when it does, the PNG comes back as a viewable image block, not base64. The CLI still screenshots by default, written to `~/.cache/vibatchium/explores/` (no base64 in stdout); `--auto-screenshot` makes the CLI text-first too, `-o <dir>` writes a chosen dir + markdown summary, `--inline-screenshot` returns base64 inline.
-- Any session command → `page_events`, first in the answer, if something happened beside it: `{"dialog": "confirm", "message": "Delete order 7?", "answered": "no"}`, `{"new_tab": "https://…", "active": true}` (the session is on it), `{"download": "a.pdf", "index": 0}` (`vb download save 0 PATH`; no `download arm` needed, except after `attach`). vb answers dialogs by itself: no, unless you pass `click --accept-dialog` or set `vb dialog accept`. `click` and `press` also give `url` if the address changed, `refused_fields` if the browser won't send the form, and `still_loading: true` if the click went out but the new page hasn't answered in time: don't click again. The CLI prints one value and says the rest on stderr, in lines that start with `vb: `.
-- `type` and `press` → an error if the keys would go elsewhere: it names what has the keyboard. Target the field itself, or its label.
+- Any session command → `page_events`, first in the answer, if something happened beside it: `{"dialog": "confirm", "message": "Delete order 7?", "answered": "no"}`, `{"new_tab": "https://…", "active": true}` (the session is on it), `{"download": "a.pdf", "index": 0}` (`vb download save 0 PATH`; no `download arm` needed, except after `attach`). vb answers dialogs by itself: no, unless you pass `click --accept-dialog` or set `vb dialog accept`. `click` and `press` also give `url` if the address changed, `refused_fields` if the browser refused fields of the form, and `still_loading: true` if the click went out but the new page hasn't answered in time: don't click again. The CLI prints one value and says the rest on stderr, in lines that start with `vb: `.
+- `type` and `press` → an error if the keys would go elsewhere: it names what has the keyboard. Target the field itself, or its label. They wait up to 30 s for a hidden or disabled field first.
 - `expect` (MCP and SDK, no `vb` command) → `{passed, failures[]}`. Waits up to `timeout_ms` (10 s) until the element, the text and the address are as asked.
 - `research` → per-thread markdown + landing screenshots + `index.md` in `--output-dir`.
 - `screenshot` → PNG via `--path`. `text`/`html`/`content` → stdout. `--tiles` slices a full-page capture into fixed-height (`--tile-height`, default 1024px) PNG tiles written to disk (0600) — returns `{tiles:[paths], count}`, never base64 — for layout-heavy pages a vision-capable agent then reads tile-by-tile. The session's real viewport is used (no exotic fixed width — that's a fingerprint signal). Needs Pillow (the `[annotate]` extra). Output is 1 image pixel per CSS pixel unless the session was started with `--scale N` (see *Retina / 2× captures*), which multiplies every capture path — plain, `--full-page`, `--tiles`, `--annotate` — by N.

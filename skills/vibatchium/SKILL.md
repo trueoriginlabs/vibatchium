@@ -77,7 +77,7 @@ working when the DOM shifts.
 4ms did not happen. Check the URL changed, the count rose, the element appeared.
 vb says on stderr (`vb: ...`), or with `--json` in `page_events`, `url` and
 `refused_fields`, if a dialog, a new tab or a download came up, or the browser
-refused to send the form. It answers dialogs with no: `click --accept-dialog`
+refused fields of the form. It answers dialogs with no: `click --accept-dialog`
 says yes.
 
 ## Finding pages (`vb search`)
