@@ -12,7 +12,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 
 import pytest
 
@@ -156,7 +155,7 @@ def test_setup_registers_min(tmp_path, monkeypatch):
 # ─── the real stdio handshake ───────────────────────────────────────────
 
 
-def _handshake(caps: str) -> dict:
+def _handshake(caps: str, tmp_path) -> dict:
     """Run `vb mcp --caps <caps>` and return {tools, tools_bytes, instr_bytes}.
 
     Private HOME + XDG_RUNTIME_DIR: list_tools only talks to a daemon when the
@@ -164,8 +163,8 @@ def _handshake(caps: str) -> dict:
     so this can never reach a shared daemon.
     """
     env = dict(os.environ)
-    env["HOME"] = tempfile.mkdtemp(prefix="vbcaps-home-")
-    env["XDG_RUNTIME_DIR"] = tempfile.mkdtemp(prefix="vbcaps-rt-")
+    env["HOME"] = str(tmp_path)
+    env["XDG_RUNTIME_DIR"] = str(tmp_path)
     env.pop("XDG_CONFIG_HOME", None)
     proc = subprocess.Popen(
         [sys.executable, "-c", "from vibatchium.cli import main; main()",
@@ -209,9 +208,9 @@ def _handshake(caps: str) -> dict:
 
 
 @pytest.mark.timeout(60)
-def test_min_handshake_lists_twelve_tools_at_a_fraction_of_lean():
-    mn = _handshake("min")
-    lean = _handshake("lean")
+def test_min_handshake_lists_twelve_tools_at_a_fraction_of_lean(tmp_path):
+    mn = _handshake("min", tmp_path)
+    lean = _handshake("lean", tmp_path)
     assert set(mn["tools"]) == MIN_TOOLS
     assert len(lean["tools"]) > 4 * len(mn["tools"])
     # ~tokens = bytes/4. min must be a real diet, not a rounding error.
