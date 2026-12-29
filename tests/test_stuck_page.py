@@ -212,6 +212,15 @@ def test_without_self_heal_it_is_the_same():
         site.close()
 
 
+def test_a_caller_does_not_say_what_was_spent(vb):
+    """The number is vb's own."""
+    vb.go("/one")
+    for sent in ("a text", 10 ** 9, -10 ** 9):
+        assert vb("click", target="#b", _spent_ms=sent)["clicked"]
+        error, took = _timed(vb.error, "click", target="#zz", _spent_ms=sent, timeout_ms=2000)
+        assert "nothing on the page matched" in error and 1 < took < 4, (error, took)
+
+
 def test_expect_says_so_too(vb):
     _hangs(vb, "/once")
     for asked in ({"target": "#zz"}, {"text_contains": "zz"}):

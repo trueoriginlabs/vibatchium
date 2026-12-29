@@ -608,6 +608,7 @@ class Daemon:
         cmd = req.get("cmd")
         args = req.get("args") or {}
         self._last_activity = time.monotonic()   # 0.9.1: feeds the idle reaper
+        args.pop("_spent_ms", None)     # vb's own (captcha_gate.count), not for a caller to set
         # Extract + consume the session selector; default to active session.
         explicit_session = args.pop("_session", None)
         if explicit_session is not None and explicit_session != "":
