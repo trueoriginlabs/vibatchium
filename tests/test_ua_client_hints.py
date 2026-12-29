@@ -53,22 +53,32 @@ def test_add_joins_the_last_existing_switch_and_adds_nothing_else():
     assert B.add_disabled_feature(out, "UACHOverrideBlank") == out  # idempotent
 
 
-def test_playwright_list_matches_the_installed_driver():
-    """Tripwire: our copy must match what patchright actually passes, or the
-    merged switch would re-enable a feature Playwright disables."""
+def _driver_source(has: str) -> str:
     import patchright
     lib = Path(patchright.__file__).parent / "driver" / "package" / "lib"
     src = None
     for f in [lib / "coreBundle.js",
               *lib.glob("server/chromium/chromiumSwitches.js")]:
-        if f.exists() and "disabledFeatures" in (txt := f.read_text(errors="replace")):
+        if f.exists() and has in (txt := f.read_text(errors="replace")):
             src = txt
             break
-    assert src, f"can't find Playwright's disabledFeatures under {lib}"
+    assert src, f"can't find Playwright's {has} under {lib}"
+    return src
+
+
+def test_playwright_list_matches_the_installed_driver():
+    """Tripwire: our copy must match what patchright actually passes, or the
+    merged switch would re-enable a feature Playwright disables."""
+    src = _driver_source("disabledFeatures")
     m = re.search(r"disabledFeatures\s*=\s*\[(.*?)\]", src, re.S)
     assert m, "disabledFeatures array not found — driver layout changed"
     body = re.sub(r"//[^\n]*", "", m.group(1))
     assert tuple(re.findall(r'"([^"]+)"', body)) == B.PLAYWRIGHT_DISABLED_FEATURES
+
+
+def test_playwrights_enabled_list_matches_the_installed_driver():
+    found = re.findall(r'"--enable-features=([^"]*)"', _driver_source("--enable-features="))
+    assert [tuple(f.split(",")) for f in found] == [B.PLAYWRIGHT_ENABLED_FEATURES]
 
 
 # ─── launch args ────────────────────────────────────────────────────────
@@ -120,6 +130,14 @@ async def test_no_override_launches_are_unchanged(monkeypatch, tmp_path):
     assert _switches(await _launch_args(monkeypatch, tmp_path, None)) == []
     args = await _launch_args(monkeypatch, tmp_path, None, proxy=PROXY)
     assert _effective(args) == []
+
+
+@pytest.mark.parametrize("more", [{}, {"proxy": PROXY}, {"gpu": True}, {"device_scale_factor": 2}])
+async def test_each_launch_keeps_playwrights_enabled_list_and_has_room_for_no_page(monkeypatch, tmp_path, more):
+    args = await _launch_args(monkeypatch, tmp_path, UA, **more)
+    last = [a for a in args if a.startswith("--enable-features=")][-1]
+    assert last.partition("=")[2].split(",") == [*B.PLAYWRIGHT_ENABLED_FEATURES, B.KEEP_NO_PAGES]
+    assert "--disable-back-forward-cache" not in args
 
 
 # ─── live: every launchable binary keeps its brands ─────────────────────

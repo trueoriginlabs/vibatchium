@@ -202,6 +202,20 @@ PLAYWRIGHT_DISABLED_FEATURES = (
     "msEdgeUpdateLaunchServicesPreferredVersion",
 )
 
+# The same for its `--enable-features`: ours replaces it, so it repeats the list.
+PLAYWRIGHT_ENABLED_FEATURES = ("CDPScreenshotNewSurface",)
+
+# Chrome keeps the last pages of a tab in memory, to show them again at once on back and forward.
+# The driver isn't made for that (playwright.dev/docs/navigations): such a page has no iframes for
+# it, and waits for "loaded" run into their limit. The kept pages also cost memory: with eight
+# sites in one tab 700 MB instead of 354.
+#
+# Room for no page, and not `--disable-back-forward-cache`: with that switch a site can tell that
+# the cache is off (`pagehide` says persisted: false on every page that is left, and after back
+# `notRestoredReasons` is null). Like this it sees what it sees in any Chrome that has thrown the
+# page out to save memory.
+KEEP_NO_PAGES = "BackForwardCacheSize:cache_size/0"
+
 
 def add_disabled_feature(args: list[str], feature: str) -> list[str]:
     """Disable ``feature`` without changing which other features are disabled.
@@ -698,6 +712,7 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     _cache_mb = disk_cache_mb()
     if _cache_mb > 0:
         extra_args.append(f"--disk-cache-size={_cache_mb * 1024 * 1024}")
+    extra_args.append("--enable-features=" + ",".join([*PLAYWRIGHT_ENABLED_FEATURES, KEEP_NO_PAGES]))
     # Headless Chrome leaks `HeadlessChrome` in the UA string (main page +
     # SharedWorkers + the User-Agent header). De-Headless it browser-wide via
     # the `--user-agent` flag so it reaches every target — a context-level
