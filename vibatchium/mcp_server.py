@@ -139,7 +139,9 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
                      "full_page": _bool("Full-page vs viewport screenshot, when one is captured.", False),
                      "min_text_chars": _int("Auto-mode fallback threshold: capture a screenshot if "
                                             "the page's extracted text is shorter than this.", 64),
-                     "skip_verify": _bool("Skip DNS pre-check (trusted URLs only).", False)},
+                     "skip_verify": _bool("Skip DNS pre-check (trusted URLs only).", False),
+                     "session": _str("Leave it out: explore then has a browser of its own, deleted "
+                                     "afterwards. With a name it uses that session.")},
       "required": ["url"]},
      "explore", None),
     ("expect",
@@ -1123,7 +1125,7 @@ def _build_instructions(caps: set[str] | None) -> str | None:
     entries = [_ENTRY_LINES[v] for v in ("explore", "go", "screenshot")
                if v in exposed]
     # Same rule for the concurrency advice: `--caps min` has no session_lease.
-    lease_hint = ("; use `session_lease` to coordinate if you must share one"
+    lease_hint = ("; use `session_lease` to coordinate if you must share one, and pass its token as `lease`"
                   if "session_lease" in exposed else "")
     head = f"""\
 When WebFetch / WebSearch / curl comes back with any of these, the page is NOT unreachable — it's behind a wall a plain HTTP client can't pass:
@@ -1186,15 +1188,9 @@ def _augment_schema_with_session(schema: dict) -> dict:
     """
     new = {**schema}
     props = dict(new.get("properties") or {})
-    props.setdefault("session", _str(
-        "Optional session name to target (omit for the shared 'default'). On a "
-        "daemon shared with other agents, pass a UNIQUE name for stateful "
-        "multi-step work (go→click→fill) so you don't collide on 'default'."
-    ))
-    props.setdefault("lease", _str(
-        "Optional lease token to present if the target session is leased "
-        "(0.7.0). Threaded per-call; never read from the server's env."
-    ))
+    # At each tool, so short. The server's instructions say it once, and why.
+    props.setdefault("session", _str("Session name. Use one of your own, the same for every step."))
+    props.setdefault("lease", _str("Token of a leased session."))
     new["properties"] = props
     return new
 

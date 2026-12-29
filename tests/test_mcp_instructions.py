@@ -131,3 +131,16 @@ async def test_initialize_handshake_delivers_instructions_over_the_wire():
                 assert "explore" in instr
                 assert "DO NOT report failure" in instr
             tg.cancel_scope.cancel()
+
+
+def test_what_holds_for_every_tool_is_said_once():
+    """`session` and `lease` stand at each tool: a sentence there costs 144 times its length."""
+    instructions = M._build_instructions(None)
+    assert "`session`" in instructions and "`lease`" in instructions
+    for name, _, schema, *_ in M._filter_tools(None):
+        props = M._augment_schema_with_session(schema)["properties"]
+        assert len(props["lease"]["description"]) < 40
+        if name == "explore":       # a name there costs it its throwaway browser
+            assert props["session"]["description"].startswith("Leave it out")
+        else:
+            assert len(props["session"]["description"]) < 70, name

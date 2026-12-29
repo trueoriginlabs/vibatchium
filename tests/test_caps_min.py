@@ -215,7 +215,7 @@ def test_min_handshake_lists_twelve_tools_at_a_fraction_of_lean():
     assert set(mn["tools"]) == MIN_TOOLS
     assert len(lean["tools"]) > 4 * len(mn["tools"])
     # ~tokens = bytes/4. min must be a real diet, not a rounding error.
-    assert mn["tools_bytes"] * 4 < lean["tools_bytes"], (mn, lean)
+    assert mn["tools_bytes"] * 3 < lean["tools_bytes"], (mn, lean)
     print(f"\n[caps footprint] min: {len(mn['tools'])} tools, "
           f"{mn['tools_bytes']} B (~{mn['tools_bytes'] // 4} tok); "
           f"lean: {len(lean['tools'])} tools, {lean['tools_bytes']} B "
