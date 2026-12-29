@@ -12,6 +12,7 @@ import base64
 import contextlib
 import http.client
 import http.server
+import importlib.metadata
 import json
 import os
 import re
@@ -27,7 +28,7 @@ import pytest
 from patchright._impl import _driver, transport
 from patchright.async_api import async_playwright
 
-from vibatchium import client
+from vibatchium import cli, client, updates
 from vibatchium.client import DaemonError
 from vibatchium.daemon import browser, driver_guard
 
@@ -358,13 +359,67 @@ def test_calls_of_a_daemon_from_before_the_update_end_at_their_limit(monkeypatch
     asyncio.run(go())
 
 
+# As with a Patchright from before 1.65, which has no such module.
+OLD = """import sys, patchright.async_api, patchright._impl as i
+del i.transport; sys.modules["patchright._impl.transport"] = None
+"""
+
+
 def test_no_daemon_starts_on_a_driver_that_gives_the_login_away(monkeypatch):
-    """The Patchrights before 1.65 don't have this module."""
     monkeypatch.setattr(client, "daemon_is_running", lambda: False)
     monkeypatch.setattr(client, "DAEMON_CMD", [
-        sys.executable, "-c", "import sys; sys.modules['patchright._impl.transport'] = None; import vibatchium.daemon.server"])
-    with pytest.raises(client.DaemonError, match=r"rc=1.*too old.*vb update"):
+        sys.executable, "-c", OLD + "from vibatchium.daemon.server import main; main()"])
+    monkeypatch.setattr(updates, "driver_too_old", lambda: True)       # in this process
+    with pytest.raises(client.DaemonError, match="too old for this version of vibatchium") as error:
         client.spawn_daemon(wait=20)
+    assert str(error.value).endswith(": " + updates.repair_command())
+
+
+@pytest.mark.parametrize("args", [["--version"], ["update", "--help"], ["setup", "--help"]])
+def test_the_commands_that_repair_it_work_with_an_old_driver(args):
+    """`vb` itself crashed when it loaded the daemon's modules."""
+    r = subprocess.run([sys.executable, "-c", OLD + "from vibatchium.cli import main; main()", *args],
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0 and r.stdout, r.stderr
+
+
+@pytest.mark.parametrize("editable, pip, command", [
+    (True, True, "{exe} -m pip install -e '{repo}[all]'"), (True, False, "uv pip install --python {exe} -e '{repo}[all]'"),
+    (False, True, "vb update")], ids=["clone-pip", "clone-uv", "package"])
+def test_the_error_has_the_command_for_this_install(monkeypatch, editable, pip, command):
+    monkeypatch.setattr(updates, "is_editable", lambda: editable)
+    monkeypatch.setattr(updates, "_installed_extras", lambda: "[all]")
+    monkeypatch.setattr("importlib.util.find_spec", lambda name: object() if pip and name == "pip" else None)
+    repo = Path(updates.__file__).resolve().parents[1]
+    assert updates.why_no_daemon().endswith(": " + command.format(exe=sys.executable, repo=repo))
+
+
+@pytest.mark.parametrize("installed, extras", [
+    ("pillow anthropic aiohttp fastapi uvicorn curl_cffi pytest", "[all]"), ("pillow curl_cffi", "[annotate,fetch]"),
+    ("pillow fastapi", "[annotate]"), ("", "")])
+def test_the_command_names_the_extras_that_are_installed(monkeypatch, installed, extras):
+    needs = ['patchright>=1', 'pillow>=13; extra == "annotate"', "curl_cffi>=0.17.1; extra == 'fetch'",
+             'fastapi>=0.1; extra == "rest"', 'uvicorn[standard]>=0.2; extra == "rest"', 'pytest>=8; extra == "dev"',
+             'ruff>=0.6; extra == "dev"', *(f'{p}>=1; extra == "all"' for p in (
+                 "pillow", "anthropic", "aiohttp", "fastapi", "uvicorn[standard]", "curl_cffi"))]
+
+    def distribution(name):
+        if name not in installed.split():
+            raise importlib.metadata.PackageNotFoundError(name)
+        return name
+    monkeypatch.setattr(importlib.metadata, "requires", lambda name: needs)
+    monkeypatch.setattr(importlib.metadata, "distribution", distribution)
+    assert updates._installed_extras() == extras
+
+
+def test_update_repairs_a_clone_whose_packages_are_too_old(monkeypatch):
+    ran = []
+    monkeypatch.setattr(cli, "_is_editable_install", lambda: True)
+    monkeypatch.setattr(updates, "driver_too_old", lambda: True)
+    monkeypatch.setattr(updates, "repair_command", lambda: "uv pip install -e '/a b'")
+    monkeypatch.setattr(cli, "_run", lambda cmd, *, capture: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0))
+    assert cli._update_dist(None)[0] == 0
+    assert ran == [["uv", "pip", "install", "-e", "/a b"]]
 
 
 FORMS = ['eventsHelper.addEventListener(session, "Fetch.requestPaused", this._onRequestPaused.bind(this, sessionInfo)),',

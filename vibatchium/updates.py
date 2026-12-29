@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -65,6 +66,53 @@ def is_editable() -> bool:
         return bool(durl and '"editable":true' in durl.replace(" ", ""))
     except Exception:  # noqa: BLE001
         return False
+
+
+def driver_too_old() -> bool:
+    """Patchright from before 1.65, for example after a `git pull` without an install. It gives a
+    proxy's login to any website that asks for one, so the daemon doesn't start on it."""
+    from importlib.util import find_spec
+    try:
+        return find_spec("patchright._impl.transport") is None
+    except ImportError:         # none at all
+        return True
+
+
+def _installed_extras() -> str:
+    """`[all]` or the like: the extras of which every package is installed. Nobody keeps a note of
+    them, and an install that doesn't name them leaves their packages as old as they are."""
+    from importlib.metadata import distribution, requires
+    needs: dict[str, set[str]] = {}
+    for line in requires("vibatchium") or []:
+        if m := re.fullmatch(r"([\w.-]+).*extra == ['\"]([\w-]+)['\"].*", line):
+            needs.setdefault(m[2], set()).add(m[1])
+
+    def there(name: str) -> bool:
+        try:
+            return bool(distribution(name))
+        except ImportError:
+            return False
+    have = {extra: names for extra, names in needs.items() if all(map(there, names))}
+    most = sorted(e for e, names in have.items() if not any(names < more for more in have.values()))
+    return f"[{','.join(most)}]" if most else ""
+
+
+def repair_command() -> str:
+    """Installs the packages that this version needs."""
+    if not is_editable():
+        return "vb update"
+    from importlib.util import find_spec
+    exe = shlex.quote(sys.executable)
+    pip = f"{exe} -m pip install" if find_spec("pip") else f"uv pip install --python {exe}"
+    return f"{pip} -e {shlex.quote(str(Path(__file__).resolve().parents[1]) + _installed_extras())}"
+
+
+def why_no_daemon() -> str | None:
+    """The reason if the daemon can't start here, with the command that repairs it."""
+    if not driver_too_old():
+        return None
+    return ("the installed Patchright is too old for this version of vibatchium, so the daemon doesn't "
+            f"start. This installs the right one: {repair_command()}")
 
 
 def is_uvx() -> bool:

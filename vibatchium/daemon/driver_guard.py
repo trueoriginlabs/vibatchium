@@ -11,9 +11,10 @@ import logging
 import tempfile
 from pathlib import Path
 
-# Older Patchrights don't have this module, and give a proxy's login to any website that asks for
-# one. So the daemon doesn't start on them, for example after a `git pull` without an install.
-from patchright._impl import transport
+try:
+    from patchright._impl import transport
+except ImportError:     # too old: the daemon doesn't start, see updates.why_no_daemon
+    transport = None
 
 log = logging.getLogger("vibatchium.driver_guard")
 
@@ -29,6 +30,8 @@ MISSING = {
 
 def install() -> None:
     """Have every driver started from now on load the script. Safe to repeat."""
+    if transport is None:
+        return
     plain = transport.get_driver_env
     if getattr(plain, "guarded", False):
         return

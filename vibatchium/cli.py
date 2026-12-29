@@ -5142,6 +5142,13 @@ def _update_dist(version: str | None) -> tuple[int, str]:
     ``--break-system-packages`` fallback for plain pip.
     """
     target = f"vibatchium=={version}" if version else "vibatchium"
+    if _is_editable_install() and updates.driver_too_old():
+        cmd = updates.repair_command()
+        try:
+            rc = _run(shlex.split(cmd), capture=False).returncode
+        except FileNotFoundError:
+            return 127, f"`uv` not on PATH — run manually: {cmd}"
+        return rc, f"editable install, with older packages than its source needs — {cmd}"
     if _is_editable_install():
         # An editable dev tree: a package install would shadow it with the PyPI
         # release. No-op with guidance instead of a destructive (or, on a

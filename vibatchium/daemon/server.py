@@ -1601,6 +1601,9 @@ def main() -> None:
     handler.setFormatter(
         _MaskingFormatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
     logging.basicConfig(level=level, handlers=[handler])
+    if why := _updates.why_no_daemon():
+        log.error(why)
+        sys.exit(why)
     if drop_display_if_flagged(os.environ):
         log.info("starting without a display (%s)", NO_DISPLAY_FLAG)
     asyncio.run(Daemon().run())

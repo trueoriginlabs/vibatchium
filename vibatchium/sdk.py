@@ -40,6 +40,7 @@ from typing import Any
 from collections.abc import Callable, Iterator
 
 from . import client as _client
+from .updates import why_no_daemon
 
 # Floor of available memory (MB) below which `IsolatedDaemon` refuses to spawn.
 # The host may already be short of memory, and a private daemon that goes on to
@@ -332,7 +333,7 @@ class IsolatedDaemon:
             rc = self._proc.poll() if self._proc else None
             if rc is not None:
                 raise _client.DaemonError(
-                    f"isolated daemon exited before becoming ready (rc={rc})")
+                    why_no_daemon() or f"isolated daemon exited before becoming ready (rc={rc})")
             time.sleep(0.1)
         raise _client.DaemonError(
             f"isolated daemon did not come up within {self._ready_timeout}s "

@@ -150,9 +150,8 @@ def spawn_daemon(wait: float = 5.0) -> None:
             return
         rc = proc.poll()
         if rc is not None and rc != 2:
-            raise DaemonError(
-                f"daemon exited immediately (rc={rc}). After an update without an install its "
-                f"packages can be too old: `vb update`, or `uv pip install -e .` in a git checkout")
+            from .updates import why_no_daemon
+            raise DaemonError(why_no_daemon() or f"daemon exited immediately (rc={rc})")
         # rc == 2 (0.9.1 singleton): our spawn lost the race / found an incumbent
         # daemon already holding the lock — that's success, not failure. Keep
         # polling until the incumbent's socket answers (or the deadline).
