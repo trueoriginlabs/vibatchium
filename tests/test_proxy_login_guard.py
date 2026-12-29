@@ -425,6 +425,16 @@ def test_the_command_names_the_extras_that_are_installed(monkeypatch, installed,
     assert updates.installed_extras() == extras
 
 
+def test_without_a_package_no_extras_are_named(monkeypatch):
+    """vb can also run from its folder alone, for example by PYTHONPATH."""
+    def none(name):
+        raise importlib.metadata.PackageNotFoundError(name)
+    monkeypatch.setattr(importlib.metadata, "requires", none)
+    assert updates.installed_extras() == ""
+    monkeypatch.setattr(updates, "driver_too_old", lambda: True)
+    assert updates.repair_command() in updates.why_no_daemon()
+
+
 def test_update_repairs_a_clone_whose_packages_are_too_old(monkeypatch):
     ran = []
     monkeypatch.setattr(cli, "_is_editable_install", lambda: True)

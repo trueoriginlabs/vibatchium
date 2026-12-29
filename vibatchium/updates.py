@@ -72,18 +72,19 @@ def driver_too_old() -> bool:
     """Patchright from before 1.65, for example after a `git pull` without an install. It gives a
     proxy's login to any website that asks for one, so the daemon doesn't start on it."""
     from importlib.util import find_spec
-    try:
-        return find_spec("patchright._impl.transport") is None
-    except ImportError:         # none at all
-        return True
+    return find_spec("patchright._impl.transport") is None
 
 
 def installed_extras() -> str:
     """`[all]` or the like: the extras of which every package is installed. Nobody keeps a note of
     them, and an install that doesn't name them leaves their packages as old as they are."""
-    from importlib.metadata import distribution, requires
+    from importlib.metadata import PackageNotFoundError, distribution, requires
     needs: dict[str, set[str]] = {}
-    for line in requires("vibatchium") or []:
+    try:
+        lines = requires("vibatchium") or []
+    except PackageNotFoundError:        # only its folder is there, for example by PYTHONPATH
+        return ""
+    for line in lines:
         if m := re.fullmatch(r"([\w.-]+).*extra == ['\"]([\w-]+)['\"].*", line):
             needs.setdefault(m[2], set()).add(m[1])
 
