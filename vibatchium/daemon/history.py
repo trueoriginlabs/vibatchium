@@ -1,4 +1,4 @@
-"""One step back or forward in the pages of a tab.
+"""One step back or forward in the pages of a tab, and `reload`.
 
 Chrome names the navigation that it begins for the step, and this follows that one. The driver's
 go_back() ends with the next navigation of any kind: with a page that saves its state with
@@ -86,6 +86,115 @@ async def _arrives(tab: _Tab, nav: _Navigation, here: int, end: float) -> bool:
     if nav.failure:
         raise nav.error()
     return False
+
+
+async def reload(page, wait_until: str, timeout_s: float) -> None:
+    """Load the page again, unless it is the answer to a form: Chrome would send that again, without
+    a word. Iframes don't matter here, Chrome opens them with the address that the page gives."""
+    async with _Hold(page) as hold:
+        if not await hold.begin(timeout_s):
+            raise Stayed(f"the page on this tab hasn't answered within {timeout_s:g}s, so a script of it hangs. vb "
+                         f"hasn't loaded it again: it might be the answer to a form. `go` to another site leaves it")
+
+        async def load() -> None:
+            try:
+                await page.reload(wait_until=wait_until, timeout=timeout_s * 1000)
+            except Exception as exc:
+                if hold.stopped == "POST":
+                    raise Stayed("this page is the answer to a form, and loading it again would send the form again. "
+                                 "So vb didn't, and the tab is as it was. `go` with its address opens it without "
+                                 "sending") from exc
+                raise
+
+        if await _may_have_worker(page):
+            # A worker would send the form itself, where nothing here can stop it. So look first, without
+            # the worker, what Chrome asks for, and stop that. It costs no time: no server is asked.
+            try:
+                async with hold.everything():
+                    await load()
+                return      # a `route` rule has answered
+            except Exception:
+                if hold.stopped is None or hold.stopped == "POST":
+                    raise
+        await load()
+
+
+# Not whether one controls the page now: a worker that the page has just registered answers its reload.
+_HAS_WORKER_JS = """async () => location.protocol === "chrome-error:"
+  || !!(navigator.serviceWorker && await navigator.serviceWorker.getRegistration(location.href))"""
+
+
+async def _may_have_worker(page) -> bool:
+    try:
+        return await bounded(page.evaluate(_HAS_WORKER_JS), "service worker", 5)
+    except Exception:  # noqa: BLE001 — not known
+        return True
+
+
+class _Hold:
+    """Holds what Chrome asks for to load the page again, and lets all go but a form. On a session of
+    vb's own: without a `route` rule or a proxy with a login the driver holds nothing. Only as long as
+    this is open, so a reload by the page itself or by a person stays as it is."""
+
+    def __init__(self, page) -> None:
+        self.page = page
+        self.stopped: str | None = None     # the method of the request that was stopped
+        self._main = ""
+        self._loads: set[str] = set()       # the numbers of the page's reloads
+        self._all = False
+        self._open = True
+        self._answers: set = set()
+
+    async def __aenter__(self) -> _Hold:
+        self._cdp = await bounded(self.page.context.new_cdp_session(self.page), "reload", 10)
+        return self
+
+    async def __aexit__(self, *_exc) -> None:
+        self._open = False
+        with contextlib.suppress(Exception):    # Chrome lets go what is still held then
+            await bounded(self._cdp.detach(), "reload", 0.2)
+
+    async def begin(self, within_s: float) -> bool:
+        """False if the page doesn't answer in time."""
+        cdp = self._cdp
+        cdp.on(STARTED, self._started)
+        cdp.on("Fetch.requestPaused", self._paused)
+        self._main = (await bounded(cdp.send("Target.getTargetInfo"), "reload", 10))["targetInfo"]["targetId"]
+        try:
+            await bounded(asyncio.gather(        # a held request has its number only with Network
+                cdp.send("Network.enable", {"maxTotalBufferSize": 0, "maxResourceBufferSize": 0}), cdp.send("Page.enable"),
+                cdp.send("Fetch.enable", {"patterns": [{"resourceType": "Document"}]})), "reload", within_s)
+            return True
+        except TimeoutError:
+            return False
+
+    @contextlib.asynccontextmanager
+    async def everything(self):
+        """Stop the page's own request, whatever it is, and have no service worker answer it."""
+        await bounded(self._cdp.send("Network.setBypassServiceWorker", {"bypass": True}), "reload", 10)
+        self._all = True
+        try:
+            yield
+        finally:
+            self._all = False
+            await bounded(self._cdp.send("Network.setBypassServiceWorker", {"bypass": False}), "reload", 10)
+
+    def _started(self, event: dict) -> None:
+        # An iframe can load itself again at any time, to ask for the state of a payment for example.
+        if event["navigationType"].startswith("reload") and event["frameId"] == self._main:
+            self._loads.add(event["loaderId"])
+
+    def _paused(self, event: dict) -> None:
+        method, request = event["request"]["method"], {"requestId": event["requestId"]}
+        if self._open and event.get("networkId") in self._loads and (method == "POST" or self._all):
+            self.stopped = method
+            # "Aborted" leaves the tab on its page.
+            answer = self._cdp.send("Fetch.failRequest", {**request, "errorReason": "Aborted"})
+        else:
+            answer = self._cdp.send("Fetch.continueRequest", request)
+        task = asyncio.ensure_future(answer)
+        self._answers.add(task)         # asyncio itself holds only a weak reference
+        task.add_done_callback(lambda t: (self._answers.discard(t), t.cancelled() or t.exception()))
 
 
 def _changing(exc: Exception) -> bool:
@@ -286,10 +395,9 @@ class _Navigation:
                                 f"The rest of the page is as it was")
         if self.failure == "net::ERR_CACHE_MISS":
             return RuntimeError(
-                f"that page was the answer to a form, and Chrome hasn't kept it. Don't `reload` now: it would send "
-                f"the form again. `{self.where}` once more goes past it, "
-                f"`{'forward' if self.where == 'back' else 'back'}` returns to the page before this command if Chrome "
-                f"has kept that, and `go` opens another")
+                f"that page was the answer to a form, and Chrome hasn't kept it. `{self.where}` once more goes "
+                f"past it, `{'forward' if self.where == 'back' else 'back'}` returns to the page before this command if "
+                f"Chrome has kept that, and `go` opens another")
         if self.failure == "net::ERR_HTTP_RESPONSE_CODE_FAILURE":
             return empty_error(self.url)
         return RuntimeError(f"that page didn't load: {self.failure}. The tab shows Chrome's error page now")

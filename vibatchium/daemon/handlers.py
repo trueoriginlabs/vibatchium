@@ -3006,7 +3006,7 @@ def register_all(daemon) -> None:
         wait_until = args.get("wait_until", "domcontentloaded")
         await _stop_its_script(s, 30)
         async with RequestWatch(s.page) as watch:
-            await s.page.reload(wait_until=wait_until)
+            await _history.reload(s.page, wait_until, 30)
             settled = await wait_settled(s.page, watch=watch)
         _invalidate_snapshot(d)
         return _nav_result(s, settled)

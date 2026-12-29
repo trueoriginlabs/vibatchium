@@ -351,7 +351,7 @@ def test_back_does_not_send_a_form_again(vb):
     vb("go", url=vb.site.url + "/two")
     sent = vb.site.posts
     error = vb.error("back")
-    assert "answer to a form" in error and "`reload`" in error and "again" in error
+    assert "answer to a form" in error and "once more" in error
     assert vb.site.posts == sent
     # What the error proposes leads on, and sends nothing either.
     assert vb("forward")["title"] == "two"
