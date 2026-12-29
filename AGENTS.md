@@ -692,16 +692,9 @@ click on "Close" or `press TARGET Enter` in a login popup, stays a success, some
 `tab_closed` in the answer. Limit: `type`, `keys`, `mouse` and others can give an error when the
 window closes under them, although they did their work. `vb press Enter` without a target is `keys`.
 `go` to a page that closes its own tab can give an error too.
-If only an iframe crashes, such as an ad, the page stays. A command that runs at that moment ends
-with an error about the frame. What is on the page can still be read and used, but from then on
-that tab can't wait for an element: a command whose element isn't there yet (`hover`, `select`,
-`wait selector`, ..., but not `click`, `fill`, `type`, `press` and `check`) or isn't gone yet (`wait selector --state hidden`) fails at once, each time,
-whatever its timeout, and `expect` with such a target says `passed: false` without waiting. So don't
-repeat it: read or save what you need, then open the page again with `go`, which takes a new tab
-(the old one stays open). If you must stay, `wait fn "document.querySelector('#x')"` still waits;
-`wait url` and `text --settle` do too, but `wait load --state networkidle` only runs into its
-timeout. `reload` reloads the page but ends with the same error, and `content` ends with an error
-and leaves you on a blank tab.
+If only an iframe crashes, such as an ad, the page stays, with what was typed into it, and commands
+go on. A command that is about that frame ends with an error. `vb frame --clear` goes back to the
+page if the frame was the chosen one, and `reload` brings the frame back.
 A command whose page crashes ends when Chrome reports the crash, or up to 2 seconds later.
 `go` can take longer: until the time it waits for the text to settle is over (5 seconds by default).
 **Limits:** `console start` on a crashed page

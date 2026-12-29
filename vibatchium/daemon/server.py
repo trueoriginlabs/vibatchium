@@ -206,23 +206,14 @@ async def _page_lives(entry, page) -> bool:
     """After an error that sounds like a crash: does the page itself still answer? Then it was
     one of its frames."""
     from .browser import page_is_dead
-    await entry.session.crashed.known()
     return not _tab_is_lost(entry, page) and not await page_is_dead(page)
 
 
 def _dead_frame(cmd: str) -> RuntimeError:
-    # Playwright ends all calls that are under way on the page then, and for the life of the tab
-    # it takes no pause between two looks for an element any more: what is there can be used, and
-    # waiting for the rest gives this error at once, each time. `reload` happens and gives it too.
-    # The inputs that vb waits for itself (handlers._until_ready, _take_focus) aren't affected.
     return RuntimeError(
-        f"{cmd!r} ended because a frame of the page crashed or went away, now or earlier. The page "
-        f"itself is still there: what is on it can be read and used. But after a crash this tab "
-        f"can't wait for an element any more, except in `click`, `fill`, `type`, `press` and `check`: "
-        f"such a command fails at once, each time, so repeating it doesn't help (`reload` does "
-        f"reload, but ends with this error too). Read or save what you need, then open the page again "
-        f"with `go`, which takes a new tab. If the frame was the chosen one, `vb frame --clear` goes "
-        f"back to the page")
+        f"{cmd!r} ended because the frame that it was about crashed or went away. The page itself is "
+        f"still there: `vb frame --clear` goes back to it if the frame was the chosen one. `vb reload` "
+        f"brings the frame back too, but what was typed into the page is lost then")
 
 
 async def _only_the_tab_closed(entry, page, exc) -> bool:
@@ -945,7 +936,6 @@ class Daemon:
         if cmd in self.PAGE_VERBS and (gone := entry.page_is_lost()):
             return gone
         # Now, not after: when a tab closes, another one becomes the active one.
-        await entry.session.crashed.known()
         tab = _Tab(entry)
         if cmd in self.PAGE_VERBS and tab.page in entry.session.crashed:
             return await self._lost(cmd, entry, name, tab)
@@ -976,7 +966,6 @@ class Daemon:
                         f"`vb session close {name}` then re-`vb start`"
                     ) from exc2
                 raise
-        await entry.session.crashed.known()
         if (cmd in self.READ_VERBS or cmd == "go") and _tab_is_lost(entry, tab.page):
             if cmd == "go":
                 tab.url = tab.page.url      # it loaded, and then crashed or closed
@@ -1054,7 +1043,6 @@ class Daemon:
     async def _wait_on_a_tab(self, cmd, args, entry, name):
         """A ``wait_*`` verb. It runs without ``entry.lock``."""
         from .browser import is_crash_error
-        await entry.session.crashed.known()
         tab = _Tab(entry)
         exc = None
         if tab.page not in entry.session.crashed:
@@ -1067,7 +1055,6 @@ class Daemon:
                     raise _dead_frame(cmd) from e
                 exc = e
             else:
-                await entry.session.crashed.known()
                 if not _tab_is_lost(entry, tab.page):
                     return result
         return await self._lost(cmd, entry, name, tab, exc, locked=False)

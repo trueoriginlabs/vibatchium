@@ -47,6 +47,16 @@ CHANGES.auth = [[`
         const isProxy = event.authChallenge.source === "Proxy";
         let response2 = !isProxy && this._proxyCredentials ? "CancelAuth" : "Default";`]];
 
+// The crash of an iframe with a process of its own, such as an ad, counts as the crash of the
+// page: the driver gives it up, for good, though it goes on in Chrome.
+CHANGES.iframe = [[`
+      _onTargetCrashed() {
+        this._client._markAsCrashed();
+        this._page._didCrash();`, `
+      _onTargetCrashed() {
+        this._client._markAsCrashed();
+        if (this._isMainFrame()) this._page._didCrash();`]];
+
 // A daemon of 0.25 or older that goes on after an update has the old Python side of the driver,
 // which gives the time limit of a call in another place. Without a limit the first click on
 // something that isn't there would never end, and the session would be blocked.

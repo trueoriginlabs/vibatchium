@@ -346,61 +346,67 @@ async def _with_ad(do, entry, site):  # noqa: F811
 <iframe name=ad src={site.replace("127.0.0.1", "localhost")}/inner></iframe>"""
     await do("go", path="/with-ad")
     page = entry.session.page
-    [ad] = [f for f in page.frames if f.name == "ad"]
 
     async def crash_it():
-        heard = asyncio.Event()
-        page.on("crash", lambda *_: heard.set())
+        [ad] = [f for f in page.frames if f.name == "ad"]
         cdp = await entry.session.context.new_cdp_session(ad)
         _quiet(asyncio.ensure_future(cdp.send("Page.crash")))
-        await asyncio.wait_for(heard.wait(), 10)        # the page's event, for its iframe
+        for _ in range(100):
+            try:
+                await asyncio.wait_for(ad.evaluate("1"), 1)
+            except TimeoutError:
+                continue
+            except Exception as exc:  # noqa: BLE001
+                assert "crashed" in str(exc)
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError("the iframe lives")
     return page, crash_it
 
 
 def test_a_crashed_iframe_is_not_a_crashed_page(site, monkeypatch):  # noqa: F811
+    later = """setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<button id=later>x</button>'), 500)"""
+
     async def steps(do, entry):
         page, crash_it = await _with_ad(do, entry, site)
         assert (await do("fill", target="#i", text="half a form"))["ok"]
         wait = asyncio.ensure_future(do("wait_selector", selector="#later", timeout_ms=8000))
         await asyncio.sleep(0.2)
         await crash_it()
-        out = await wait                                # Playwright ends what is under way
-        assert not out["ok"] and "recovered" not in out and "a frame of the page" in out["error"], out
+        await do("eval", expr=later)
+        assert (await wait)["ok"]                       # what is under way goes on
         for cmd in ("text", "title", "url", "map", "count", "expect", "screenshot"):
             out = await do(cmd, **{**ARGS.get(cmd, {}), **({"text_contains": "Shop"} if cmd == "expect" else {})})
             assert out["ok"], (cmd, out)
         assert (await do("value", target="#i"))["result"]["value"] == "half a form"
         assert (await do("click", target="#b"))["ok"]
+        for cmd in ("hover", "expect", "wait_fn"):      # and the tab still waits
+            await do("eval", expr="document.querySelector('#later').remove()")
+            await do("eval", expr=later)
+            args = {"expr": "document.querySelector('#later')"} if cmd == "wait_fn" else {"target": "#later"}
+            out = await do(cmd, timeout_ms=8000, **args)
+            assert out["ok"] and out["result"].get("passed", True), (cmd, out)
+        assert (await do("wait_load", state="networkidle", timeout_ms=8000))["ok"]
         assert entry.session.page is page and entry.recovered == 0 and len(entry.session.context.pages) == 1
-        # A limit of Playwright, which AGENTS.md and the error name: from now on this tab can't wait
-        # for an element. `wait fn` still does, and the inputs that wait by asking.
-        later = """setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<button id=later>x</button>'), 500)"""
-        await do("eval", expr=later)
-        for _ in range(2):
-            out = await do("hover", target="#later", timeout_ms=8000)
-            assert not out["ok"] and "recovered" not in out and "can't wait for an element" in out["error"], out
-        assert (await do("expect", target="#later", timeout_ms=8000))["result"]["passed"] is False
-        assert (await do("wait_fn", expr="document.querySelector('#later')", timeout_ms=8000))["ok"]
-        assert (await do("hover", target="#later"))["ok"]
-        await do("eval", expr="document.querySelector('#later').remove()")
-        await do("eval", expr=later)
-        assert (await do("click", target="#later", timeout_ms=8000))["ok"]
-        # Playwright doesn't wait for a load any more. That is an error about the frame, and the
-        # page stays; it still knows where the page is.
-        out = await do("reload")
-        assert not out["ok"] and "recovered" not in out and "a frame of the page" in out["error"], out
-        assert "Shop" in str(await do("text")) and entry.session.page is page
-        await do("eval", expr="location.href = '/other'")
-        for _ in range(50):
-            if "Other tab" in str(await do("text")):
-                break
-            await asyncio.sleep(0.1)
-        assert (await do("url"))["result"]["url"] == f"{site}/other"
+    _run(site, monkeypatch, steps)
+
+
+@pytest.mark.parametrize("cmd", ["reload", "go", "content"])
+def test_a_tab_whose_iframe_crashed_opens_a_page_again(site, monkeypatch, cmd):  # noqa: F811
+    async def steps(do, entry):
+        page, crash_it = await _with_ad(do, entry, site)
+        await crash_it()
+        args = {"go": {"path": "/with-ad"}, "content": {"html": "<p>mine</p>"}}.get(cmd, {})
+        assert (await do(cmd, **args))["ok"]
+        if cmd == "content":
+            assert "mine" in str(await do("text"))
+        else:
+            assert "Shop" in str(await do("text"))
+            assert (await do("frame", name="ad"))["ok"] and "Inner" in str(await do("text"))    # it lives again
+            await do("frame", clear=True)
+        assert entry.session.page is page and entry.recovered == 0 and len(entry.session.context.pages) == 1
         await _crash(entry)                             # and now the page itself
-        assert _is_lost(await do("text"), "/other crashed")
-        assert (await do("go", path="/form"))["ok"]
-        await do("eval", expr=later)
-        assert (await do("click", target="#later", timeout_ms=8000))["ok"]      # a new tab waits
+        assert _is_lost(await do("text"), "crashed")
     _run(site, monkeypatch, steps)
 
 
@@ -410,7 +416,7 @@ def test_a_command_in_an_iframe_that_crashes_leaves_the_page_alone(site, monkeyp
         assert (await do("frame", name="ad"))["ok"] and "Inner" in str(await do("text"))
         await crash_it()
         out = await do("text")
-        assert not out["ok"] and "recovered" not in out, out
+        assert not out["ok"] and "recovered" not in out and "frame --clear" in out["error"], out
         assert entry.session.page is page and entry.recovered == 0
         assert (await do("frame", clear=True))["ok"] and "Shop" in str(await do("text"))
         assert (await do("go", path="/form"))["ok"] and "Form" in str(await do("text"))
@@ -428,18 +434,18 @@ def test_a_busy_page_whose_iframe_crashes_is_not_dead(site, monkeypatch):  # noq
     _run(site, monkeypatch, steps)
 
 
-def test_a_busy_page_is_kept_if_its_iframe_ends_a_command(site, monkeypatch):  # noqa: F811
+def test_a_click_on_a_busy_page_survives_the_crash_of_an_iframe(site, monkeypatch):  # noqa: F811
     async def steps(do, entry):
         page, crash_it = await _with_ad(do, entry, site)
         await do("fill", target="#i", text="half a form")
-        click = asyncio.ensure_future(do("click", target="#never"))
+        click = asyncio.ensure_future(do("click", target="#later", timeout_ms=20_000))
         await asyncio.sleep(0.3)
         cdp = await entry.session.context.new_cdp_session(page)
-        busy = "const end = Date.now() + 6000; while (Date.now() < end);"
+        busy = "const end = Date.now() + 4000; while (Date.now() < end);"
         _quiet(asyncio.ensure_future(cdp.send("Runtime.evaluate", {"expression": busy})))
         await crash_it()
-        out = await click
-        assert "recovered" not in out and "a frame of the page" in out["error"], out
+        await page.evaluate("document.body.insertAdjacentHTML('beforeend', '<button id=later>x</button>')")
+        assert (await click)["ok"]
         assert entry.session.page is page and entry.recovered == 0
         assert (await do("value", target="#i"))["result"]["value"] == "half a form"
     _run(site, monkeypatch, steps)

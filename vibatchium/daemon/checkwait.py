@@ -11,7 +11,7 @@ import contextlib
 import time
 
 from . import captcha_gate
-from .browser import is_crash_error, page_is_dead
+from .browser import is_crash_error
 from .settle import bounded
 
 LIMIT_S = 20.0
@@ -74,7 +74,6 @@ class MainPage:
 
     async def still_there(self) -> None:
         """Raise if the page crashed or its tab closed."""
-        await self.session.crashed.known()
         if self.page in self.session.crashed:
             raise RuntimeError("Page crashed")
         if self.page.is_closed():
@@ -88,8 +87,7 @@ class MainPage:
         kind, err = await captcha_gate.probe(self.page)
         if err is not None and is_crash_error(err):
             await self.still_there()
-            if await page_is_dead(self.page):       # else it was only one of its frames
-                raise err
+            raise err
         return kind == "cloudflare" or err is not None
 
     async def _click_wanted(self) -> bool:
