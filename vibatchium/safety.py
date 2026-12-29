@@ -88,7 +88,7 @@ CONTENT_FIELDS: dict[str, tuple[str, ...]] = {
     # 0.15.1: the structured-extract / form / disambiguation verbs egress
     # attacker-controllable page text nested inside dicts/lists — scanned by
     # recursing into the string leaves of these fields.
-    "extract": ("markdown", "text", "links", "assets"),
+    "extract": ("markdown", "text", "links", "assets", "title"),
     "extract_fields": ("fields",),
     "detect_forms": ("forms",),
     "candidates": ("candidates",),
@@ -105,7 +105,18 @@ CONTENT_FIELDS: dict[str, tuple[str, ...]] = {
     "frames": ("frames",),
     "handle_eval": ("value",),
     "eval_handle": ("preview",),
+    # 0.26.0: the last ones with words of a page in them.
+    "go": ("title",),
+    "back": ("title",),
+    "forward": ("title",),
+    "frame": ("active",),
+    "select": ("selected",),
+    "act": ("steps", "error"),
+    "dismiss_banners": ("candidates", "clicked"),
+    "download_list": ("downloads",),
 }
+# Left out on purpose: `cookies`, `storage_export` and the headers of `fetch` are for programs, and a
+# changed value would break them. Errors are scanned where they are made (server._scanned).
 
 # Cap recursion into nested content so a pathological response can't blow the
 # stack; real extract/form payloads nest only a few levels.
@@ -132,6 +143,7 @@ _URL_KEYS: dict[str, frozenset[str]] = {
     "search": frozenset({"url"}),
     "pages": frozenset({"url"}),
     "frames": frozenset({"url"}),
+    "download_list": frozenset({"url"}),
 }
 _LOADABLE_URL = re.compile(r"https?://\S+", re.I)
 
