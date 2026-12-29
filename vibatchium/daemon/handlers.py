@@ -355,7 +355,7 @@ def _resolve_target(daemon, target: str):
     return elements.resolve_target(s.target, daemon._snapshot, target)
 
 
-async def _custom_option(frame, wanted: str):
+async def _custom_option(frame, wanted: str, until: _Until):
     """The option of an open custom dropdown that `wanted` names, and its text. The exact
     name wins. A part of a name counts only from the start of a word, and if one option has
     it: "Virginia" is not "West Virginia", and "Kansas" is not "Arkansas"."""
@@ -365,7 +365,11 @@ async def _custom_option(frame, wanted: str):
     # \w knows only a to z in the browser: the range has the other European letters.
     start = r"(?<![\w\u00c0-\u052f])" if wanted[:1].isalnum() else ""
     part = frame.get_by_role("option", name=_re.compile(start + name, _re.IGNORECASE))
-    await part.first.wait_for()
+    try:
+        await part.first.wait_for(timeout=until.at_least_ms())
+    except PlaywrightTimeoutError as exc:
+        raise TimeoutError(f"select timed out after {until.limit_ms}ms: no option {wanted!r} came up after the click. "
+                           f"`map` lists what is open now") from exc
     found = frame.get_by_role("option", name=wanted, exact=True)
     if not await bounded(found.count(), "options"):
         found = frame.get_by_role("option", name=_re.compile(rf"^\s*{name}\s*$", _re.IGNORECASE))
@@ -376,7 +380,7 @@ async def _custom_option(frame, wanted: str):
                          for t in await bounded(part.all_inner_texts(), "options")]
                 raise ValueError(f"{wanted!r} matches {n} options, none of them exactly: "
                                  f"{', '.join(names[:8])}")
-    text = await found.first.inner_text()
+    text = await found.first.inner_text(timeout=until.at_least_ms())
     return found.first, " ".join(text.split()) or wanted
 
 
@@ -513,6 +517,10 @@ class _Until:
 
     def left_ms(self) -> int:
         return int((self._end - time.monotonic()) * 1000)
+
+    def at_least_ms(self) -> int:
+        """For a call to the driver, which takes 0 for no limit."""
+        return max(200, self.left_ms())
 
     def of_all(self, exc: Exception, part_ms: int) -> Exception:
         """The error of the last part, with the limit of the whole command."""
@@ -3619,26 +3627,30 @@ def register_all(daemon) -> None:
         if value is not None: kwargs["value"] = value
         if label is not None: kwargs["label"] = label
         if index is not None: kwargs["index"] = index
+        until = _Until("select", args)
+        left = until.at_least_ms()
         try:
-            result = await loc.select_option(**kwargs)
+            result = await loc.select_option(**kwargs, timeout=left)
+        except PlaywrightTimeoutError as exc:
+            raise until.of_all(exc, left) from exc
         except Exception as exc:
             wanted = label if label is not None else value
             if "not a <select>" not in str(exc) or wanted is None:
                 raise
             # A custom dropdown (Radix, MUI, ...): a button that opens a list.
             page = _need_session(d).page
-            button = await loc.element_handle()
+            button = await loc.element_handle(timeout=until.at_least_ms())
             frame = await _frame_of(page, button)
-            await loc.click()
+            await loc.click(timeout=until.at_least_ms())
             try:
-                option, text = await _custom_option(frame, str(wanted))
+                option, text = await _custom_option(frame, str(wanted), until)
             except Exception:
                 # The next try clicks the button again, which would close a list left open.
                 with contextlib.suppress(Exception):
                     if await bounded(frame.get_by_role("option").count(), "options"):
                         await bounded(page.keyboard.press("Escape"), "Escape", INPUT_TIMEOUT_S)
                 raise
-            await option.click()
+            await option.click(timeout=until.at_least_ms())
             return {"selected": [text], "custom_dropdown": True}
         return {"selected": result}
 
