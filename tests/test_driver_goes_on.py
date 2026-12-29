@@ -48,8 +48,13 @@ def _lines(log_file):
     return [x.partition(CAUGHT)[2] for x in log_file.read_text().splitlines() if CAUGHT in x]
 
 
+def _loaded(script):
+    """The handler comes with the first `setImmediate`. On a busy computer a timer can fire before."""
+    return f"setImmediate(() => {{ {script} }})"
+
+
 def _throws(expression):
-    return f"setTimeout(function inTheDriver() {{ throw {expression} }}, 20); setTimeout(() => console.log('alive'), 60)"
+    return _loaded(f"setTimeout(function inTheDriver() {{ throw {expression} }}, 1); setTimeout(() => console.log('alive'), 5)")
 
 
 # ─── a page ─────────────────────────────────────────────────────────────
@@ -166,7 +171,7 @@ def test_what_is_thrown_need_not_be_an_error(tmp_path, log_file, thrown):
 
 
 def test_a_rejection_that_nobody_handles_is_caught_too(tmp_path, log_file):
-    r = _run(tmp_path, "setTimeout(async () => { throw new Error('late') }, 20); setTimeout(() => console.log('alive'), 60)")
+    r = _run(tmp_path, _loaded("setTimeout(async () => { throw new Error('late') }, 1); setTimeout(() => console.log('alive'), 5)"))
     assert r.stdout == "alive\n", r.stderr
     assert _lines(log_file)[0].startswith("Error: late")
 
@@ -177,7 +182,7 @@ const t = setInterval(() => {
   if (++n === 40) Date.now = () => now() + 3600_001;
   if (n === 45) { clearInterval(t); console.log("alive"); return; }
   throw new Error("number " + n); }, 1);"""
-    r = _run(tmp_path, script)
+    r = _run(tmp_path, _loaded(script))
     assert r.stdout == "alive\n", r.stderr
     said = [x.partition(" | ")[0].split()[2] for x in _lines(log_file)]
     assert said == [str(n) for n in [*range(1, 21), *range(40, 45)]]
