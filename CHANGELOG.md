@@ -66,6 +66,11 @@ page whose iframe has crashed can be used as before.
   error, and nothing is armed. An iframe that hangs, such as an ad, doesn't stop it: the answer has a `warning`.
 - Limit: the end of the interception isn't waited for, so on a busy page a dialog right after an upload can be lost.
 
+### fix: `gpu` on a Wayland desktop
+
+- If the daemon had been started from a Wayland desktop, a headless session with `gpu` didn't reach the graphics
+  card, in earlier versions too. **Now** it does.
+
 ### fix: `vb update` and extras
 
 - `vb update` with pip or in a uv environment left the packages of extras like `[all]` as old as they were. It

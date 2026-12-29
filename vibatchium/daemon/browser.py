@@ -722,12 +722,13 @@ async def launch_session(profile_dir: Path, headless: bool = False,
         from ..gpu import GPU_ANGLE_ARGS, gpu_env_for_node
         extra_args = list(extra_args) + GPU_ANGLE_ARGS
         # De-twinning: route ANGLE to a specific GPU (render node) via the glvnd EGL
-        # vendor env, keeping the same gl-egl backend. Empty for the default/unpinned
-        # node, so a default GPU launch stays env-identical to v1.
+        # vendor env, keeping the same gl-egl backend. Empty for the default/unpinned node.
         node_env = gpu_env_for_node(gpu_node)
         if node_env:
             effective_node = gpu_node
-            launch_env = {**os.environ, **node_env}
+        # From a Wayland desktop Chrome would ask the desktop for the card, and get none.
+        launch_env = {**os.environ, **node_env}
+        launch_env.pop("WAYLAND_DISPLAY", None)
     # 0.20.0 persona: the engine-level headless screen + window geometry. Launch
     # switches, not a JS patch — screen.*, availTop, CSS device-width and the
     # window clamp all agree. Skipped for a scaled launch (viewport emulation
@@ -794,8 +795,7 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     # match a proxy's country so the browser clock doesn't betray the host.
     if timezone_id:
         launch_kwargs["timezone_id"] = timezone_id
-    # 0.13.0 de-twinning: only set env when a render-node pin is active, so default
-    # launches stay byte-identical to v1 (Playwright defaults env to process.env).
+    # Only for a headless GPU launch. The others get the daemon's (Playwright's default).
     if launch_env is not None:
         launch_kwargs["env"] = launch_env
     try:

@@ -7,7 +7,9 @@ a GPU-less CI box — the feature is host-capability-gated by design.
 """
 from __future__ import annotations
 
+import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -414,12 +416,47 @@ async def test_node_sets_egl_vendor_env(monkeypatch, tmp_path, fake_egl_dir):
     assert sess.gpu_node == "nvidia"
 
 
-async def test_default_node_no_env(monkeypatch, tmp_path):
-    # default (no node) → NO env key (byte-identical launch to v1)
+async def test_no_wayland_for_a_headless_gpu_launch(monkeypatch, tmp_path):
+    """With it Chrome asks the desktop for the graphics card, and has none."""
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("NODE_OPTIONS", "--max-old-space-size=4096")     # the user's own
     sink, sess = await _capture_launch_kwargs(monkeypatch, tmp_path, gpu_on=True,
                                               headless=True, gpu_node=None)
-    assert "env" not in sink
+    given = sink.pop("env", {})         # a failed comparison would print all of it
+    assert sorted(given) == sorted(set(os.environ) - {"WAYLAND_DISPLAY"})
+    assert given["NODE_OPTIONS"] == "--max-old-space-size=4096"
     assert sess.gpu_node is None
+    for more in ({"gpu_on": True, "headless": False}, {"gpu_on": False, "headless": True}):
+        assert "env" not in (await _capture_launch_kwargs(monkeypatch, tmp_path, **more))[0]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+@pytest.mark.parametrize("own", [None, "--max-old-space-size=4096"])
+async def test_what_the_driver_is_given_does_not_reach_chrome(monkeypatch, tmp_path, own):
+    """A headless `gpu` launch hands over an environment. vb's settings for the driver aren't in it,
+    and the user's own NODE_OPTIONS is as it was."""
+    from vibatchium.daemon import driver_guard
+    from vibatchium.daemon.browser import close_session, launch_session
+    driver_guard.install()
+    monkeypatch.delenv("NODE_OPTIONS", raising=False)
+    if own:
+        monkeypatch.setenv("NODE_OPTIONS", own)
+    sess = await launch_session(tmp_path / "p", headless=True, gpu=True)
+    try:
+        [env] = [dict(x.split("=", 1) for x in (d / "environ").read_text().split("\0") if "=" in x)
+                 for d in Path("/proc").iterdir() if d.name.isdigit() and _starts_chrome(d, tmp_path / "p")]
+        has = {k: env.get(k) for k in ("NODE_OPTIONS", "PATH", "VIBATCHIUM_DRIVER_GUARD", "WAYLAND_DISPLAY")}
+        assert has == {"NODE_OPTIONS": own, "PATH": os.environ["PATH"], "VIBATCHIUM_DRIVER_GUARD": None, "WAYLAND_DISPLAY": None}
+    finally:
+        await close_session(sess)
+
+
+def _starts_chrome(process, profile) -> bool:
+    try:
+        args = (process / "cmdline").read_text().split("\0")
+    except OSError:
+        return False
+    return f"--user-data-dir={profile}" in args and not any(a.startswith("--type=") for a in args)
 
 
 async def test_node_ignored_when_gpu_off(monkeypatch, tmp_path, fake_egl_dir):
@@ -520,6 +557,21 @@ async def test_gpu_true_reports_real_renderer():
     finally:
         await close_session(sess)
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+@requires_gpu
+@pytest.mark.skipif(not (os.environ.get("WAYLAND_DISPLAY") and Path(
+    os.environ.get("XDG_RUNTIME_DIR", ""), os.environ["WAYLAND_DISPLAY"]).exists()), reason="no Wayland desktop")
+async def test_gpu_reaches_the_card_from_a_wayland_desktop(tmp_path):
+    """The other tests here don't show it where there is no such desktop."""
+    from vibatchium.daemon.browser import close_session, launch_session
+    sess = await launch_session(tmp_path / "p", headless=True, gpu=True)
+    try:
+        await sess.page.goto("about:blank")
+        r = await sess.page.evaluate(gpu.WEBGL_PROBE)
+        assert gpu.renderer_is_real(r.get("renderer")), r
+    finally:
+        await close_session(sess)
 
 
 @requires_gpu
