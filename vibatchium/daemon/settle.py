@@ -81,6 +81,11 @@ _STILL_JS = """(s) => {
 INPUT_TIMEOUT_S = 30.0
 
 
+def left_s(args: dict, limit_s: float = INPUT_TIMEOUT_S) -> float:
+    """The time limit of an input, less what the page has cost by its silence before (captcha_gate.count)."""
+    return max(min(1.0, limit_s), limit_s - args.get("_spent_ms", 0) / 1000)
+
+
 class MayHaveActed(TimeoutError):
     """No answer in time, and nobody knows whether the click or key went out."""
 

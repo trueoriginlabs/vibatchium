@@ -89,6 +89,8 @@ def _say_the_rest(result: dict, printed: str) -> None:
             where = _place(e["new_tab"]) or "still without an address"
             lines.append(f"a new tab opened: {where}. " + ("It is the active one now" if e.get("active")
                          else "It is not the active one") + f"; `{vb} pages` lists all")
+        elif "tab_replaced" in e:
+            lines.append(e["tab_replaced"])
         elif "download" in e:
             lines.append(f"a file was downloaded: {e['download']}. `{vb} download save {e.get('index')} PATH` saves it")
     if refused := result.get("refused_fields"):

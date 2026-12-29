@@ -26,7 +26,8 @@ from ..proxy import mask_logins, mask_userinfo, site_of
 from .action_errors import went_out
 from .browser import PlaywrightTimeoutError, _live_tabs, is_crash_error
 from .checkwait import MainPage
-from .settle import INPUT_TIMEOUT_S, MayHaveActed, RequestWatch, bounded, wait_settled
+from .settle import INPUT_TIMEOUT_S, MayHaveActed, RequestWatch, bounded, left_s, wait_settled
+from .stuck import HANGS_AGAIN
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, PROFILES_DIR, get_active_session_name,
     list_session_names, secure_mkdir, secure_write, session_dir,
@@ -506,7 +507,7 @@ class _Until:
     def __init__(self, what: str, args: dict) -> None:
         self.what = what
         self.limit_ms = int(args.get("timeout_ms", 30_000)) or 24 * 3600 * 1000      # 0: no limit
-        self._end = time.monotonic() + self.limit_ms / 1000
+        self._end = time.monotonic() + (self.limit_ms - args.get("_spent_ms", 0)) / 1000
         # How much is left when a field that isn't ready has had its time.
         self.not_ready_left_ms = 0 if "timeout_ms" in args else self.limit_ms - _NOT_READY_MS
 
@@ -2228,10 +2229,16 @@ def register_all(daemon) -> None:
             except Exception as exc:  # noqa: BLE001
                 failures.append({"check": "element_state", "expected": f"{target} {state}",
                                  "actual": f"{type(exc).__name__}"})
+                if s.pulse is not None and (why := await s.pulse.silence(s.page)):
+                    failures[-1]["actual"] = why
+                    return {"passed": False, "failures": failures, "url": s.page.url}
 
         failures += await _until_it_holds(d, s, args.get("url_contains"), args.get("text_contains"),
                                           0 if failures else end - time.monotonic())
         cur_url = s.page.url
+        if failures and s.pulse is not None and (why := await s.pulse.silence(s.page)):
+            failures[-1]["actual"] = why
+            return {"passed": False, "failures": failures, "url": cur_url}
 
         # Native stealth signal: a Cloudflare/DataDome challenge wall (by title).
         # NOTE: this is title-based challenge detection, not generic login-wall
@@ -2276,7 +2283,13 @@ def register_all(daemon) -> None:
             if want_text:
                 actual = None
                 try:
-                    if want_text not in (await d._handlers["text"](d, {}))["text"]:
+                    try:
+                        text = await bounded(_read_text(s.target), "text", max(1.0, end - time.monotonic()))
+                    except TimeoutError:
+                        if s.pulse is None or await s.pulse.silence(s.page):
+                            raise
+                        text = await bounded(_read_text(s.target), "text", 30)      # only long or slow
+                    if want_text not in text:
                         actual = "not present"
                 except Exception as exc:  # noqa: BLE001
                     actual = f"read-failed: {type(exc).__name__}"
@@ -2405,6 +2418,7 @@ def register_all(daemon) -> None:
                 res = await d._handlers["text"](d, {})
                 return res.get("text", "") if isinstance(res, dict) else str(res)
 
+            await d.get_away(d.registry.peek(current_session_ctx.get()))
             s = _need_session(d)
             waited_ms = 0
             with MainPage(s) as main:
@@ -2935,12 +2949,18 @@ def register_all(daemon) -> None:
             log.debug("skill surfacing failed", exc_info=True)
         return out
 
+    async def _stop_its_script(s, limit: float) -> None:
+        """For a command that leaves the page, but needs this tab: a new one doesn't have its pages."""
+        if s.pulse is not None and not await s.pulse.wake(s.page, limit):
+            raise _history.Stayed(HANGS_AGAIN)
+
     async def _step(d, args, delta: int) -> dict:
         """Answers like `go`."""
         s = _need_session(d)
         page = s.page
         limit = int(args.get("timeout_ms", 30_000)) / 1000 or 3600.0       # 0 is no limit, as for the driver
         end = time.monotonic() + limit
+        await _stop_its_script(s, limit)
         async with RequestWatch(page) as watch:
             try:
                 status = await _history.step(page, delta, limit)
@@ -2974,6 +2994,7 @@ def register_all(daemon) -> None:
     async def _reload(d, args):
         s = _need_session(d)
         wait_until = args.get("wait_until", "domcontentloaded")
+        await _stop_its_script(s, 30)
         async with RequestWatch(s.page) as watch:
             await s.page.reload(wait_until=wait_until)
             settled = await wait_settled(s.page, watch=watch)
@@ -3014,7 +3035,7 @@ def register_all(daemon) -> None:
         if sel:
             out["text"] = await _resolve_target(d, sel).inner_text()
         else:
-            out["text"] = await _read_text(s.target)
+            out["text"] = await bounded(_read_text(s.target), "text", 30)
         return out
 
     @daemon.handler("html")
@@ -3190,7 +3211,6 @@ def register_all(daemon) -> None:
 
     @daemon.handler("eval")
     async def _eval(d, args):
-        import asyncio as _asyncio
         s = _need_session(d)
         expr = args["expr"]
         # BOUNDED. page.evaluate() has no timeout of its own, and an
@@ -3199,12 +3219,11 @@ def register_all(daemon) -> None:
         # never returns, so `entry.lock` is held for the life of the daemon and
         # every later verb on the session queues behind it; only a
         # registry-class verb (`session close` / `stop`) could recover, and
-        # those are lease-gated. wait_for lets the handler raise, return, and
+        # those are lease-gated. `bounded` lets the handler raise, return, and
         # RELEASE the lock. Same guard `detect_forms` / `candidates` already use.
         timeout_ms = int(args.get("timeout_ms") or 30_000)
         # Patchright's isolated-context default is what we want for stealth.
-        return {"value": await _asyncio.wait_for(s.page.evaluate(expr),
-                                                 timeout_ms / 1000)}
+        return {"value": await bounded(s.page.evaluate(expr), "eval", timeout_ms / 1000, acts=True)}
 
     @daemon.handler("attr")
     async def _attr(d, args):
@@ -3228,7 +3247,7 @@ def register_all(daemon) -> None:
     async def _keys(d, args):
         s = _need_session(d)
         await bounded(s.page.keyboard.press(args["keys"]), "key press",
-                      INPUT_TIMEOUT_S, acts=True)
+                      left_s(args), acts=True)
         return {"pressed": args["keys"]}
 
     # ─── screenshot ───────────────────────────────────────────────────────
@@ -3525,13 +3544,15 @@ def register_all(daemon) -> None:
     @daemon.handler("hover")
     async def _hover(d, args):
         loc = await _resolve_action_target(d, args)
-        await loc.hover(timeout=int(args.get("timeout_ms", 30_000)))
+        limit = int(args.get("timeout_ms", 30_000))     # 0 is no limit
+        await loc.hover(timeout=limit and left_s(args, limit / 1000) * 1000)
         return {"hovered": args["target"]}
 
     @daemon.handler("focus")
     async def _focus(d, args):
         loc = _resolve_target(d, args["target"])
-        await loc.focus(timeout=int(args.get("timeout_ms", 30_000)))
+        limit = int(args.get("timeout_ms", 30_000))
+        await loc.focus(timeout=limit and left_s(args, limit / 1000) * 1000)
         return {"focused": args["target"]}
 
     @daemon.handler("press")
@@ -3621,7 +3642,7 @@ def register_all(daemon) -> None:
             return {"scrolled_to": args["target"]}
         dx = int(args.get("dx", 0))
         dy = int(args.get("dy", 0))
-        await bounded(s.page.mouse.wheel(dx, dy), "scroll", INPUT_TIMEOUT_S, acts=True)
+        await bounded(s.page.mouse.wheel(dx, dy), "scroll", left_s(args), acts=True)
         return {"scrolled": [dx, dy]}
 
     @daemon.handler("is")

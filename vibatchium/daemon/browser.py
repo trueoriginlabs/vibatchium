@@ -23,6 +23,7 @@ from . import file_chooser as _file_chooser
 from . import file_guard as _file_guard
 from .noticed import Noticed, short
 from .settle import RequestWatch, bounded
+from .stuck import Pulse
 
 log = logging.getLogger("vibatchium.browser")
 
@@ -320,6 +321,7 @@ class BrowserSession:
     frame_ref: object = None         # patchright.Frame | None
     dialog_policy: dict = field(default_factory=dict)       # empty: see noticed.py
     noticed: Noticed | None = None
+    pulse: Pulse | None = None      # asks a tab whether its page still answers
     # The requests since the last input, for the tabs that had one: [page, watch, timer].
     input_watches: list = field(default_factory=list)
     # The `upload --next` arm + its file-chooser interception, on only while
@@ -840,6 +842,8 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     await _file_guard.install(sess)
     sess.noticed = Noticed(sess)
     await sess.noticed.install()
+    sess.pulse = Pulse(sess)
+    sess.pulse.keep_all()
     arm_downloads(sess)
     return sess
 
@@ -872,6 +876,7 @@ async def attach_session(cdp_url: str, *, pw: Playwright | None = None) -> Brows
     _wire_page_tracking(sess)
     sess.noticed = Noticed(sess)
     await sess.noticed.install()
+    sess.pulse = Pulse(sess)
     # No browser-wide file: guard here. Attach drives the USER'S own Chrome,
     # with their own tabs, so a browser-target interceptor would pause and
     # police file: pages they open themselves for as long as we're attached
@@ -902,6 +907,8 @@ async def close_session(session: BrowserSession) -> None:
     _file_chooser.abandon(session, "the session closed before a chooser opened")
     for page, _, _ in list(session.input_watches):
         await session.forget_input(page)
+    if session.pulse is not None and session.mode == "attach":      # the user's tabs stay
+        await session.pulse.let_go()
     try:
         if session.mode == "launch":
             await session.context.close()

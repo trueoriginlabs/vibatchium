@@ -652,13 +652,15 @@ def test_a_page_that_hangs_for_a_while_is_left_when_it_answers(vb, site):
     assert (out["title"], out["status"]) == ("late", 200) and took < QUICK_S, (out, took)
 
 
-def test_a_page_that_hangs_for_good_is_not_left(vb):
+def test_a_page_that_hangs_again_and_again_is_not_left(vb):
+    """A script that hangs once is ended: test_stuck_page.py."""
     vb.go("/late")
     vb.go("/one")
-    _hangs(vb, 60000)
+    vb("eval", expr="void setInterval(() => {while (true);}, 50)")
+    time.sleep(0.3)
     vb.site.hits.clear()
     error, took = _timed(vb.error, "back", timeout_ms=2000)
-    assert "hangs" in error and "hasn't begun the step" in error and took < 6, (error, took)
+    assert "never ends" in error and took < 6, (error, took)
     assert vb("url")["url"].endswith("/one")
     assert vb("go", url=_other(vb.site) + "/two")["title"] == "two"
     assert vb.site.count("/late") == 0          # nothing was left behind in Chrome

@@ -138,14 +138,20 @@ def _page(entry):
     return getattr(getattr(entry, "session", None), "page", None)
 
 
-async def probe(page) -> tuple[str | None, Exception | None]:
+def count(args: dict, began: float) -> None:
+    """What a silent page has cost before the command itself belongs to the command's time limit."""
+    if (ms := int((time.monotonic() - began) * 1000)) > 200:
+        args["_spent_ms"] = args.get("_spent_ms", 0) + ms
+
+
+async def probe(page, within_s: float = PROBE_TIMEOUT_S) -> tuple[str | None, Exception | None]:
     """``(provider, None)`` for a visible challenge on ``page``, ``(None,
     None)`` for none, ``(None, exc)`` when the page gave no verdict (it is
-    navigating, crashed, or too busy to answer within PROBE_TIMEOUT_S)."""
+    navigating, crashed, or too busy to answer in time)."""
     if page is None:
         return None, None
     try:
-        r = await asyncio.wait_for(page.evaluate(_DETECT_JS), PROBE_TIMEOUT_S)
+        r = await asyncio.wait_for(page.evaluate(_DETECT_JS), within_s)
     except Exception as exc:  # noqa: BLE001 — incl. TimeoutError
         return None, exc
     r = r if isinstance(r, dict) else {}
@@ -224,11 +230,14 @@ async def _wait(entry, cmd: str, name: str, kind: str, t0: float,
 
 
 @contextlib.asynccontextmanager
-async def locked(entry, cmd: str, name: str):
+async def locked(entry, cmd: str, name: str, args: dict | None = None):
     """Hold ``entry.lock`` for a session verb, with the session thawed and,
     for an input verb, no captcha challenge showing. Yields None, or
     ``{"kind", "waited_s"}`` when the verb waited one out."""
     gated = _applies(entry, cmd)
+    args = {} if args is None else args
+    limit_s = int(args.get("timeout_ms") or 0) / 1000
+    within_s = min(PROBE_TIMEOUT_S, limit_s / 2) if limit_s else PROBE_TIMEOUT_S
     t0 = kind = None
     while True:
         await entry.lock.acquire()
@@ -237,7 +246,12 @@ async def locked(entry, cmd: str, name: str):
             # 0.16.0: a parked (idle-frozen) session thaws before its verb
             # runs — under the lock, so the freezer can't re-apply mid-verb.
             await _freeze.lift(entry)
-            now = (await probe(_page(entry)))[0] if gated else None
+            now = None
+            if gated:
+                began = time.monotonic()
+                now, err = await probe(_page(entry), within_s)
+                if isinstance(err, TimeoutError):
+                    count(args, began)
         except BaseException:
             entry.lock.release()
             raise

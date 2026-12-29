@@ -31,7 +31,7 @@ async def _nothing(*_):
 
 
 # For a made-up session: what a real one has to do with inputs.
-NO_INPUTS = {"noticed": None, "input_watch": _nothing_seen, "input_begins": _nothing, "forget_input": _nothing}
+NO_INPUTS = {"noticed": None, "pulse": None, "input_watch": _nothing_seen, "input_begins": _nothing, "forget_input": _nothing}
 
 
 class Site:

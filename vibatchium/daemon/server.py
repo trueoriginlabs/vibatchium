@@ -38,8 +38,9 @@ import time
 from typing import Any
 from collections.abc import Awaitable, Callable
 
-from .action_errors import explain_action_timeout, had_acted
+from .action_errors import explain_action_timeout, had_acted, went_out
 from .settle import MayHaveActed, bounded
+from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 from . import handlers, handlers_extra
 from . import lease as _lease
 from .. import fspolicy as _fspolicy
@@ -741,6 +742,7 @@ class Daemon:
                         # Bump BEFORE the frozen check so the freezer — which
                         # also consults inflight — can't slip a SIGSTOP in.
                         entry.inflight += 1
+                        page = entry.session.page
                         try:
                             if cmd in self.PAGE_VERBS and (gone := entry.page_is_lost()):
                                 return {"id": req_id, **gone}
@@ -755,6 +757,8 @@ class Daemon:
                                 result = await self._wait_on_a_tab(cmd, args, entry, session_name)
                             else:
                                 result = await self._handlers[cmd](self, args)
+                        except (TimeoutError, PlaywrightTimeoutError) as exc:
+                            raise await self._why(cmd, entry, page, exc) from exc
                         finally:
                             entry.inflight -= 1
                     else:
@@ -916,17 +920,23 @@ class Daemon:
         """
         # entry.lock, with the session thawed (0.16.0 idle-freeze) and no
         # captcha challenge in the way of an input verb (captcha_gate).
-        async with _captcha.locked(entry, cmd, name) as waited:
+        async with _captcha.locked(entry, cmd, name, args) as waited:
             self._refuse_a_repeat(cmd, args, entry)
+            if cmd == "go":
+                _fspolicy.check_nav_url(args.get("url"), verb="go")     # a refused one ends no script
+                await self.get_away(entry)
+            page = entry.session.page
             try:
                 if _self_heal():
                     result = await self._run_and_recover(cmd, args, entry, name)
                 else:
-                    await self._before(cmd, entry)
+                    await self._before(cmd, args, entry)
                     result = await self._handlers[cmd](self, args)
-            except MayHaveActed:
+            except MayHaveActed as exc:
                 self._note_if_unheard(cmd, args, entry)
-                raise
+                raise await self._why(cmd, entry, page, exc) from exc
+            except (TimeoutError, PlaywrightTimeoutError) as exc:
+                raise await self._why(cmd, entry, page, exc) from exc
             if isinstance(result, dict) and result.get("ok") is False and result.get("recovered") is True:
                 return result       # the page is lost
             return await self._after(cmd, args, entry, _captcha.annotate(result, waited))
@@ -939,7 +949,7 @@ class Daemon:
         tab = _Tab(entry)
         if cmd in self.PAGE_VERBS and tab.page in entry.session.crashed:
             return await self._lost(cmd, entry, name, tab)
-        await self._before(cmd, entry)
+        await self._before(cmd, args, entry)
         try:
             result = await self._until_a_crash(cmd, args, entry, tab)
         except Exception as exc:  # noqa: BLE001
@@ -974,14 +984,39 @@ class Daemon:
             entry.lost = None
         return result
 
+    # ─── a page whose script never ends (stuck.py) ───────────────────────
+
+    async def get_away(self, entry) -> None:
+        """Before `go`. The tab can be another one afterwards."""
+        if entry.session.pulse is not None and await entry.session.pulse.get_away():
+            entry.flags.pop("_buttons_down", None)      # the new page holds no button
+
+    async def _why(self, cmd, entry, page, exc: Exception) -> Exception:
+        """The error after a time-out: does the page answer at all?"""
+        if (cmd not in self.PAGE_VERBS or cmd in ("back", "forward", "reload") or entry.session.pulse is None
+                or not (why := await entry.session.pulse.silence(page))):
+            return exc
+        if isinstance(exc, MayHaveActed):
+            return MayHaveActed(f"{exc}. {why}")
+        if cmd in self.INPUT_VERBS and went_out(exc) != "no":
+            return MayHaveActed(f"{cmd} got no answer in time, and it may have gone out all the same: look at the page "
+                                f"before you repeat it. {why}")
+        # Playwright's own text would say that nothing matched.
+        said = "" if isinstance(exc, PlaywrightTimeoutError) else str(exc).rstrip(".")
+        return TimeoutError(f"{said or f'{cmd} ran into its time limit'}. {why}")
+
     # ─── what every session command does, with recovery or without ───────
 
-    async def _before(self, cmd, entry) -> None:
+    async def _before(self, cmd, args, entry) -> None:
         s = entry.session
+        if s.pulse is not None:
+            s.pulse.keep(s.page)
         if cmd == "go":
             await s.forget_input(s.page)
         elif cmd in self.INPUT_VERBS:
+            began = time.monotonic()
             await s.input_begins(s.page)
+            _captcha.count(args, began)
 
     async def _after(self, cmd, args, entry, result):
         s = entry.session
@@ -1002,7 +1037,7 @@ class Daemon:
     def _same(cmd, args) -> bytes:
         """The command, as far as it matters whether it is the same one again. A hash: what was
         typed can be a password."""
-        what = {k: v for k, v in args.items() if k not in ("timeout_ms", "_lease")}
+        what = {k: v for k, v in args.items() if k not in ("timeout_ms", "_lease", "_spent_ms")}
         return hashlib.blake2b(json.dumps([cmd, what], sort_keys=True, default=str).encode(), key=_SALT).digest()
 
     def _note_if_unheard(self, cmd, args, entry) -> None:

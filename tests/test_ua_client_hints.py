@@ -76,7 +76,7 @@ async def test_the_lists_match_what_the_installed_driver_gives_chrome(tmp_path):
 
 class _Ctx:
     def __init__(self):
-        self.pages = [SimpleNamespace(on=lambda *a, **k: None)]
+        self.pages = [type("Page", (), {"on": lambda *a, **k: None})()]
         self.on = lambda *a: None
         self.browser = SimpleNamespace(version="148.0.0.0")
 
