@@ -138,6 +138,13 @@ def test_error_reads_a_page_wide_block_as_an_open_menu():
     assert "open menu or dialog" in reason
 
 
+@pytest.mark.parametrize("action", ["click", "fill", "select_option"])
+@pytest.mark.parametrize("line", ["    - element is inert", "    15 × element is inert"])
+def test_error_says_that_a_part_of_the_page_ignores_input(action, line):
+    reason = explain_action_timeout(_log(action, "    - locator resolved to <button>Pay</button>", line))
+    assert "ignores all input" in reason and "dialog" in reason and "<button>Pay</button>" in reason
+
+
 def test_error_points_a_hidden_select_at_the_visible_control():
     reason = explain_action_timeout(_log(
         "select_option", '    - locator resolved to <select aria-hidden="true">…</select>',

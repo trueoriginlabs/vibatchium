@@ -17,6 +17,7 @@ _BLOCKER_RE = re.compile(
     r"(<[^\n]*?>)(?: from <[^\n]*?> subtree)? intercepts pointer events")
 _RESOLVED_RE = re.compile(r"locator resolved to (<[^\n]*)")
 _WAITING_RE = re.compile(r"waiting for (.+)")
+_INERT_RE = re.compile(r"^\s*(?:-|\d+ ×) element is inert$", re.M)
 _MAX_HTML = 120
 
 
@@ -39,6 +40,10 @@ def explain_action_timeout(exc: BaseException) -> str | None:
         return (prefix + f"nothing on the page matched {what}. Read the page "
                 f"again (map_compact) for current refs and names.")
     target = resolved.group(1)
+    if _INERT_RE.search(text):
+        return (prefix + f"{_short(target)} is in a part of the page that ignores all input for now, "
+                f"usually because a menu or dialog is open. Finish that first, or close it with `keys` "
+                f"Escape, then retry.")
     blockers = _BLOCKER_RE.findall(text)
     if blockers and re.match(r"<(?:html|body)\b", blockers[-1]):
         return (prefix + "an open menu or dialog is making the rest of the page "
