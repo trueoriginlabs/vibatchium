@@ -2,13 +2,15 @@
 
 ``install()`` has every driver this process starts load ``driver_guard.cjs``, which holds the
 changes. If a new Patchright has written a line differently, that change isn't made: the driver
-runs as it is, and the log says what ``MISSING`` has for it.
+runs as it is, and the log says what ``MISSING`` has for it. The script also writes errors into the
+daemon's log that would have ended the driver.
 """
 from __future__ import annotations
 
 import json
 import logging
 import tempfile
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 try:
@@ -48,7 +50,9 @@ def install() -> None:
             _report.write(b"?")     # takes the space now, so the answer will fit
         except OSError:             # temp folder full or read-only: no answer, but the changes are made
             _report = None
-        env["VIBATCHIUM_DRIVER_GUARD"] = json.dumps([_report and _report.name, env.get("NODE_OPTIONS"), True])
+        logs = [h.baseFilename for h in logging.getLogger().handlers if isinstance(h, RotatingFileHandler)]
+        env["VIBATCHIUM_DRIVER_GUARD"] = json.dumps(
+            [_report and _report.name, env.get("NODE_OPTIONS"), True, logs[0] if logs else None])
         # In a quoted value Node drops each backslash and takes what follows as it is.
         script = '"' + str(_SCRIPT).replace("\\", "\\\\").replace('"', '\\"') + '"'
         env["NODE_OPTIONS"] = f"{env.get('NODE_OPTIONS', '')} --require {script}".strip()

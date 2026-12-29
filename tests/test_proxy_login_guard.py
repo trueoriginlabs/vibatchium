@@ -324,7 +324,7 @@ def test_a_daemon_from_before_the_update_can_read_the_answer(tmp_path, bundle, a
     An old driver, say after a `git pull` without an install, still gives the login to websites."""
     (tmp_path / "coreBundle.js").write_text(f"/* {bundle} */ console.log('started')")
     env = transport.get_driver_env()
-    report, options, _ = json.loads(env["VIBATCHIUM_DRIVER_GUARD"])
+    report, options, *_ = json.loads(env["VIBATCHIUM_DRIVER_GUARD"])
     env["VIBATCHIUM_DRIVER_GUARD"] = json.dumps([report, options])      # as they start it
     r = _driver_node(env, "require(process.argv[1])", str(tmp_path / "coreBundle.js"))
     assert r.stdout == "started\n", r.stderr

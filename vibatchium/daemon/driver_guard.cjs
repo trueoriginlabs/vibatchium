@@ -63,14 +63,58 @@ CHANGES.iframe = [[`
 const MESSAGE = "const { id, guid, method: method2, params: params2, metadata } = message;";
 const LIMITS = [[MESSAGE, MESSAGE + " if (metadata) metadata.timeout ??= params2?.timeout;"]];
 
+// An error that nobody catches ends Node, and with the driver go the open pages of all sessions of
+// the daemon. A page can bring that about, for example with iframes that jump quickly between two
+// sites (playwright#44932). The driver is still good after it: write it down and go on.
+const CAUGHT_PER_HOUR = 20;
+let caught = 0, since = 0;
+
+// What is left of a message has no addresses, logins, file names or quoted words of a page. All
+// after a quote or a code like ECONNREFUSED goes, and each word with a dot, slash or the like in it.
+const plain = (message) => String(message).split(/[\r\n\u2028\u2029]/, 1)[0].slice(0, 500)
+  .replace(/[\p{C}\p{Z}]+/gu, " ")
+  .replace(/["'`“‘«].*/, "…")
+  .replace(/\b(E[A-Z_]{3,}).*/, "$1 …")
+  .replace(/(?<!\S)(?<!Protocol error )(?!net::ERR_\w+(?: |$))\S*[^\s.][.@/\\:=%?&#~]+[^\s.]\S*/g, "…")
+  .slice(0, 200).trim();
+
+// Only places in the driver and in Node: a page's own error brings addresses of the page.
+function places(stack, folder) {
+  const found = [];
+  for (const line of String(stack).slice(-5000).split("\n")) {
+    const at = /^\s+at (?:([^()/\\]+) \()?(.+?):(\d+):\d+\)?$/.exec(line);
+    if (!at || !(at[2].startsWith("node:") || at[2].startsWith(folder + path.sep))) continue;
+    found.push(`at ${at[1] ? at[1] + " " : ""}(${at[2].startsWith("node:") ? at[2] : path.basename(at[2])}:${at[3]})`);
+  }
+  return found.slice(0, 4);
+}
+
+function writeDown(error, log) {
+  const now = Date.now();
+  if (now - since > 3600_000) [since, caught] = [now, 0];
+  if (!log || ++caught > CAUGHT_PER_HOUR) return;
+  try {
+    const time = new Date(now - new Date(now).getTimezoneOffset() * 60_000).toISOString().slice(0, 23);
+    const name = /^\w{1,40}$/.test(error?.name) ? error.name : "Error";
+    const said = [`${name}: ${plain(error?.message ?? "")}`, ...places(error?.stack, path.dirname(process.mainModule.filename))];
+    // By its name each time, so after a rotation of the log this is the new file.
+    fs.appendFileSync(log, `${time.replace("T", " ").replace(".", ",")} vibatchium.driver ERROR `
+      + `caught in the driver, which goes on: ${said.join(" | ")}\n`, { mode: 0o600 });
+  } catch {}
+}
+
 // Only the driver needs these two settings. Chrome, and whatever it opens, gets back what
 // the user had. A worker thread loads this file again, finds nothing, and carries on.
 const given = process.env.VIBATCHIUM_DRIVER_GUARD;
 if (given) {
-  const [report, userOptions, isNew] = JSON.parse(given);
+  const [report, userOptions, isNew, log] = JSON.parse(given);
   delete process.env.VIBATCHIUM_DRIVER_GUARD;
   if (userOptions === null) delete process.env.NODE_OPTIONS;
   else process.env.NODE_OPTIONS = userOptions;
+
+  // Not before the main script has been loaded: a driver that can't start has to end, or the
+  // daemon would wait for it. A daemon of 0.25 or older doesn't say where its log is.
+  setImmediate(() => process.on("uncaughtException", (error) => writeDown(error, log)));
 
   const compile = Module.prototype._compile;
   Module.prototype._compile = function (content, filename, ...rest) {
