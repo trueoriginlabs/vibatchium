@@ -141,6 +141,23 @@ def test_the_other_sessions_go_on(rig):
     assert rig.none_left(5) and "starting" not in rig.session("stuck")
 
 
+def test_the_command_line_says_that_it_starts(rig):
+    def vb(*args):
+        out = subprocess.run([sys.executable, "-m", "vibatchium.cli", *args], capture_output=True, text=True, timeout=30,
+                             env={**os.environ, "HOME": str(rig.daemon.home), "XDG_RUNTIME_DIR": str(rig.daemon.runtime_dir)})
+        assert out.returncode == 0, out
+        return out.stdout + out.stderr
+    hanging = rig.later("start", "stuck", headless=True, browser_binary=rig.hangs)
+    rig.wait_for_a_start()
+    line = next(x for x in vb("session", "list").splitlines() if " stuck " in x)
+    assert "[starting]" in line
+    assert "stuck" not in vb("session", "prune", "--pattern", "stuck", "--dry-run")
+    rig("session_close", name="stuck")
+    hanging.result(30)
+    time.sleep(2)
+    assert "[stopped]" in next(x for x in vb("session", "list").splitlines() if " stuck " in x)
+
+
 def test_the_limit(rig):
     hanging = rig.later("start", "stuck", headless=True, browser_binary=rig.hangs)
     error, took = hanging.result(130)

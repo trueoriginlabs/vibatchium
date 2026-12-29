@@ -605,7 +605,7 @@ def session_list_cmd(ctx):
     click.echo(f"active: {res['active']}")
     for s in res["sessions"]:
         marker = "*" if s["name"] == res["active"] else " "
-        running = "[running]" if s["running"] else "[stopped]"
+        running = "[running]" if s["running"] else "[starting]" if s.get("starting") else "[stopped]"
         url = f" url={s.get('url')}" if s.get("url") else ""
         tags = ""
         if s.get("ephemeral"):
@@ -880,7 +880,7 @@ def session_prune(ctx, pattern, older_than, keep_list, dry_run, assume_yes):
         name = entry.get("name")
         if not name or name in keep:
             continue
-        if entry.get("running"):
+        if entry.get("running") or entry.get("starting"):
             continue  # never prune running sessions
         if chrome_running(PROFILES_DIR / name):
             click.echo(f"skip {name}: open in another window", err=True)
