@@ -504,6 +504,17 @@ class SessionLimitError(RuntimeError):
     """Raised when VIBATCHIUM_MAX_SESSIONS would be exceeded."""
 
 
+def _end_with_its_pipe(pw: Playwright) -> None:
+    """Patchright closes its connection only when the driver's process has ended, not when its pipe
+    is closed. A driver that hangs in between would block every command, and keep the profiles."""
+    transport = pw.stop.__self__._client._transport
+
+    def end(_):
+        with contextlib.suppress(ProcessLookupError):
+            transport._proc.kill()
+    transport.on_error_future.add_done_callback(end)
+
+
 def _driver_lost(pw: Playwright) -> bool:
     """True once the driver subprocess is gone. Its connection never comes back,
     so every launch on this handle would fail until the daemon restarted.
@@ -554,6 +565,7 @@ class SessionRegistry:
             if self._pw is None:
                 _no_core_dumps()
                 self._pw = await async_playwright().start()
+                _end_with_its_pipe(self._pw)
                 _driver_guard.check()
                 log.info("started shared Playwright driver")
             return self._pw
