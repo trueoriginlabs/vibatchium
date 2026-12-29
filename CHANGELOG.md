@@ -4,6 +4,62 @@ All notable changes to vibatchium are documented here. Versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0,
 minor bumps may include breaking changes; we'll always call them out here.
 
+## [Unreleased]
+
+vb runs on Patchright 1.66.1, five versions of Playwright further. An error that nobody catches in the driver no
+longer ends all sessions, and a page whose iframe has crashed can be used as before.
+
+**What may change for your scripts**
+
+- `wait fn` no longer sees the variables of the page's own scripts, such as `window.appReady`, and runs into its
+  limit. It is where `eval` has always been. Wait for something on the page, or for its title or address.
+- `eval` is no longer a user's gesture, so Chrome blocks a window or a file dialog that it opens. Click instead.
+- Refs can have a prefix, `@f2e7`, also outside of iframes: from the second page of a tab on. A script that looks
+  for `@e` and a number has to allow for it. `map` has the address of an iframe in a line of its own.
+- Without a proxy, a site that is embedded in another one no longer finds the localStorage and IndexedDB that it
+  filled on its own pages. Cookies work as before. With a proxy it was already like that. It is Chrome's own
+  setting.
+- `fill` and `select` wait while the target is in a part of the page with the attribute `inert`, and fail if it stays
+  like that. They used to go through. The error says why.
+- Sites are asked for `/favicon.ico`, as by any Chrome.
+
+### feat: Patchright 1.66.1
+
+- **When an iframe crashes,** such as an ad, the page goes on: what was typed is there, and commands that wait go on
+  waiting. **Before,** the tab couldn't wait for an element any more, and `reload` and `content` ended with an
+  error. A command about the crashed frame itself still is an error.
+- **An error in the driver that nobody catches** ended the driver, and with it the open pages of all sessions.
+  **Now** the driver goes on, and the daemon's log has a line with `caught in the driver`. It names the error and
+  the place in the driver, without addresses. There are at most 20 such lines an hour for each driver.
+- The driver itself now keeps a proxy's login from websites, so vb no longer changes it for that, and a proxy with a
+  login is never refused because of it.
+- A driver that closes its connection and hangs is ended. Every command would have waited for it.
+- WebGL stays as it was, also with `gpu`.
+
+### fix: a page doesn't notice what vb reads
+
+- What vb reads on a page and does there runs apart from the page's own scripts. A test checks this for the
+  commands that read or act, in the page, in frames of the same and of another site, and in closed web components.
+- Limits: `back` and `forward` and the `vision` commands aren't in the test. It is about the page's own functions,
+  not about other signs by which a site may recognize an automated browser.
+
+### fix: updates that don't renew everything
+
+- `vb update` with pip or in a uv environment left the packages of extras like `[all]` as old as they were. It
+  names the extras now of which every package is installed.
+- After a `git pull` that needs a newer Patchright, the daemon doesn't start, and the error has the command that
+  installs it. `vb update` runs it.
+
+**Limits**
+
+- A daemon of 0.25 or older goes on after the update, and starts the new driver when it next needs one. The
+  commands for agents worked like that in our test, but it writes no line for an error caught in the driver. `vb
+  shutdown` ends it.
+- If such an error hits a command that is under way, that command may wait until its time limit.
+- If a website asks for a password, `fetch` in the page gets its 401 at once behind a proxy with a login, as before.
+  Without a proxy such a request gets no answer, as before too.
+- `select` waits up to 30 s, whatever `timeout_ms` says, as before.
+
 ## [0.25.1] — 2026-12-30
 
 `back` and `forward` took 16 s on most pages and left the tab half broken. Now it is 1 to 2 s on most pages, and

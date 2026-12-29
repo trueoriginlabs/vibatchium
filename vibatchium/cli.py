@@ -2507,7 +2507,8 @@ def wait_load(ctx, state, timeout_ms):
 @click.option("--timeout", "timeout_ms", default=30_000, type=int)
 @click.pass_context
 def wait_fn(ctx, expr, timeout_ms):
-    """Wait until a JS expression returns truthy."""
+    """Wait until a JS expression returns truthy. It sees the page, but not the variables of
+    the page's own scripts."""
     _emit(call("wait_fn", {"expr": expr, "timeout_ms": timeout_ms}), ctx.obj["json"])
 
 

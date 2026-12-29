@@ -16,15 +16,16 @@ After `setup`, any agent session in any cwd sees vibatchium as a registered MCP 
 
 ### Staying current (read this if `vb` came from a git clone)
 
-`git pull` updates the source. Three things downstream of it can keep serving the old world, and only one of them announces itself:
+`git pull` updates the source. Four things downstream of it can keep serving the old world, and only two of them announce themselves:
 
 | What's stale | How to see it | Fix |
 |-|-|-|
 | The **binary** — a non-editable install copied the source, so a pull changes nothing | `vb --version` disagrees with `git describe --tags` (no warning otherwise) | `uv pip install -e '.[all]'` |
+| The **packages** — the new source can need newer ones | with a Patchright that is too old the daemon doesn't start, and the error has the command | that command, or `vb update` |
 | The **daemon** — long-lived, still executing the code it imported at boot | `vb status` → `stale_code: true` (the version compare can't see this: a pull doesn't move `__version__`) | `vb shutdown` — the next `vb` call respawns |
 | The **MCP cap set** — frozen into your agent's config at first registration, so buckets added later (0.19.0's `search`) never appear | `vb setup` reports the drift | `vb setup --force --caps lean,search`, then restart the agent session |
 
-`vb update` does the first two automatically and refreshes the skill/docs; it reports cap drift but won't overwrite a `--caps` you set by hand.
+`vb update` does the first three automatically and refreshes the skill/docs; it reports cap drift but won't overwrite a `--caps` you set by hand.
 
 A `vibatchium_update` field at the start of a result, or the same note on stderr, means a newer
 release is out. Tell the user and offer the command: `vb update`, or under uvx
@@ -90,7 +91,8 @@ vb extract-fields --timeout-ms 10000 ...
 ```
 
 Use `eval` only for expressions you know return synchronously, and only after
-the page settled (`vb wait load` / `vb wait selector`).
+the page settled (`vb wait load` / `vb wait selector`). `eval` and `wait fn` see the page, but not
+the variables of its scripts, and Chrome blocks a window that `eval` opens: click instead.
 
 ### `extract --mode links` returning 0 means shadow DOM, not a cap
 

@@ -418,7 +418,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
       "properties": {"state": _str("load|domcontentloaded|networkidle"),
                      "timeout_ms": _int("Timeout in ms.", 30_000)}},
      "wait_load", None),
-    ("wait_fn", "Wait until a JS expression returns truthy.",
+    ("wait_fn", "Wait until a JS expression returns truthy. It sees the page, but not the variables of the page's own scripts.",
      {"type": "object",
       "properties": {"expr": _str("JS expression."),
                      "timeout_ms": _int("Timeout in ms.", 30_000)},
