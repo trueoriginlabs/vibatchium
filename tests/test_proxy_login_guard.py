@@ -28,7 +28,7 @@ import pytest
 from patchright._impl import _driver, transport
 from patchright.async_api import async_playwright
 
-from vibatchium import cli, client, updates
+from vibatchium import cli, client, login, updates
 from vibatchium.client import DaemonError
 from vibatchium.daemon import browser, driver_guard
 
@@ -365,13 +365,17 @@ del i.transport; sys.modules["patchright._impl.transport"] = None
 """
 
 
-def test_no_daemon_starts_on_a_driver_that_gives_the_login_away(monkeypatch):
+@pytest.mark.parametrize("start", ["any command", "vb show"])
+def test_no_daemon_starts_on_a_driver_that_gives_the_login_away(monkeypatch, tmp_path, start):
     monkeypatch.setattr(client, "daemon_is_running", lambda: False)
     monkeypatch.setattr(client, "DAEMON_CMD", [
         sys.executable, "-c", OLD + "from vibatchium.daemon.server import main; main()"])
     monkeypatch.setattr(updates, "driver_too_old", lambda: True)       # in this process
     with pytest.raises(client.DaemonError, match="too old for this version of vibatchium") as error:
-        client.spawn_daemon(wait=20)
+        if start == "vb show":
+            login._spawn_login_daemon({**os.environ, "XDG_RUNTIME_DIR": str(tmp_path)}, tmp_path / "sock")
+        else:
+            client.spawn_daemon(wait=20)
     assert str(error.value).endswith(": " + updates.repair_command())
 
 
