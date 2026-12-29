@@ -188,7 +188,7 @@ async def test_select_takes_no_part_from_the_middle_of_a_word(asked):
             names.append(name)
             raise LookupError
     with pytest.raises(LookupError):
-        await handlers._custom_option(Frame(), asked)
+        await handlers._custom_option(Frame(), asked, handlers._Until("select", {}))
     assert not any(names[0].search(o) for o in ("Arkansas", "Female", "Томск", "Région"))
     assert names[0].search(f"New {asked} (x)")
 
