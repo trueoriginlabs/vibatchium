@@ -118,10 +118,14 @@ def test_explore_writes_a_screenshot_to_cache(local_server, tmp_path):
     # /run/user/UID and we can't redirect via HOME alone.
     env = {k: v for k, v in _os.environ.items() if k != "XDG_RUNTIME_DIR"}
     env["HOME"] = str(tmp_path)
-    r = subprocess.run([_vibatchium_bin(),
-                       "--session", "codex_friction_default_test",
-                       "explore", f"{local_server}/simple.html", "--skip-verify", "--screenshot"],
-                      capture_output=True, text=True, timeout=30, env=env)
+    try:
+        r = subprocess.run([_vibatchium_bin(),
+                           "--session", "codex_friction_default_test",
+                           "explore", f"{local_server}/simple.html", "--skip-verify", "--screenshot"],
+                          capture_output=True, text=True, timeout=30, env=env)
+    finally:        # it started a daemon of its own
+        subprocess.run([_vibatchium_bin(), "shutdown"], capture_output=True, timeout=30, env=env)
+    assert not (tmp_path / ".cache/vibatchium/daemon.sock").exists()
     assert r.returncode == 0, f"stderr: {r.stderr}"
     data = json.loads(r.stdout)
     assert "screenshot_b64" not in data, \
