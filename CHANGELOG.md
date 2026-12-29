@@ -6,8 +6,8 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
-vb runs on Patchright 1.66.1, five versions of Playwright further. An error that nobody catches in the driver no
-longer ends all sessions, and a page whose iframe has crashed can be used as before.
+vb runs on a newer browser driver. An error that nobody catches in the driver no longer ends all sessions, and a
+page whose iframe has crashed can be used as before.
 
 **What may change for your scripts**
 
@@ -19,8 +19,8 @@ longer ends all sessions, and a page whose iframe has crashed can be used as bef
 - Refs can have a prefix, `@f2e7`, also outside of iframes: from the second page of a tab on. A script that looks
   for `@e` and a number has to allow for it. `map` has the address of an iframe in a line of its own.
 - Without a proxy, a site that is embedded in another one no longer finds the localStorage and IndexedDB that it
-  filled on its own pages. Cookies work as before. With a proxy it was already like that. It is Chrome's own
-  setting.
+  filled on its own pages. Cookies work as before. With a proxy it was already like that. Chrome does that by
+  default.
 - `fill` and `select` wait while the target is in a part of the page with the attribute `inert`, and fail if it stays
   like that. They used to go through. The error says why.
 - Sites are asked for `/favicon.ico`, as by any Chrome.
