@@ -22,6 +22,7 @@ _report = None      # the newest driver's open file; the script writes its answe
 
 MISSING = {
     "forms": "while a route is set, going back to the answer to a form sends the form again",
+    "auth": "behind a proxy with a login, a website that asks for a password leaves the page waiting",
 }
 
 

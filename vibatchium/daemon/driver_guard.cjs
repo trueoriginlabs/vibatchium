@@ -39,6 +39,14 @@ CHANGES.forms = [
         }`],
 ];
 
+// Behind a proxy with a login, Chrome asks the driver what to say to a website that wants a
+// password. "Default" waits for a login box that nobody sees; "CancelAuth" gives the page its 401.
+CHANGES.auth = [[`
+        let response2 = "Default";
+        const isProxy = event.authChallenge.source === "Proxy";`, `
+        const isProxy = event.authChallenge.source === "Proxy";
+        let response2 = !isProxy && this._proxyCredentials ? "CancelAuth" : "Default";`]];
+
 // A daemon of 0.25 or older that goes on after an update has the old Python side of the driver,
 // which gives the time limit of a call in another place. Without a limit the first click on
 // something that isn't there would never end, and the session would be blocked.

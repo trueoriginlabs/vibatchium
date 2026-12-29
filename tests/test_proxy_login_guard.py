@@ -58,7 +58,7 @@ class _Quiet(http.server.BaseHTTPRequestHandler):
 SERVICE_WORKER = b"""
 oninstall = () => skipWaiting();
 onactivate = (e) => e.waitUntil(clients.claim());
-onmessage = (e) => fetch(e.data);
+onmessage = (e) => fetch(e.data).then((r) => e.source.postMessage(r.status));
 """
 
 
@@ -159,6 +159,54 @@ def test_a_website_that_asks_never_gets_the_proxy_login(rig, tmp_path):
     assert _in_session(steps, tmp_path / "p", proxy=_config(proxy)) == "front page"
     assert proxy.asked                             # the proxy did get its login
     assert site.passwords_seen == []
+
+
+async def _status(answer):
+    try:
+        return (await answer).status
+    except Exception as exc:  # noqa: BLE001
+        return str(exc).splitlines()[0]
+
+
+@pytest.mark.parametrize("login, status", [(None, 401), ("site", 200)])
+def test_every_way_to_ask_gets_the_answer_of_the_site_at_once(rig, tmp_path, login, status):
+    """Behind a proxy with a login, Chrome asks the driver what to say to a site that wants a password.
+    Without an answer it would wait for a login box that nobody can see."""
+    site, proxy = rig
+    own = {"http_credentials": {"username": "site", "password": "pw"}} if login else {}
+
+    async def go():
+        async with async_playwright() as p:
+            c = await p.chromium.launch_persistent_context(
+                tmp_path / "p", channel="chrome", headless=True, proxy=_config(proxy), **own,
+                args=["--unsafely-treat-insecure-origin-as-secure=http://site.test"])
+            page = c.pages[0]
+            await page.goto("http://site.test/", timeout=20_000)
+            found = await asyncio.wait_for(page.evaluate("""async () => {
+                const told = (who, on) => new Promise((done) => { who[on] = (e) => done(e.data); });
+                const loads = (tag) => new Promise((done) => {
+                    const e = Object.assign(document.createElement(tag), {src: "/login?" + tag});
+                    e.onload = () => done("loaded"); e.onerror = () => done("no image");
+                    document.body.append(e); });
+                const xhr = new XMLHttpRequest();
+                xhr.open("GET", "/login?xhr");
+                await navigator.serviceWorker.register("/sw.js");
+                const worker = (await navigator.serviceWorker.ready).active;
+                const answer = told(navigator.serviceWorker, "onmessage");
+                worker.postMessage("/login?service-worker");
+                return {fetch: (await fetch("/login?fetch")).status,
+                        xhr: await new Promise((done) => { xhr.onloadend = () => done(xhr.status); xhr.send(); }),
+                        iframe: await loads("iframe"), image: await loads("img"), worker: await answer}; }""",
+                isolated_context=False), 10)
+            found["page"] = await _status(page.goto("http://site.test/login", timeout=5000))
+            for name, asks in (("context.request", c.request), ("page.request", page.request)):
+                found[name] = await _status(asks.get("http://site.test/login", timeout=5000))
+            await c.close()
+            return found
+
+    assert asyncio.run(go()) == {**dict.fromkeys(("fetch", "xhr", "worker", "page", "context.request", "page.request"), status),
+                                 "iframe": "loaded", "image": "no image"}
+    assert set(site.passwords_seen) == ({_basic("site", "pw")} if login else set())
 
 
 def test_a_website_login_without_a_proxy_still_works(rig):
