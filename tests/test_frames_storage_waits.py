@@ -67,6 +67,18 @@ def test_wait_fn_sees_one_of_the_two_worlds(local_server, in_page):
     assert ("--in-page" in str(failed.value)) is not in_page
 
 
+@pytest.mark.parametrize("expr, hint", [
+    ("app.ready", True), ("window.app.ready", True), ("() => window.app.ready", True), ("app ready", False), ("(", False)])
+def test_wait_fn_says_why_an_expression_fails_at_once(local_server, expr, hint):
+    call("go", {"url": f"{local_server}/simple.html"})
+    call("content", {"html": "<script>window.app = {ready: 1}</script><p>words</p>"})
+    with pytest.raises(DaemonError, match="Error: ") as failed:
+        call("wait_fn", {"expr": expr, "timeout_ms": 5000})
+    assert "Timeout" not in str(failed.value) and ("--in-page" in str(failed.value)) is hint
+    if hint:
+        assert call("wait_fn", {"expr": expr, "in_page": True})["satisfied"]
+
+
 def test_network_capture(local_server):
     call("network_start", {"max": 100})
     call("go", {"url": f"{local_server}/simple.html"})

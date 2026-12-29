@@ -3857,12 +3857,14 @@ def register_all(daemon) -> None:
         try:
             await bounded(s.page.wait_for_function(expr, timeout=timeout, isolated_context=not in_page),
                           "wait_fn", timeout / 1000 + 2 if timeout > 0 else None)
-        except PlaywrightTimeoutError as exc:
-            if in_page:
+        except Exception as exc:
+            thrown = _re.match(r"Page\.wait_for_function: (?!SyntaxError)\w*Error: ", str(exc))
+            if in_page or not (thrown or isinstance(exc, PlaywrightTimeoutError)):
                 raise
-            raise PlaywrightTimeoutError(
-                f"{exc}\nThe variables of the page's own scripts can't be seen like this. If the expression "
-                "needs them: `vb wait fn --in-page` (`in_page: true`)") from exc
+            what, _, where = str(exc).partition("\n")
+            raise type(exc)(
+                f"{what}\nThe variables of the page's own scripts can't be seen like this. If the expression needs "
+                f"them: `vb wait fn --in-page` (`in_page: true`)\n{where}".rstrip()) from exc
         return {"satisfied": True}
 
     @daemon.handler("sleep")
