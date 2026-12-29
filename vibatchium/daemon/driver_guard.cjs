@@ -81,21 +81,30 @@ const CAUGHT_PER_HOUR = 20;
 let caught = 0, since = 0;
 
 // What is left of a message has no addresses, logins, file names or quoted words of a page. All
-// after a quote or a code like ECONNREFUSED goes, and each word with a dot, slash or the like in it.
+// after a quote or a code like ECONNREFUSED goes, and each word with a dot, slash or the like in it,
+// but not the name of a command as in "Protocol error (Page.navigate):".
+const COMMAND = String.raw`(?<=Protocol error )\((?:Browser|DOM|Emulation|Fetch|Input|IO|Network|Page|Runtime|Security|Storage|Target)\.[a-zA-Z]{1,40}\):(?: |$)`;
+const WORD = new RegExp(String.raw`(?<!\S)(?!${COMMAND})(?!net::ERR_\w+(?: |$))\S*[^\s.][.@/\\:=%?&#~]+[^\s.]\S*`, "g");
 const plain = (message) => String(message).split(/[\r\n\u2028\u2029]/, 1)[0].slice(0, 500)
   .replace(/[\p{C}\p{Z}]+/gu, " ")
   .replace(/["'`“‘«].*/, "…")
   .replace(/\b(E[A-Z_]{3,}).*/, "$1 …")
-  .replace(/(?<!\S)(?<!Protocol error )(?!net::ERR_\w+(?: |$))\S*[^\s.][.@/\\:=%?&#~]+[^\s.]\S*/g, "…")
+  .replace(WORD, "…")
   .slice(0, 200).trim();
 
-// Only places in the driver and in Node: a page's own error brings addresses of the page.
-function places(stack, folder) {
+// Only places in the driver and in Node: a page's own error brings addresses of the page. The stack
+// begins with the message, which may have lines that look like places.
+const PLACE = /^ {4}at (?:((?:async |new )?[\w$.<>]{1,60}(?: \[as [\w$]{1,40}\])?) \()?(node:[a-z_]{1,30}(?:\/[a-z_]{1,30}){0,4}|[^()]{1,4096}):(\d{1,7}):\d{1,7}\)?$/;
+function places(error, folder) {
+  const stack = String(error?.stack), message = String(error?.message ?? ""), begin = stack.indexOf(message);
+  if (begin < 0) return [];
   const found = [];
-  for (const line of String(stack).slice(-5000).split("\n")) {
-    const at = /^\s+at (?:([^()/\\]+) \()?(.+?):(\d+):\d+\)?$/.exec(line);
-    if (!at || !(at[2].startsWith("node:") || at[2].startsWith(folder + path.sep))) continue;
-    found.push(`at ${at[1] ? at[1] + " " : ""}(${at[2].startsWith("node:") ? at[2] : path.basename(at[2])}:${at[3]})`);
+  for (const line of stack.slice(begin + message.length).slice(-5000).split("\n")) {
+    const [, name, file, number] = PLACE.exec(line) ?? [];
+    if (!file) continue;
+    const ours = file.startsWith(folder + path.sep) && /^[\w.-]{1,60}$/.test(path.basename(file));
+    if (!ours && !file.startsWith("node:")) continue;
+    found.push(`at ${name ? name + " " : ""}(${ours ? path.basename(file) : file}:${number})`);
   }
   return found.slice(0, 4);
 }
@@ -107,7 +116,7 @@ function writeDown(error, log) {
   try {
     const time = new Date(now - new Date(now).getTimezoneOffset() * 60_000).toISOString().slice(0, 23);
     const name = /^\w{1,40}$/.test(error?.name) ? error.name : "Error";
-    const said = [`${name}: ${plain(error?.message ?? "")}`, ...places(error?.stack, path.dirname(process.mainModule.filename))];
+    const said = [`${name}: ${plain(error?.message ?? "")}`, ...places(error, path.dirname(process.mainModule.filename))];
     // By its name each time, so after a rotation of the log this is the new file.
     fs.appendFileSync(log, `${time.replace("T", " ").replace(".", ",")} vibatchium.driver ERROR `
       + `caught in the driver, which goes on: ${said.join(" | ")}\n`, { mode: 0o600 });

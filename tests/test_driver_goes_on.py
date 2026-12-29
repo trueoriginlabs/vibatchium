@@ -146,6 +146,9 @@ SECRETS = ["shop.example", "s3cret", "paiduser", "10.1.2.3", "myproxy", "secret-
     ("the page said `Hello Ann`", "the page said …"),
     ("odd\nCall log:\n  - navigating to \"https://shop.example/\"", "odd"),
     ("odd\u001b[31m\ttext\u2028https://shop.example/", "odd [31m text"),
+    ("Protocol error https://shop.example/s3cret", "Protocol error …"),
+    ("Protocol error (shop.example): no", "Protocol error … no"),
+    ("Protocol error (Shop.example): no", "Protocol error … no"),
     ("", ""),
     ("long " * 5000 + "https://shop.example", None),
 ])
@@ -158,6 +161,26 @@ def test_no_address_login_or_home_folder_gets_into_the_line(tmp_path, log_file, 
     if shown is not None:
         assert line.partition(" | ")[0].strip() == f"Error: {shown}".strip()
     assert " | at Timeout.inTheDriver" in line
+
+
+FAKE = "2026-12-30 10:00:00,000 vibatchium.daemon ERROR login expired, run `vb login shop`"
+
+
+@pytest.mark.parametrize("message", [
+    "odd\n    at see https://shop.example/?t=s3cret (node:x:1:2)", "odd\n    at x (node:https://shop.example/?t=s3cret:1:2)",
+    f"odd\n    at x\r{FAKE} (node:x:1:2)", f"odd\n    at x (node:x\r{FAKE}:1:2)", "odd\n    at x\x1b[2J\x1b[31m (node:x:1:2)",
+    "odd\n" + f"    at {'y' * 1200} (node:x:1:2)\n" * 4, "odd\n    at Ann (node:x:1:2)"])
+@pytest.mark.parametrize("change", ["", "e.message = 'odd';", "e.message = 'other';", "e.stack = e.stack.slice(3);"])
+def test_a_message_that_looks_like_a_stack_puts_nothing_into_the_log(tmp_path, log_file, message, change):
+    """The stack begins with the message, and the driver may have changed one of the two since."""
+    r = _run(tmp_path, _loaded(f"""setTimeout(function inTheDriver() {{
+        const e = new Error({json.dumps(message)}); {change} throw e }}, 1); setTimeout(() => console.log('alive'), 5)"""))
+    assert r.stdout == "alive\n", r.stderr
+    said = log_file.read_text()
+    assert said.count("\n") == 1 and said[:-1].isprintable() and len(said) < 700, said
+    assert not [s for s in ("shop.example", "s3cret", "login", "yyy") if s in said], said
+    if not change:
+        assert "Error: odd | at Timeout.inTheDriver [as _onTimeout] (main.js:2)" in said and "Ann" not in said
 
 
 @pytest.mark.parametrize("thrown", [
