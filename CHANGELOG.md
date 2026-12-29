@@ -16,9 +16,12 @@ page whose iframe has crashed can be used as before.
   always been. Wait for something on the page, or for its title or address. Or use the new option `--in-page`
   (`in_page: true` over MCP and in the SDK): then it runs among the page's own scripts. It sees their variables,
   and the page can notice it.
-- `eval` is no longer a user's gesture, so Chrome blocks a window or a file dialog that it opens. Click instead.
+- `eval` is no longer a user's gesture. So Chrome blocks windows, file dialogs and full screen in it, and also
+  `audio.play()`, a running `AudioContext`, `navigator.clipboard.writeText()`, `document.execCommand('copy')` and
+  `showPicker()`. They work in an `eval` right after a `click`, `press` or `keys` on that page, but not after Escape.
 - Refs can have a prefix, `@f2e7`, also outside of iframes: from the second page of a tab on. A script that looks
   for `@e` and a number has to allow for it. `map` has the address of an iframe in a line of its own.
+- `map` and `map_compact` show `[required]` at a field that has to be filled in.
 - Without a proxy, a site that is embedded in another one no longer finds the localStorage and IndexedDB that it
   filled on its own pages. Cookies work as before. With a proxy it was already like that. Chrome does that by
   default.
@@ -63,10 +66,11 @@ page whose iframe has crashed can be used as before.
   error, and nothing is armed. An iframe that hangs, such as an ad, doesn't stop it: the answer has a `warning`.
 - Limit: the end of the interception isn't waited for, so on a busy page a dialog right after an upload can be lost.
 
-### fix: updates that don't renew everything
+### fix: `vb update` and extras
 
 - `vb update` with pip or in a uv environment left the packages of extras like `[all]` as old as they were. It
-  names the extras now of which every package is installed.
+  names the extras now of which every package is installed. pip then renews those that are too old for vb.
+- That begins with the next update: the one to this version still runs the old command.
 - After a `git pull` that needs a newer Patchright, the daemon doesn't start, and the error has the command that
   installs it. `vb update` runs it.
 

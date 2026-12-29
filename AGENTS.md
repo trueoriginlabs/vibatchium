@@ -92,7 +92,8 @@ vb extract-fields --timeout-ms 10000 ...
 
 Use `eval` only for expressions you know return synchronously, and only after
 the page settled (`vb wait load` / `vb wait selector`). `eval` and `wait fn` see the page, but not
-the variables of its scripts, and Chrome blocks a window that `eval` opens: click instead.
+the variables of its scripts, and `eval` is no user's gesture: Chrome blocks windows, sound, copying and
+the like in it, unless a `click`, `press` or `keys` (not Escape) on that page came right before.
 `wait fn --in-page` (`in_page: true`) runs among the page's own scripts: it sees their variables,
 and the page can notice it.
 
