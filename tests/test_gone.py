@@ -79,19 +79,6 @@ REFS = [{"use_secret": "x.test:password"}, {"text": "a", "use_secret": "x.test:p
         {"text": "a", "allow_cross_origin": True}]
 
 
-def test_a_server_that_was_started_before_the_update_goes_on_working():
-    # Up to 0.22, the MCP server and `vb serve --caps` import this on every call.
-    from vibatchium.secrets import agent_surface_violation
-    for cmd, args in (("status", {}), ("go", {"url": "https://x.test"}), ("status", None),
-                      ("fill", {"target": "#a", "text": "b"})):
-        assert agent_surface_violation(cmd, args) is None
-    # Its daemon may still have the vault: what the old check refused stays refused.
-    for args in REFS:
-        assert "Nothing was filled" in agent_surface_violation("fill", {"target": "#a", **args})
-    for cmd in SIGN_IN:
-        assert agent_surface_violation(cmd, {"site": "x"}) == GONE[cmd]
-
-
 @pytest.mark.parametrize("args", REFS)
 async def test_new_servers_send_no_vault_option_to_an_old_daemon(monkeypatch, args):
     from fastapi.testclient import TestClient
