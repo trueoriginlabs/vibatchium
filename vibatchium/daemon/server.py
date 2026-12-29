@@ -882,12 +882,13 @@ class Daemon:
             else:
                 log.exception("handler %s failed (session=%s)", cmd, session_name)
             from .handlers import HeadedNoDisplayError, SessionNotStarted
+            from .history import Stayed
             # These carry a user-facing message that already matches the
             # dispatcher-level format — emit it bare (no `ClassName:` prefix) so
             # the caller sees the actionable text verbatim. SessionNotStarted so
             # wait_*/UNLOCKED_VERBS match click/fill; HeadedNoDisplayError so the
             # "use vb show" guidance isn't buried behind a type name.
-            if isinstance(exc, (SessionNotStarted, HeadedNoDisplayError,
+            if isinstance(exc, (SessionNotStarted, HeadedNoDisplayError, Stayed,
                                 _captcha.CaptchaPending)):
                 return {"id": req_id, "ok": False, "error": str(exc)}
             reason = str(exc) if isinstance(exc, MayHaveActed) else explain_action_timeout(exc)

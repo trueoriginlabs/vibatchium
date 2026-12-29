@@ -137,7 +137,7 @@ def local_server():
 @pytest.fixture(autouse=True)
 def _reset_between_tests():
     """Soft reset between tests. We deliberately don't navigate to about:blank
-    because go_back across about:blank can hang on Chrome; each test re-navigates
+    because that is one more page in the tab's history; each test re-navigates
     to its own fixture and the only cross-test state is page url, which the
     next `go` overrides."""
     yield

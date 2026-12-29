@@ -1731,14 +1731,14 @@ def go(ctx, url, url_flag, wait_until, timeout_ms):
 @cli.command()
 @click.pass_context
 def back(ctx):
-    """Browser back."""
+    """Browser back. An error if this tab has no earlier page."""
     _emit(call("back"), ctx.obj["json"], "url")
 
 
 @cli.command()
 @click.pass_context
 def forward(ctx):
-    """Browser forward."""
+    """Browser forward. An error if this tab has no later page."""
     _emit(call("forward"), ctx.obj["json"], "url")
 
 

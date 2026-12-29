@@ -24,6 +24,7 @@ import pytest
 from patchright._impl import _driver, _transport
 from patchright.async_api import async_playwright
 
+from vibatchium.client import DaemonError
 from vibatchium.daemon import browser, driver_guard
 from vibatchium.daemon.registry import SessionRegistry
 
@@ -367,7 +368,8 @@ def test_tabs_that_close_at_once_do_not_end_the_driver():
         ask("start", headless=True)
         ask("go", url=site.url + "/", wait_for_render=False)
         for _ in range(100):
-            ask("click", target="#f")
+            with contextlib.suppress(DaemonError):      # the tab of the last one can close under it
+                ask("click", target="#f")
         return ask("title")["title"]
     try:
         with ThreadPoolExecutor(len(names)) as pool:

@@ -3,10 +3,7 @@ that the browser refused, another address."""
 from __future__ import annotations
 
 import asyncio
-import os
 import shutil
-import subprocess
-import tempfile
 import time
 from types import SimpleNamespace
 
@@ -17,7 +14,7 @@ from vibatchium.client import DaemonError
 from vibatchium.daemon import noticed
 from vibatchium.daemon.noticed import Noticed
 
-from .local_site import WORDS, Site, Vb
+from .local_site import WORDS, Site, Vb, own_chrome
 
 POST = "fetch('/deleted',{method:'POST'})"
 PAGES = {
@@ -441,37 +438,25 @@ def test_the_address_is_said_if_it_changed_and_the_form_of_the_next_page_is_not_
 def test_in_an_attached_chrome_only_the_active_tab_counts(vb):
     def at(cmd, **args):
         return vb.daemon.call(cmd, args, session="mine")
-    with tempfile.TemporaryDirectory(prefix="vb-attach-", ignore_cleanup_errors=True) as prof:
-        p = subprocess.Popen(["google-chrome", "--headless", "--remote-debugging-port=0", "--no-first-run",
-                              f"--user-data-dir={prof}", vb.site.url + "/confirm"],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        try:
-            ready = os.path.join(prof, "DevToolsActivePort")
-            for _ in range(100):
-                if os.path.exists(ready) and open(ready).read().count("\n"):
-                    break
-                time.sleep(0.1)
-            at("attach", cdp_url=f"http://127.0.0.1:{open(ready).read().split()[0]}")
-            at("go", url=vb.site.url + "/confirm")
-            ask = "void setTimeout(()=>{document.title=String(confirm('Mine?'))},%d)"
-            at("eval", expr=ask % 1500)
-            assert "page_events" not in at("page_new")          # vb's own tab
-            at("go", url=vb.site.url + "/confirm")
-            # A dialog in the other tab while a click here says yes: dismissed as ever, not reported.
-            at("eval", expr="void setTimeout(()=>{document.querySelector('#d').disabled=false},2200)")
-            at("eval", expr="void(document.querySelector('#d').disabled=true)")
-            vb.site.hits.clear()
-            out = at("click", target="#d", accept_dialog=True)
-            assert out["page_events"] == [{"dialog": "confirm", "message": "Delete order 7?", "answered": "yes"}]
-            assert vb.site.wait_for("/deleted")
-            assert "page_events" not in at("page_switch", index=0)
-            assert at("title")["title"] == "false"
-            assert at("download_list")["downloads"] == []
-            at("session_close", name="mine")
-            assert p.poll() is None
-        finally:
-            p.terminate()
-            p.wait()
+    with own_chrome(vb.site.url + "/confirm") as (chrome, address):
+        at("attach", cdp_url=address)
+        at("go", url=vb.site.url + "/confirm")
+        ask = "void setTimeout(()=>{document.title=String(confirm('Mine?'))},%d)"
+        at("eval", expr=ask % 1500)
+        assert "page_events" not in at("page_new")          # vb's own tab
+        at("go", url=vb.site.url + "/confirm")
+        # A dialog in the other tab while a click here says yes: dismissed as ever, not reported.
+        at("eval", expr="void setTimeout(()=>{document.querySelector('#d').disabled=false},2200)")
+        at("eval", expr="void(document.querySelector('#d').disabled=true)")
+        vb.site.hits.clear()
+        out = at("click", target="#d", accept_dialog=True)
+        assert out["page_events"] == [{"dialog": "confirm", "message": "Delete order 7?", "answered": "yes"}]
+        assert vb.site.wait_for("/deleted")
+        assert "page_events" not in at("page_switch", index=0)
+        assert at("title")["title"] == "false"
+        assert at("download_list")["downloads"] == []
+        at("session_close", name="mine")
+        assert chrome.poll() is None
 
 
 # ─── the first `go` ─────────────────────────────────────────────────────

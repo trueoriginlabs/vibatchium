@@ -2,10 +2,15 @@
 inputs do and say (0.25.0)."""
 from __future__ import annotations
 
+import contextlib
 import http.server
 import json
 import os
+import shutil
+import signal
 import socket
+import subprocess
+import tempfile
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -31,10 +36,12 @@ NO_INPUTS = {"noticed": None, "input_watch": _nothing_seen, "input_begins": _not
 
 class Site:
     """`pages` maps a path to HTML. `/slow?ms=N&body=X` answers after N ms, `/doc?ms=N` is a page
-    that does, `/file.txt` is a download. `hits` are the requests, POSTs with their body."""
+    that does, `/file.txt` is a download. A function in `pages` answers by itself. `hits` are the
+    requests, POSTs with their body, `posts` how many of them were POSTs."""
 
     def __init__(self, pages: dict[str, str]) -> None:
         self.hits: list[str] = []
+        self.posts = 0
         site = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -54,6 +61,7 @@ class Site:
 
             def do_POST(self):
                 self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                site.posts += 1
                 self.do_GET()
 
             def do_GET(self):
@@ -68,6 +76,8 @@ class Site:
                 if url.path == "/file.txt":
                     return self.answer("data", kind="application/octet-stream",
                                        Content_Disposition="attachment; filename=file.txt")
+                if callable(pages.get(url.path)):
+                    return pages[url.path](self)
                 if url.path in pages:
                     return self.answer(pages[url.path], int(q.get("status", 200)))
                 self.answer("ok", 200 if self.command == "POST" else 404)
@@ -88,6 +98,32 @@ class Site:
 
     def close(self) -> None:
         self._server.shutdown()
+
+
+@contextlib.contextmanager
+def own_chrome(url: str):
+    """A Chrome that vb didn't start: its process and its address."""
+    prof = tempfile.mkdtemp(prefix="vb-attach-")
+    p = subprocess.Popen(["google-chrome", "--headless", "--remote-debugging-port=0", "--no-first-run",
+                          f"--user-data-dir={prof}", url],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        ready = os.path.join(prof, "DevToolsActivePort")
+        for _ in range(100):
+            if os.path.exists(ready) and open(ready).read().count("\n"):
+                break
+            time.sleep(0.1)
+        yield p, f"http://127.0.0.1:{open(ready).read().split()[0]}"
+    finally:
+        p.terminate()
+        p.wait()
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(p.pid, signal.SIGKILL)        # its helpers can outlive it, and write to the profile
+        for _ in range(50):
+            shutil.rmtree(prof, ignore_errors=True)
+            if not os.path.exists(prof):
+                break
+            time.sleep(0.1)
 
 
 class Vb:

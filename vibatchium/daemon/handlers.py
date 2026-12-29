@@ -19,6 +19,7 @@ from .. import fspolicy
 from . import caller as _caller
 from . import elements
 from . import freeze as _freeze
+from . import history as _history
 from . import lease as _lease
 from ..gone import refusal
 from ..proxy import mask_logins, mask_userinfo, site_of
@@ -2840,10 +2841,7 @@ def register_all(daemon) -> None:
                                      "navigation", None)
             except Exception as exc:
                 if "ERR_HTTP_RESPONSE_CODE_FAILURE" in str(exc):
-                    raise RuntimeError(
-                        f"{url} answered with an HTTP error and an empty body, "
-                        f"so there is no page to read. That is usually a block "
-                        f"on automated clients.") from exc
+                    raise _history.empty_error(url) from exc
                 raise
             if render:
                 settled = await wait_settled(
@@ -2946,35 +2944,42 @@ def register_all(daemon) -> None:
             log.debug("skill surfacing failed", exc_info=True)
         return out
 
+    async def _step(d, args, delta: int) -> dict:
+        """Answers like `go`."""
+        s = _need_session(d)
+        page = s.page
+        limit = int(args.get("timeout_ms", 30_000)) / 1000 or 3600.0       # 0 is no limit, as for the driver
+        end = time.monotonic() + limit
+        cache_off = bool(getattr(s, "_routes", None))
+        async with RequestWatch(page) as watch, _history.Tab(page, cache_off=cache_off) as tab:
+            try:
+                status = await _history.step(tab, delta, limit)
+            except _history.Stayed:
+                raise
+            except Exception:       # there may be an error page now
+                _invalidate_snapshot(d)
+                s.frame_ref = None
+                raise
+            # Asks the page, not the driver: an attached Chrome keeps pages in memory, and when it
+            # shows such a page again, the driver never says "loaded".
+            left = max(1.0, end - time.monotonic())
+            try:
+                await bounded(page.wait_for_function("document.readyState !== 'loading'", timeout=left * 1000),
+                              "page", left + 0.5)
+                loaded = True
+            except Exception:  # noqa: BLE001 — the tab is there all the same, and the answer says so
+                loaded = False
+            settled = await wait_settled(page, watch=watch) and loaded
+        # If the page that was left has opened a tab, the answer is about that one.
+        return await _nav_report(d, s, status if s.page is page else None, settled)
+
     @daemon.handler("back")
     async def _back(d, args):
-        s = _need_session(d)
-        wait_until = args.get("wait_until", "domcontentloaded")
-        timeout = int(args.get("timeout_ms", 15_000))
-        async with RequestWatch(s.page) as watch:
-            try:
-                await s.page.go_back(wait_until=wait_until, timeout=timeout)
-            except Exception as exc:  # noqa: BLE001
-                log.info("go_back soft-failed: %s", exc)
-            settled = await wait_settled(s.page, watch=watch)
-        _invalidate_snapshot(d)
-        s.frame_ref = None
-        return _nav_result(s, settled)
+        return await _step(d, args, -1)
 
     @daemon.handler("forward")
     async def _forward(d, args):
-        s = _need_session(d)
-        wait_until = args.get("wait_until", "domcontentloaded")
-        timeout = int(args.get("timeout_ms", 15_000))
-        async with RequestWatch(s.page) as watch:
-            try:
-                await s.page.go_forward(wait_until=wait_until, timeout=timeout)
-            except Exception as exc:  # noqa: BLE001
-                log.info("go_forward soft-failed: %s", exc)
-            settled = await wait_settled(s.page, watch=watch)
-        _invalidate_snapshot(d)
-        s.frame_ref = None
-        return _nav_result(s, settled)
+        return await _step(d, args, 1)
 
     @daemon.handler("reload")
     async def _reload(d, args):

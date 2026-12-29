@@ -4,6 +4,58 @@ All notable changes to vibatchium are documented here. Versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0,
 minor bumps may include breaking changes; we'll always call them out here.
 
+## [Unreleased]
+
+`back` and `forward` took 16 s on most pages and left the tab half broken. Now it is 1 to 2 s on most pages, and
+they say so when there is nothing to go to.
+
+**What may change for your scripts**
+
+- `back` and `forward` can fail. They used to report success if the tab had no such page, if the page didn't load,
+  or if it was the answer to a form that Chrome hadn't kept.
+- Another page is loaded again instead of shown from memory. What its scripts held is gone, and so is text in
+  fields with `autocomplete=off`. Its scripts run again: a page that sends something by itself when it loads
+  sends it again.
+- They wait up to 30 s for the server. Then it is an error, and the tab stays on its page, unless a script of that
+  page hangs while it is left: then the error says that the tab may still move. It used to be 15 s, without a
+  word. `timeout_ms` over the SDK sets another limit, as before. `wait_until` isn't read any more.
+
+### fix: `back` and `forward` take seconds, and the tab works afterwards
+
+- **Before,** Chrome showed the page from its memory, and the driver waited for a "loaded" that never came: 16 s.
+  Afterwards `wait load` and `wait url` ran into their limit, and the page's iframes were missing in `frames`
+  and `map`. **Now** the Chrome that vb starts keeps no pages for that. A step takes 1 to 2 s on most pages, and
+  took up to 7 s on heavy ones.
+- It saves memory too: a tab that had visited eight sites held 354 MB instead of 700 (one measurement each).
+- A site sees what it sees in any Chrome that has thrown the page out to save memory, not that this is off.
+
+### fix: `back` and `forward` say what happened
+
+- They answer like `go`, with `title`, `status`, and `blocked` if the page is refused now. `status` is null for a
+  step within a page.
+- No earlier or later page is an error at once. The tab and the refs of the last `map` stay as they are. If more
+  tabs are open, the error points to `pages`: a link may have opened a new one.
+- If the page was the answer to a form and Chrome hasn't kept it, the error warns against `reload`, which would
+  send the form again. The step itself doesn't send it. But a page that sends its form by script when it loads
+  sends it again.
+- **While a `route` rule was on,** a step to such a page did send the form again and reported success, because
+  Chrome's cache is off then. **Now** it doesn't, and gives the same error as without a rule.
+- If the page asks before it is left and vb was told to answer no, it is an error at once.
+- If a script of the page on the tab hangs, the step waits for it. If it still hangs at the limit, it is an error, and
+  the tab stays: `go` to another site leaves such a page.
+- A step that only moves an iframe took 16 s. It takes 1 to 2 s, and is an error if the iframe doesn't load.
+
+**Limits**
+
+- After `attach`, Chrome keeps its pages: that can't be changed while it runs. `back` to such a page takes
+  seconds too, but its iframes are missing, and `wait load` and `wait url` run into their limit until the page
+  is loaded again, for example with `reload`. `status` is null then. The nodriver backend doesn't
+  have that setting either.
+- If the server has begun to answer and the page isn't complete within the limit, it is no error: the tab is on
+  that page, and the answer has `still_rendering: true`.
+- With a Chrome older than 134 (`--browser-binary`), two things don't hold: with a `route` rule on, a form can still be
+  sent again, and if an iframe moves while another one loads, such as an ad, the answer can come too early.
+
 ## [0.25.0] — 2026-12-29
 
 vb reported things as done, right or finished that weren't. This release is about that.

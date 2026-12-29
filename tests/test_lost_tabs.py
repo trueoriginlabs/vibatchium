@@ -3,11 +3,13 @@ Real crashes and real closes in Chrome; the moment of the close is fixed by the 
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
 from vibatchium.daemon.server import Daemon
 
+from tests.local_site import Site
 from tests.test_right_page_right_element import HITS, PAGES, _crash, _in_a_daemon, _is_lost, site  # noqa: F401
 
 PAGES["/form"] = """<title>form</title><h1>Form</h1><button id=b>b</button><input id=i><input id=c type=checkbox>
@@ -300,6 +302,34 @@ def test_a_command_ends_when_its_page_crashes(site, monkeypatch, cmd):  # noqa: 
         assert stopped == [cmd] and not entry.lock.locked()
         assert (await do("go", path="/form"))["ok"] and (await do("title"))["ok"]
     _run(site, monkeypatch, steps)
+
+
+def test_a_step_back_ends_when_its_tab_closes(monkeypatch):
+    """While the server of the page before takes its time."""
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    slow = []
+
+    def late(request):
+        time.sleep(12 * len(slow))
+        request.answer("<title>late</title>", Cache_Control="no-store")
+    own = Site({"/late": late, "/form": PAGES["/form"]})
+
+    async def steps(do, entry):
+        await do("go", path="/form")
+        await do("page_new")
+        await do("go", path="/late")
+        await do("go", path="/form")
+        slow.append(1)
+        back = asyncio.ensure_future(do("back"))
+        assert await asyncio.to_thread(own.wait_for, "/late", 2)
+        began = time.monotonic()
+        await entry.session.page.close()
+        out = await back
+        assert out["ok"] is False and out.get("recovered") is True, out
+        assert "/form closed during 'back'" in out["error"] and time.monotonic() - began < 6, out
+        assert (await do("title"))["result"]["title"] == "form"         # the tab behind
+    _in_a_daemon(own.url, steps)
+    own.close()
 
 
 def _quiet(task):
