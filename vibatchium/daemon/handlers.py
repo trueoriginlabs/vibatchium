@@ -3442,6 +3442,7 @@ def register_all(daemon) -> None:
             "url": snap.url,
             "count": len(snap.refs),
             "text": text,
+            **({"iframe_missing": True} if snap.incomplete else {}),
         }
 
     @daemon.handler("diff_map")

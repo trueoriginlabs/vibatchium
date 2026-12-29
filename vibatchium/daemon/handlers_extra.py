@@ -1712,7 +1712,7 @@ def register_extra(daemon) -> None:
             )
 
         # boxes=True yields lines like:  [ref=e3] [box=L,T,W,H]
-        snap_text = await s.page.aria_snapshot(mode="ai", boxes=True)
+        snap_text = (await elements.take_snapshot(s.page, boxes=True)).raw_yaml
         box_re = re.compile(r"\[ref=((?:f\d+)?e\d+)\][^\n]*\[box=([\d.]+),([\d.]+),([\d.]+),([\d.]+)\]")
         boxes = []
         for m in box_re.finditer(snap_text):
@@ -2517,6 +2517,7 @@ def register_extra(daemon) -> None:
             "url": snap.url,
             "count": len(pairs),
             "text": "\n".join(line for _ref, line in pairs),
+            **({"iframe_missing": True} if snap.incomplete else {}),
         }
 
     # ─── form detection (0.15.0 agent-forms) ─────────────────────────────

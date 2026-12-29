@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import difflib
 import re
+import time
 from dataclasses import dataclass, field
 
+from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 
 REF_RE = re.compile(r"\[ref=((?:f\d+)?e\d+)\]")  # f1e5 = element e5 in document 1 of the tab: an iframe, or a page after the first
@@ -44,6 +46,7 @@ class Snapshot:
     raw_yaml: str  # playwright's raw output, with [ref=eN] markers
     refs: list[str] = field(default_factory=list)  # ['e1', 'e2', ...] in document order
     page: object = field(default=None, repr=False, compare=False)   # the tab it was taken in
+    incomplete: bool = False        # an iframe didn't answer and is empty in it
 
     def text(self, indent: bool = True) -> str:
         """Render in Vibium-friendly form (`@eN` notation).
@@ -64,12 +67,24 @@ def _tab_of(surface):
     return getattr(surface, "page", surface)    # a frame knows its page
 
 
-async def take_snapshot(page, depth: int | None = None) -> Snapshot:
+IFRAMES_S = 5.0
+MAP_S = 30.0
+
+
+async def take_snapshot(page, depth: int | None = None, boxes: bool | None = None) -> Snapshot:
+    """The driver waits until its time limit for an iframe whose script hangs, such as an ad, and then
+    leaves out what is in it. If the page itself needs longer than IFRAMES_S, it gets the rest of MAP_S."""
     # A Frame has no aria_snapshot of its own; its <body> locator does.
     surface = page if hasattr(page, "aria_snapshot") else page.locator("body")
-    raw = await surface.aria_snapshot(mode="ai", depth=depth)
+    began = time.monotonic()
+    try:
+        raw = await surface.aria_snapshot(mode="ai", depth=depth, boxes=boxes, timeout=IFRAMES_S * 1000)
+        late = time.monotonic() - began > IFRAMES_S - 0.5
+    except PlaywrightTimeoutError:
+        raw = await surface.aria_snapshot(mode="ai", depth=depth, boxes=boxes, timeout=(MAP_S - IFRAMES_S) * 1000)
+        late = time.monotonic() - began > MAP_S - 0.5
     refs = REF_RE.findall(raw)
-    return Snapshot(url=page.url, raw_yaml=raw, refs=refs, page=_tab_of(page))
+    return Snapshot(url=page.url, raw_yaml=raw, refs=refs, page=_tab_of(page), incomplete=late and "iframe" in raw)
 
 
 def resolve(page, snap: Snapshot | None, ref: str):
