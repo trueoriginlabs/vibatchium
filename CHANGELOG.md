@@ -43,6 +43,12 @@ longer ends all sessions, and a page whose iframe has crashed can be used as bef
 - Limits: `back` and `forward` and the `vision` commands aren't in the test. It is about the page's own functions,
   not about other signs by which a site may recognize an automated browser.
 
+### fix: `upload --next` on a busy page
+
+- While a page was busy, a click right after `vb upload --next` could open the browser's own file dialog, and nothing
+  was uploaded, though vb said that it was intercepting. **Now** `upload --next` waits until Chrome has confirmed it.
+  If the page stays busy for 10 s, it is an error, and nothing is armed.
+
 ### fix: updates that don't renew everything
 
 - `vb update` with pip or in a uv environment left the packages of extras like `[all]` as old as they were. It

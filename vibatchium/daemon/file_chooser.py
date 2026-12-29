@@ -47,7 +47,7 @@ def new_state() -> dict:
             # _current: the newest arm until it settles (pending or being
             # filled); an outcome for any other arm is stale and dropped.
             "_current": None, "_timer": None, "_watch": None,
-            "_handler": None, "_page_hook": None,
+            "_handler": None, "_page_hook": None, "_answers": {},
             "_logged": weakref.WeakSet(), "_settled": asyncio.Event()}
 
 
@@ -144,12 +144,21 @@ def install(session) -> bool:
         asyncio.ensure_future(_on_chooser(session, chooser))
 
     def on_page(page):
+        try:
+            # What `page.on` does too, but it keeps the answer to itself. Only the first of the two
+            # changes something in Chrome and is answered when Chrome has done it. For `ready`.
+            answer = asyncio.ensure_future(
+                page._impl_obj._channel.updateSubscription(event="fileChooser", enabled=True))
+            answer.add_done_callback(lambda a: a.cancelled() or a.exception())
+            state["_answers"][page] = answer
+        except Exception as exc:  # noqa: BLE001 — private API (pinned in pyproject)
+            log.debug("file chooser subscription not confirmed: %s", exc)
         page.on("filechooser", handler)
 
     try:
         session.context.on("page", on_page)
         for p in session.context.pages:
-            p.on("filechooser", handler)
+            on_page(p)
     except Exception as exc:  # noqa: BLE001
         log.warning("file chooser interception not installed (%s): %s",
                     type(exc).__name__, exc)
@@ -195,7 +204,7 @@ def uninstall(session, *, force: bool = False) -> None:
         session.context.remove_listener("page", state["_page_hook"])
     except Exception:  # noqa: BLE001
         pass
-    state.update(installed=False, _handler=None, _page_hook=None)
+    state.update(installed=False, _handler=None, _page_hook=None, _answers={})
 
 
 def arm(session, files: list, resolved: list, timeout_s: float) -> dict:
@@ -234,26 +243,22 @@ def arm(session, files: list, resolved: list, timeout_s: float) -> dict:
 
 
 async def ready(session) -> None:
-    """Wait until Chrome is actually intercepting on every page.
+    """Wait until Chrome intercepts on the armed page, or raise and disarm.
 
-    Adding the first ``filechooser`` listener sends Playwright's
-    ``updateSubscription`` without waiting for the reply, so ``arm`` returns
-    before CDP ``Page.setInterceptFileChooserDialog`` has landed, and a click
-    right after ``upload_next`` can open a native dialog we never see (headless
-    Chrome cancels it, the arm just expires). Sending the same subscription
-    again and awaiting its reply closes that window; the server keeps one
-    interceptor per page, so the repeat is idempotent. Private patchright API
-    (pinned in pyproject); a failure leaves the fire-and-forget behaviour."""
-    try:
-        pages = list(session.context.pages)
-    except Exception:  # noqa: BLE001 — context gone
+    Until its main thread gets to it, a click can overtake it: the page then opens a native dialog
+    that we never see. On a busy page that takes a while."""
+    state = session.file_chooser
+    arm, answer = state["_current"], state["_answers"].get(session.page)
+    if answer is None:
         return
-    for p in pages:
-        try:
-            await p._impl_obj._channel.updateSubscription(event="fileChooser", enabled=True)
-        except Exception as exc:  # noqa: BLE001
-            log.debug("file chooser subscription not confirmed on %s: %s",
-                      getattr(p, "url", "?"), exc)
+    try:
+        await bounded(answer, "file dialog")
+    except TimeoutError as exc:
+        _settle(session, arm, {"consumed": False, "files": arm["files"], "error": str(exc),
+                               "at": time.time(), "url": None})
+        raise
+    except Exception as exc:  # noqa: BLE001 — page gone: the arm says so
+        log.debug("file chooser subscription not confirmed: %s", exc)
 
 
 def abandon(session, reason: str) -> None:

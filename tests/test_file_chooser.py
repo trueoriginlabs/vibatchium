@@ -189,6 +189,28 @@ def test_multiple_chooser_gets_all_and_single_refuses_two(chooser_page, tmp_path
     assert _out(s) == "a.jpg:1,b.jpg:2;"                     # nothing truncated in
 
 
+def test_a_busy_page_gets_the_files_too(chooser_page, tmp_path):
+    """Chrome hears of the interception when the page has time for it, and a click could come first:
+    the page then opened a native dialog, though `upload_next` had said `intercepting`."""
+    s = chooser_page
+    call("eval", {"expr": "void setTimeout(() => { const t = Date.now(); while (Date.now() - t < 700); }, 20)"}, session=s)
+    time.sleep(0.1)
+    call("upload_next", {"files": [_file(tmp_path, "a.jpg", "a")]}, session=s)
+    _click(s, ONE)
+    assert call("upload_status", {"wait_s": 5}, session=s)["consumed"]
+    assert _out(s) == "a.jpg:1;"
+
+
+def test_a_page_that_stays_busy_is_not_armed(chooser_page, tmp_path):
+    s = chooser_page
+    call("eval", {"expr": "void setTimeout(() => { const t = Date.now(); while (Date.now() - t < 12000); }, 20)"}, session=s)
+    time.sleep(0.1)
+    with pytest.raises(DaemonError, match="file dialog: no answer from the page in 10s"):
+        call("upload_next", {"files": [_file(tmp_path, "a.jpg", "a")]}, session=s)
+    st = call("upload_status", session=s)
+    assert not st["armed"] and not st["intercepting"] and "no answer" in st["last"]["error"]
+
+
 def test_rearm_replaces_the_pending_arm(chooser_page, tmp_path):
     s = chooser_page
     call("upload_next", {"files": [_file(tmp_path, "old.txt", "o")]}, session=s)

@@ -45,13 +45,18 @@ def test_a_dead_driver_is_noticed_at_once_and_replaced(site, monkeypatch, tmp_pa
 
 
 def test_chrome_confirms_that_it_waits_for_a_file_dialog(tmp_path, caplog):
-    """Without the confirmation, a click right after `upload_next` can come too early."""
+    """Without the confirmation, a click right after `upload_next` can come too early. A page that is
+    busy for a while shows whether it is Chrome's answer or only the driver's."""
     caplog.set_level(logging.DEBUG, file_chooser.log.name)
 
     async def go():
         s = await browser.launch_session(tmp_path / "p", headless=True)
+        await s.page.evaluate("void setTimeout(() => { const t = Date.now(); while (Date.now() - t < 500); }, 20)")
+        await asyncio.sleep(0.1)
+        start = time.monotonic()
         assert file_chooser.install(s)
         await file_chooser.ready(s)
+        assert time.monotonic() - start > 0.2
         await browser.close_session(s)
     asyncio.run(go())
     assert "not confirmed" not in caplog.text
