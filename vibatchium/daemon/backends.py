@@ -28,6 +28,7 @@ from pathlib import Path
 
 from patchright.async_api import Playwright, async_playwright
 
+from .settle import bounded
 from .browser import (
     BrowserSession,
     attach_session,
@@ -102,6 +103,23 @@ def is_walled(title: str, status: int | None) -> str | None:
     if tl.strip().startswith(REDDIT_TITLE):
         return "reddit"
     return None
+
+
+# Kasada's check has no title and comes with status 200. Its script has the same path at every customer.
+# Their ordinary pages load `p.js` from there, and scripts of their own.
+_KASADA_JS = r"""() => {
+  const all = [...document.scripts], outer = all.filter(s => s.src).map(s => new URL(s.src).pathname);
+  return outer.length > 0 && all.some(s => !s.src && s.text.includes('KPSDK')) && outer.every(p =>
+    p.endsWith('/149e9513-01fa-4fb0-aad4-566afd725d1b/2d206a39-8ed7-437e-a3be-862e0f06eea3/ips.js'));
+}"""
+
+
+async def check_page(page) -> str | None:
+    """The defender, if the page is a check that can't be told by its title."""
+    try:
+        return "kasada" if await bounded(page.evaluate(_KASADA_JS), "check page", 2) else None
+    except Exception:  # noqa: BLE001 — not known
+        return None
 
 
 async def launch_patchright_session(

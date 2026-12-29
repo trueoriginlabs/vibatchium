@@ -287,6 +287,10 @@ def _wall_advice(wall: str, *, url: str, name: str, prof: str, title: str = "",
                          f"then `{vb} text --settle`")
             steps.append(step + ".")
     close = f"vb session close {name} && " if running else ""
+    if wall == "kasada":
+        steps.append("vb doesn't get past this check, and it doesn't end by itself. Use another source for what is on "
+                     "the page, or let a person open it:")
+        return " ".join([*steps, f"`{close}vb show {prof} --url {url_q}`."])
     if prof == BY_HAND:     # the last command of this advice left it open the time before
         close = f"vb session close {BY_HAND}; "
     task = "has to tick the box" if wall == "reddit" else "can solve it"
@@ -2268,7 +2272,7 @@ def register_all(daemon) -> None:
         wall = title = None
         with contextlib.suppress(Exception):
             title = await bounded(s.page.title(), "page title", 5)
-            wall = _backends.is_walled(title, None)
+            wall = _backends.is_walled(title, None) or await _backends.check_page(s.page)
         if (wall or title is None) and not args.get("allow_walled", False):
             failures.append({"check": "not_walled", "expected": "no wall",
                              "actual": f"{wall}-walled" if wall else
@@ -2902,7 +2906,7 @@ def register_all(daemon) -> None:
         title = title or ""
         if settled is False:
             out["still_rendering"] = True
-        wall = "cloudflare" if check else _backends.is_walled(title, status)
+        wall = "cloudflare" if check else _backends.is_walled(title, status) or await _backends.check_page(s.page)
         if wall or status in BLOCK_STATUSES:
             out["blocked"] = True
             out["hint"] = (WALL_HINT.format(wall=wall) if wall
@@ -2923,7 +2927,7 @@ def register_all(daemon) -> None:
             # patchright on hardest Cloudflare gates per 2026 benchmark).
             entry = d.registry.get(name)
             current_backend = entry.flags.get("backend") if entry else None
-            if wall in ("cloudflare", "reddit"):
+            if wall in ("cloudflare", "reddit", "kasada"):
                 out["advice"] = _wall_advice(
                     wall, url=s.page.url, name=name, title=title,
                     prof=entry.profile_dir.name if entry else name)
