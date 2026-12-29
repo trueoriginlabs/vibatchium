@@ -70,10 +70,11 @@ class OwnedLock(asyncio.Lock):
 
 
 class Starting:
-    """The note for a session whose Chrome isn't there yet."""
+    """The note for a session whose Chrome isn't there yet. ``attaches``: that is somebody else's, and
+    vb starts and ends none."""
 
-    def __init__(self, name: str, ephemeral: bool, profile_dir) -> None:
-        self.name, self.ephemeral, self.profile_dir = name, ephemeral, profile_dir
+    def __init__(self, name: str, ephemeral: bool, profile_dir, *, attaches: bool = False) -> None:
+        self.name, self.ephemeral, self.profile_dir, self.attaches = name, ephemeral, profile_dir, attaches
         self.began = time.monotonic()
         self.placed = False                     # one of the AT_A_TIME
         self.give_up_at: float | None = None    # somebody has closed the session meanwhile
@@ -96,8 +97,8 @@ class Starting:
     async def wait_for_a_place(self, notes: dict) -> None:
         """At most AT_A_TIME of these start at once, in the order in which they came."""
         while True:
-            waiting = [n for n in notes.values() if not n.placed]
-            if len(notes) - len(waiting) < AT_A_TIME and waiting[0] is self:
+            waiting = [n for n in notes.values() if not n.placed and not n.attaches]
+            if sum(n.placed for n in notes.values()) < AT_A_TIME and waiting[0] is self:
                 self.placed = True
                 return
             self.stop_if_closed()
@@ -134,6 +135,8 @@ async def launch(call, note: Starting, pw, close):
         return task.result()
     note.leftover = asyncio.ensure_future(_clear_away(task, note, pw, close))
     note.stop_if_closed()
+    if note.attaches:
+        raise TimeoutError(f"the browser that {note.name!r} should attach to hasn't answered within {limit_s:g}s")
     raise TimeoutError(f"the browser for session {note.name!r} didn't start within {limit_s:g}s, so vb ended it. Other "
                        f"sessions aren't affected. Try again; if it goes on, the computer may be overloaded, or the "
                        f"browser is broken")
@@ -142,7 +145,8 @@ async def launch(call, note: Starting, pw, close):
 async def _clear_away(task: asyncio.Task, note: Starting, pw, close) -> None:
     """End the Chrome of a launch that nobody waits for, or close it if it came after all."""
     while not task.done():
-        end_launched(pw, f"--user-data-dir={note.profile_dir}", f"{PROBE_FOR}{note.profile_dir}")
+        if not note.attaches:
+            end_launched(pw, f"--user-data-dir={note.profile_dir}", f"{PROBE_FOR}{note.profile_dir}")
         await asyncio.wait({task}, timeout=0.5)
     if not task.cancelled() and task.exception() is None:
         with contextlib.suppress(Exception):

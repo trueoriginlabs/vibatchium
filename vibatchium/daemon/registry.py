@@ -542,8 +542,9 @@ class SessionRegistry:
         # free meanwhile. Each has its name, its profile and its place in the limits.
         self._starting: dict[str, _starting.Starting] = {}
         self._ending = False
-        # Launches that nobody waits for, until they are cleared away, and their profiles.
-        self._leftovers: dict[asyncio.Task, Path] = {}
+        # Launches that nobody waits for, until they are cleared away, and their profiles. None: vb
+        # only attaches there.
+        self._leftovers: dict[asyncio.Task, Path | None] = {}
         # Wave 5: one Playwright driver subprocess shared across all sessions.
         # Spawned lazily on the first create/attach OR eagerly at daemon init
         # if VIBATCHIUM_WARM in {eager,both}. Per-session driver subprocess would
@@ -744,7 +745,11 @@ class SessionRegistry:
         return self._starting.get(name)
 
     def refuse_if_starting(self, name: str) -> None:
-        if name in self._starting:
+        note = self._starting.get(name)
+        if note is not None and (note.closed or note.error is not None):
+            raise RuntimeError(f"the browser of session {name!r}, which didn't get to start, is still ending. Try again "
+                               f"in some seconds")
+        if note is not None:
             raise RuntimeError(f"session {name!r} is just starting, for another command. Wait for that, or close it: "
                                f"`vb session close {shlex.quote(name)}`")
 
@@ -886,31 +891,42 @@ class SessionRegistry:
         async with self.mutate_lock.held():
             pdir = profile_dir if profile_dir is not None else session_dir(name)
             self._check_free(name, pdir, ephemeral)
-            note = self._starting[name] = _starting.Starting(name, ephemeral, pdir)
-            entry = None
-            try:
-                async with self.mutate_lock.given_back():
-                    await note.wait_for_a_place(self._starting)
-                    entry = await self._start(note, headless=headless, backend=backend)
-                note.stop_if_closed()
-                self._entries[name] = entry
-            except BaseException as exc:
-                note.error = str(exc) or type(exc).__name__
-                if entry is not None:
-                    note.leftover = asyncio.ensure_future(self._shut(name, entry))
-                raise
-            finally:
-                if note.leftover is None:
-                    self._over(note)
-                else:
-                    self._keep_leftover(note)
-                    note.leftover.add_done_callback(lambda _: self._over(note))
+            note = _starting.Starting(name, ephemeral, pdir)
+
+            async def bring() -> SessionEntry:
+                await note.wait_for_a_place(self._starting)
+                return await self._start(note, headless=headless, backend=backend)
+            entry = await self._bring_up(note, bring)
         log.info("session created name=%s profile=%s mode=%s backend=%s",
                  name, pdir, entry.session.mode, backend)
         return entry
 
+    async def _bring_up(self, note: _starting.Starting, bring) -> SessionEntry:
+        """`await bring()` gives the session, and may take long: `mutate_lock`, which this task holds,
+        is free meanwhile. Then register it, if nobody has closed it by then."""
+        self._starting[note.name] = note
+        entry = None
+        try:
+            async with self.mutate_lock.given_back():
+                entry = await bring()
+            note.stop_if_closed()
+            self._entries[note.name] = entry
+        except BaseException as exc:
+            note.error = str(exc) or type(exc).__name__
+            if entry is not None:
+                note.leftover = asyncio.ensure_future(self._shut(note.name, entry))
+            raise
+        finally:
+            if note.leftover is not None:
+                self._keep_leftover(note)
+            if note.leftover is None or note.attaches:      # a late connection holds no profile
+                self._over(note)
+            else:
+                note.leftover.add_done_callback(lambda _: self._over(note))
+        return entry
+
     def _keep_leftover(self, note: _starting.Starting) -> None:
-        self._leftovers[note.leftover] = note.profile_dir
+        self._leftovers[note.leftover] = None if note.attaches else note.profile_dir
         note.leftover.add_done_callback(lambda task: self._leftovers.pop(task, None))
 
     def _over(self, note: _starting.Starting) -> None:
@@ -930,8 +946,9 @@ class SessionRegistry:
         for note in list(self._starting.values()):
             note.close(grace_s=3)
         waits = [asyncio.ensure_future(note.over.wait()) for note in self._starting.values()]
-        if waits or self._leftovers:
-            await asyncio.wait({*waits, *self._leftovers}, timeout=20)
+        waits += [task for task, profile in self._leftovers.items() if profile is not None]
+        if waits:
+            await asyncio.wait(waits, timeout=20)
 
     def _check_free(self, name: str, pdir: Path, ephemeral: bool) -> None:
         """Raise if there can't be another session of this name, on this profile, or at all."""
@@ -1310,17 +1327,16 @@ class SessionRegistry:
         `--user-data-dir`. We don't try to sync — `attach` is for manual-login
         flows where the user already controls the profile location.
         """
-        self.refuse_if_starting(name)
-        if name in self._entries:
-            raise RuntimeError(f"session {name!r} already attached")
-        cap = get_max_sessions()
-        if self.count_persistent() >= cap:
-            log.warning("session refused name=%s reason=session-cap "
-                        "cap=%d running=%d (attach)", name, cap,
-                        self.count_persistent())
-            raise SessionLimitError(f"VIBATCHIUM_MAX_SESSIONS={cap} reached")
-        pw = await self._ensure_pw()
-        sess = await attach_session(cdp_url, pw=pw)
+        async with self.mutate_lock.held():
+            self._check_free(name, session_dir(name), False)
+            note = _starting.Starting(name, False, session_dir(name), attaches=True)
+
+            async def bring() -> SessionEntry:
+                from . import backends as _backends
+                pw = await self._ensure_pw()
+                sess = await _starting.launch(attach_session(cdp_url, pw=pw), note, pw, _backends.close)
+                return SessionEntry(name=name, profile_dir=session_dir(name), session=sess)
+            entry = await self._bring_up(note, bring)
         # 0.6.11: geo is a cold-launch (`start`) override applied at
         # launch_persistent_context time. Attach connects to an already-running
         # Chrome whose timezone is its own real one (coherent with its real IP);
@@ -1361,8 +1377,6 @@ class SessionRegistry:
                         "an existing Chrome — persona applies only to cold-launch "
                         "(`start`); the attached browser keeps its real screen.",
                         name)
-        entry = SessionEntry(name=name, profile_dir=session_dir(name), session=sess)
-        self._entries[entry.name] = entry
         log.info("session attached name=%s to=%s", name, site_of(cdp_url))
         return entry
 

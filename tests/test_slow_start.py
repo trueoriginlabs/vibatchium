@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -153,9 +154,40 @@ def test_the_command_line_says_that_it_starts(rig):
     assert "[starting]" in line
     assert "stuck" not in vb("session", "prune", "--pattern", "stuck", "--dry-run")
     rig("session_close", name="stuck")
+    assert "is still ending" in rig.later("start", "stuck", headless=True).result(10)[0]
     hanging.result(30)
     time.sleep(2)
     assert "[stopped]" in next(x for x in vb("session", "list").splitlines() if " stuck " in x)
+
+
+@pytest.fixture
+def silent():
+    """An address that takes the connection and never answers."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        yield f"http://127.0.0.1:{server.getsockname()[1]}"
+
+
+def test_an_attach_without_an_answer_blocks_only_itself(rig, silent):
+    # The profile of the same name is in use, by a session of another name: that one stays.
+    rig("start", "user", headless=True, profile="mine")
+    attach = rig.later("attach", "mine", cdp_url=silent)
+    time.sleep(0.5)
+    assert rig.session("mine")["starting"] is True
+    # It takes no place from those that start a Chrome.
+    starts = [rig.later("start", f"s{n}", headless=True) for n in range(3)]
+    assert all(s.result(20)[0]["started"] for s in starts)
+    assert _quick(rig, 1, "session_close", name="mine")["closed"] is True
+    error, took = attach.result(20)
+    assert "'mine' was closed while" in error and took < 20, (error, took)
+    assert rig("go", "user", url=rig.site.url + "/one")["title"] == "one"
+    assert "starting" not in rig.session("mine")
+    assert rig("status")["running_sessions"] == ["s0", "s1", "s2", "user"]
+    # Nor does it hold up the end of the daemon.
+    attach = rig.later("attach", "mine", cdp_url=silent)
+    time.sleep(0.5)
+    rig("shutdown")
+    assert "was closed while" in attach.result(20)[0]
+    rig.daemon._proc.wait(15)
 
 
 def test_the_limit(rig):
