@@ -73,6 +73,8 @@ PAGES = {
     "/one": f"<title>one</title><h1>One</h1><button id=b onclick=\"document.title='pressed'\">Press</button>{WORDS}",
     "/two": f"<title>two</title><h1>Two</h1>{WORDS}",
     "/child": lambda r: NOW["/child"](r) if "/child" in NOW else r.answer(CHILD, Cache_Control="no-store"),
+    "/outer": lambda r: r.answer(f"""<title>outer</title><button onclick="this.textContent += ' pressed'"
+>{r.path.partition('?')[2]}</button><iframe src=/child></iframe>"""),
     "/child2": "<title>child 2</title><button>Inside the second</button>",
     "/parts": f"<title>parts</title><a id=a href='#b'>down</a><h1 id=b>Part b</h1>{WORDS}",
     # Vue Router 4.0 to 4.5 does this on each page.
@@ -121,6 +123,11 @@ def vb(request):
     site = Site(PAGES)
     PAGES["/frames"] = f"""<title>frames</title><h1>Frames</h1><iframe name=same src=/child></iframe>
 <iframe name=cross src='{_other(site)}/child'></iframe>{WORDS}"""
+    # With a counter in its script, and a field that Chrome doesn't fill in again when it loads the page.
+    PAGES["/works"] = f"""<title>works</title><button onclick="this.textContent = 'Main pressed'">Main</button>
+<input id=t autocomplete=off><iframe name=same src='/outer?Same'></iframe>
+<iframe name=cross src='{_other(site)}/outer?Cross'></iframe>{WORDS}
+<script>let n = 0; setInterval(() => document.body.dataset.n = ++n, 50)</script>"""
     PAGES["/shops"] = f"""<title>shops</title><iframe name=same src=/no-store-order></iframe>
 <iframe name=cross src='{_other(site)}/no-store-order'></iframe>{WORDS}"""
     a, b = (site.url.replace("127.0.0.1", name) for name in ("a.localhost", "b.localhost"))
@@ -704,3 +711,41 @@ def test_an_attached_chrome_that_keeps_its_pages(vb):
         assert vb.site.hits == []           # it did keep them
         at("session_close", name="mine")
         assert chrome.poll() is None
+
+
+@pytest.mark.skipif(not shutil.which("google-chrome"), reason="starts Chrome by its Linux name")
+def test_vb_can_use_a_page_that_chrome_has_kept(vb):
+    """All of it is as it was, and the refs of the `map` before don't spoil those of the next one."""
+    def at(cmd, **args):
+        return vb.daemon.call(cmd, args, session="mine")
+
+    def refs():
+        text = at("map")["text"]
+        assert text.count("Inside") == 2, text      # an iframe in each iframe
+        return [re.search(rf'button "{name}.*?(@\w+)', text)[1] for name in ("Main", "Same", "Cross")]
+    with own_chrome("about:blank") as (_, address):
+        at("attach", cdp_url=address)
+        kept = 0
+        for _ in range(8):      # some seconds after its start Chrome throws out once what it has kept
+            at("go", url=vb.site.url + "/works")
+            refs()
+            at("fill", target="#t", text="a long letter")
+            before = int(at("eval", expr="document.body.dataset.n")["value"])
+            at("go", url=_other(vb.site) + "/two")
+            out = at("back")
+            assert out["title"] == "works" and "blocked" not in out, out
+            if out["status"]:
+                continue        # loaded again
+            kept += 1
+            assert int(at("eval", expr="document.body.dataset.n")["value"]) > before
+            assert at("value", target="#t")["value"] == "a long letter"
+            assert {"same", "cross"} <= {f["name"] for f in at("frames")["frames"]}
+            for wait in ({"cmd": "wait_load"}, {"cmd": "wait_url", "pattern": "**/works"}):
+                assert _timed(at, **wait, timeout_ms=4000)[1] < 2
+            for ref in refs():
+                assert at("click", target=ref, timeout_ms=3000)["clicked"] == ref
+            assert at("map")["text"].count("pressed") >= 3
+            if kept == 3:
+                break
+        assert kept == 3
+        at("session_close", name="mine")

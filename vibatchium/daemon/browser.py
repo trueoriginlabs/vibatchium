@@ -205,9 +205,9 @@ PLAYWRIGHT_DISABLED_FEATURES = (
 PLAYWRIGHT_ENABLED_FEATURES = ("CDPScreenshotNewSurface", "SkipListAccountsWithoutGaiaCookies")
 
 # Chrome keeps the last pages of a tab in memory, to show them again at once on back and forward.
-# The driver isn't made for that (playwright.dev/docs/navigations): such a page has no iframes for
-# it, and waits for "loaded" run into their limit. The kept pages also cost memory: with eight
-# sites in one tab 700 MB instead of 354.
+# The driver isn't made for that (playwright.dev/docs/navigations). Since 1.66 it finds the
+# iframes of such a page again, but not all that the page adds while it comes back, as pages with ads
+# do. The kept pages also cost memory: with eight sites in one tab 700 MB instead of 354.
 #
 # Room for no page, and not `--disable-back-forward-cache`: with that switch a site can tell that
 # the cache is off (`pagehide` says persisted: false on every page that is left, and after back

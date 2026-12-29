@@ -57,6 +57,12 @@ CHANGES.iframe = [[`
         this._client._markAsCrashed();
         if (this._isMainFrame()) this._page._didCrash();`]];
 
+// When Chrome shows a kept page again, the driver gives its frames new numbers, but the elements
+// have refs with the old ones: a click on such a ref fails, and a snapshot lacks what is in iframes.
+// The place is in a string with single quotes.
+CHANGES.refs = [["if (!ariaRef || ariaRef.role !== ariaNode.role ",
+  "if (!ariaRef || !ariaRef.ref.startsWith(`${options.refPrefix || ``}e`) || ariaRef.role !== ariaNode.role "]];
+
 // A daemon of 0.25 or older that goes on after an update has the old Python side of the driver,
 // which gives the time limit of a call in another place. Without a limit the first click on
 // something that isn't there would never end, and the session would be blocked.

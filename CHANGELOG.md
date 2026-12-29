@@ -38,6 +38,15 @@ page whose iframe has crashed can be used as before.
 - A driver that closes its connection and hangs is ended. Every command would have waited for it.
 - WebGL stays as it was, also with `gpu`.
 
+### fix: after `attach`, `back` to a page that Chrome has kept
+
+- This replaces the limit in the section of 0.25.1 below. Such a page used to lack its iframes, and `wait load` and
+  `wait url` ran into their limit. **Now** it is there as it was, with its iframes, and the refs of a new `map` work.
+  `status` is null.
+- Limit: iframes that the page adds while it comes back, as pages with ads do, can be missing until it is loaded
+  again, and on such pages the two waits still ran into their limit now and then. That is why the Chrome that vb
+  starts still keeps no pages.
+
 ### fix: a page doesn't notice what vb reads
 
 - What vb reads on a page and does there runs apart from the page's own scripts. A test checks this for the
