@@ -24,17 +24,20 @@ import asyncio
 import concurrent.futures
 import contextlib
 import copy
+import dis
 import fcntl
 import hashlib
 import json
 import logging
 import os
+import re
 import shlex
 import signal
 import sys
 import threading
 from logging.handlers import RotatingFileHandler
 import time
+from pathlib import Path
 from typing import Any
 from collections.abc import Awaitable, Callable
 
@@ -44,7 +47,7 @@ from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 from . import handlers, handlers_extra
 from . import lease as _lease
 from .. import fspolicy as _fspolicy
-from ..proxy import site_of
+from ..proxy import short_address
 from .. import updates as _updates
 from ..gone import GONE
 from .paths import (
@@ -154,6 +157,7 @@ _PATH_WATCH_INTERVAL = 2.0
 # in, so a daemon that only lives for one job never asks.
 _UPDATE_CHECK_POLL = 3600.0
 
+_PACKAGE = Path(__file__).resolve().parent.parent
 _SALT = os.urandom(16)
 # How long vb remembers an input that went out unheard.
 REPEAT_S = 120.0
@@ -177,6 +181,28 @@ def _path_id(path: Any) -> tuple[int, int] | None:
 
 def _self_heal() -> bool:
     return os.environ.get("VIBATCHIUM_SELF_HEAL", "1").lower() not in ("0", "false", "no", "off")
+
+
+_ADDRESS = re.compile(r"\b[a-z][\w+.-]*://[^\s`'\"]+", re.I)
+
+
+def _on_purpose(exc: BaseException) -> bool:
+    """Has vb itself raised this, with a text for the caller? Not what a mistake in its code or the
+    browser driver raises: that may be a RuntimeError too, and its traceback is what helps."""
+    tb = exc.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    if tb is None or isinstance(exc, AssertionError):
+        return False
+    code = tb.tb_frame.f_code
+    return (code.co_filename.startswith(str(_PACKAGE) + os.sep) and tb.tb_lasti >= 0
+            and code.co_code[tb.tb_lasti] == dis.opmap["RAISE_VARARGS"])
+
+
+def _one_line(exc: BaseException) -> str:
+    """For the log: the page may have chosen some of the words, and an address can hold a key."""
+    text = _ADDRESS.sub(lambda m: short_address(m[0]), " ".join(f"{type(exc).__name__}: {exc}".split()))
+    return text if len(text) <= 500 else text[:500] + "…"
 
 
 def _to_json(resp: dict) -> bytes:
@@ -251,8 +277,8 @@ def _place(url: str) -> tuple[str, str]:
     and only the site if the rest may hold a login or a key."""
     if not url.startswith(("http://", "https://")):
         return "", "URL"
-    plain = len(url) < 200 and not any(c in url for c in "@?#")
-    return (url, shlex.quote(url)) if plain else (site_of(url), "URL")
+    short = short_address(url)
+    return short, shlex.quote(url) if short == url else "URL"
 
 
 def _gone(cmd: str, name: str, url: str, closed: bool) -> dict:
@@ -888,6 +914,8 @@ class Daemon:
                 # not the daemon. The caller gets the error either way.
                 log.warning("fetch failed (session=%s): %s: %s", session_name,
                             type(exc).__name__, exc)
+            elif _on_purpose(exc):
+                log.warning("%s refused or gave up (session=%s): %s", cmd, session_name, _one_line(exc))
             else:
                 log.exception("handler %s failed (session=%s)", cmd, session_name)
             from .handlers import HeadedNoDisplayError, SessionNotStarted

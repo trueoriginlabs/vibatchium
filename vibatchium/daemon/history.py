@@ -10,6 +10,7 @@ import contextlib
 import time
 
 from .settle import bounded
+from ..proxy import short_address
 
 STARTED, STOPPED = "Page.frameStartedNavigating", "Page.frameStoppedLoading"
 SHOWN, WITHIN = "Page.frameNavigated", "Page.navigatedWithinDocument"
@@ -29,7 +30,7 @@ class Stayed(RuntimeError):
 
 def empty_error(url: str) -> RuntimeError:
     """For Chrome's ERR_HTTP_RESPONSE_CODE_FAILURE."""
-    return RuntimeError(f"{url} answered with an HTTP error and an empty body, so there is no page to read. "
+    return RuntimeError(f"{short_address(url)} answered with an HTTP error and an empty body, so there is no page to read. "
                         f"That is usually a block on automated clients.")
 
 

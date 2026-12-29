@@ -61,6 +61,11 @@ def site_of(url: str) -> str:
         return "an unreadable address"
 
 
+def short_address(url: str) -> str:
+    """The address of a page for an error or the log: only the site if the rest may hold a login or a key."""
+    return url if len(url) < 200 and not any(c in url for c in "@?#") else site_of(url)
+
+
 def mask_userinfo(url: object) -> str:
     """Return ``url`` with any ``user:pass@`` userinfo replaced by ``***@``.
 
