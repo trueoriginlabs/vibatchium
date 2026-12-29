@@ -56,9 +56,10 @@ page whose iframe has crashed can be used as before.
 
 ### fix: `upload --next` on a busy page
 
-- While a page was busy, a click right after `vb upload --next` could open the browser's own file dialog, and nothing
-  was uploaded, though vb said that it was intercepting. **Now** `upload --next` waits until Chrome has confirmed it.
-  If the page stays busy for 10 s, it is an error, and nothing is armed.
+- **Before,** in earlier versions too, if the page was busy when `upload --next` was armed, Chrome could open its own
+  dialog at the click, and nothing was uploaded, though vb said that it was intercepting. **Now** `upload --next`
+  waits until Chrome has confirmed it. If the page stays busy for 10 s, it is an error, and nothing is armed.
+- Limit: the end of the interception isn't waited for, so on a busy page a dialog right after an upload can be lost.
 
 ### fix: updates that don't renew everything
 
