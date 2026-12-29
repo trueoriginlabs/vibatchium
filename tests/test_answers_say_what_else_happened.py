@@ -438,7 +438,7 @@ def test_the_address_is_said_if_it_changed_and_the_form_of_the_next_page_is_not_
 def test_in_an_attached_chrome_only_the_active_tab_counts(vb):
     def at(cmd, **args):
         return vb.daemon.call(cmd, args, session="mine")
-    with own_chrome(vb.site.url + "/confirm") as (chrome, address):
+    with own_chrome("about:blank") as (chrome, address):       # a page still loading would end the `go`
         at("attach", cdp_url=address)
         at("go", url=vb.site.url + "/confirm")
         ask = "void setTimeout(()=>{document.title=String(confirm('Mine?'))},%d)"
