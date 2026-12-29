@@ -4,7 +4,7 @@ All notable changes to vibatchium are documented here. Versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0,
 minor bumps may include breaking changes; we'll always call them out here.
 
-## [Unreleased]
+## [0.25.1] — 2026-12-30
 
 `back` and `forward` took 16 s on most pages and left the tab half broken. Now it is 1 to 2 s on most pages, and
 they say so when there is nothing to go to.
