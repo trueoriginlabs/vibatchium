@@ -474,10 +474,17 @@ _TAKE_FOCUS_JS = "([el, {types, atStart, sends: enter}]) => {" + _REFUSED_JS + _
   const target = ' Target the field itself (`map` lists it)', nobody = !has || page(has);
   if (!el.isConnected) return {replaced: true, why: name(el) + ' was replaced when it got the keyboard, and ' + name(has) + ' has it now'};
   const field = label && label.control || el;
-  const off = field.matches(':disabled') ? ' is disabled' : field.checkVisibility({visibilityProperty: true}) ? '' : ' is hidden';
+  // `inert` counts up to an open modal dialog around the field, which can be used all the same.
+  const inert = n => { for (; n; n = n.assignedSlot || n.parentNode || n.host) {
+    if (n.nodeType === 1 && n.hasAttribute('inert')) return true;
+    if (n.nodeType === 1 && n.matches('dialog:modal')) return false;
+  } return false; };
+  const off = field.matches(':disabled') ? ' is disabled' : !field.checkVisibility({visibilityProperty: true}) ? ' is hidden'
+    : inert(field) ? ' is in a part of the page that ignores all input for now' : '';
   // A key goes to the page if nothing has the keyboard, and the page may listen for it. But one for
   // a field or a button that isn't ready is not meant for the page.
-  const forPage = !types && !(off && field.matches('button, input, select, textarea'));
+  // The same if it can be used and still didn't get the keyboard, as behind an open modal dialog.
+  const forPage = !types && !field.matches('button, input, select, textarea') && !(off && field.isContentEditable);
   const ok = !outside && (page(el) ? !types || nobody : nobody ? forPage : within(el, has) || label && label.control === has);
   const first = '. Something else may have to be clicked first: `map` lists what can be';
   if (!ok && off) return {later: true, why: name(field) + off + ', and ' + name(outside || has) + ' has the keyboard' + first};
