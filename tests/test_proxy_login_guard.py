@@ -375,12 +375,21 @@ def test_no_daemon_starts_on_a_driver_that_gives_the_login_away(monkeypatch):
     assert str(error.value).endswith(": " + updates.repair_command())
 
 
-@pytest.mark.parametrize("args", [["--version"], ["update", "--help"], ["setup", "--help"]])
-def test_the_commands_that_repair_it_work_with_an_old_driver(args):
+@pytest.mark.parametrize("args, says", [
+    (["--version"], "version"), (["update", "--no-setup", "--no-restart"], "installs: "), (["setup", "--help"], "Usage")])
+def test_the_commands_that_repair_it_work_with_an_old_driver(args, says):
     """`vb` itself crashed when it loaded the daemon's modules."""
-    r = subprocess.run([sys.executable, "-c", OLD + "from vibatchium.cli import main; main()", *args],
-                       capture_output=True, text=True, timeout=30)
-    assert r.returncode == 0 and r.stdout, r.stderr
+    no_install = """
+from subprocess import CompletedProcess
+from vibatchium import cli
+def _run(cmd, *, capture):
+    print("installs:", *cmd)
+    return CompletedProcess(cmd, 0, "", "")
+cli._run = _run
+cli.main()"""
+    r = subprocess.run([sys.executable, "-c", OLD + no_install, *args], capture_output=True, text=True, timeout=30,
+                       env={**os.environ, "VIBATCHIUM_NO_UPDATE_CHECK": "1"})
+    assert r.returncode == 0 and says in r.stdout, (r.stdout, r.stderr)
 
 
 @pytest.mark.parametrize("editable, pip, command", [
@@ -388,7 +397,7 @@ def test_the_commands_that_repair_it_work_with_an_old_driver(args):
     (False, True, "vb update")], ids=["clone-pip", "clone-uv", "package"])
 def test_the_error_has_the_command_for_this_install(monkeypatch, editable, pip, command):
     monkeypatch.setattr(updates, "is_editable", lambda: editable)
-    monkeypatch.setattr(updates, "_installed_extras", lambda: "[all]")
+    monkeypatch.setattr(updates, "installed_extras", lambda: "[all]")
     monkeypatch.setattr("importlib.util.find_spec", lambda name: object() if pip and name == "pip" else None)
     repo = Path(updates.__file__).resolve().parents[1]
     assert updates.why_no_daemon().endswith(": " + command.format(exe=sys.executable, repo=repo))
@@ -409,7 +418,7 @@ def test_the_command_names_the_extras_that_are_installed(monkeypatch, installed,
         return name
     monkeypatch.setattr(importlib.metadata, "requires", lambda name: needs)
     monkeypatch.setattr(importlib.metadata, "distribution", distribution)
-    assert updates._installed_extras() == extras
+    assert updates.installed_extras() == extras
 
 
 def test_update_repairs_a_clone_whose_packages_are_too_old(monkeypatch):

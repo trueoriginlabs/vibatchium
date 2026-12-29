@@ -5170,17 +5170,20 @@ def _update_dist(version: str | None) -> tuple[int, str]:
         except FileNotFoundError:
             return 127, "`uv` not on PATH — run manually: " + " ".join(cmd)
         return rc, "uv tool install detected — " + " ".join(cmd)
+    # pipx and uv tool know the extras. pip doesn't, and would leave their packages as old as they are.
+    name = "vibatchium" + updates.installed_extras()
+    target = f"{name}=={version}" if version else name
     if _is_uv_venv():
         # uv venvs ship without pip → `python -m pip` is broken; use `uv pip`.
         exe = sys.executable
         cmd = (["uv", "pip", "install", "--python", exe, target] if version
-               else ["uv", "pip", "install", "--python", exe, "-U", "vibatchium"])
+               else ["uv", "pip", "install", "--python", exe, "-U", target])
         try:
             rc = _run(cmd, capture=False).returncode
         except FileNotFoundError:
             return 127, "`uv` not on PATH — run manually: " + " ".join(cmd)
         return rc, "uv venv detected — " + " ".join(cmd)
-    pip_args = ["install", target] if version else ["install", "-U", "vibatchium"]
+    pip_args = ["install", target] if version else ["install", "-U", target]
     rc, _, note = _pip_with_pep668_fallback(pip_args)
     return rc, note
 

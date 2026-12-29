@@ -333,6 +333,7 @@ def test_update_pip_latest(monkeypatch):
     monkeypatch.setattr(cli, "_is_uv_venv", lambda: False)
     monkeypatch.setattr(cli, "_is_uv_tool_install", lambda: False)
     monkeypatch.setattr(cli, "_is_editable_install", lambda: False)
+    monkeypatch.setattr(cli.updates, "installed_extras", lambda: "")
     calls: list[list[str]] = []
 
     def fake_run(cmd, *, capture):
@@ -343,6 +344,21 @@ def test_update_pip_latest(monkeypatch):
     rc, note = cli._update_dist(None)
     assert rc == 0
     assert calls[0] == [cli.sys.executable, "-m", "pip", "install", "-U", "vibatchium"]
+
+
+@pytest.mark.parametrize("uv", [True, False], ids=["uv", "pip"])
+@pytest.mark.parametrize("version, target", [(None, "vibatchium[all]"), ("0.6.2", "vibatchium[all]==0.6.2")])
+def test_update_renews_the_extras_that_are_installed(monkeypatch, uv, version, target):
+    from vibatchium import cli
+    for name in ("_is_pipx_install", "_is_uv_tool_install", "_is_editable_install"):
+        monkeypatch.setattr(cli, name, lambda: False)
+    monkeypatch.setattr(cli, "_is_uv_venv", lambda: uv)
+    monkeypatch.setattr(cli.updates, "installed_extras", lambda: "[all]")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(cli, "_run", lambda cmd, *, capture: calls.append(list(cmd)) or _FakeCompleted(0))
+    assert cli._update_dist(version)[0] == 0
+    before = ["uv", "pip", "install", "--python", cli.sys.executable] if uv else [cli.sys.executable, "-m", "pip", "install"]
+    assert calls == [[*before, *([] if version else ["-U"]), target]]
 
 
 def test_update_pipx_latest(monkeypatch):
@@ -380,6 +396,7 @@ def test_update_pip_pinned_pep668_fallback(monkeypatch):
     monkeypatch.setattr(cli, "_is_uv_venv", lambda: False)
     monkeypatch.setattr(cli, "_is_uv_tool_install", lambda: False)
     monkeypatch.setattr(cli, "_is_editable_install", lambda: False)
+    monkeypatch.setattr(cli.updates, "installed_extras", lambda: "")
     calls: list[list[str]] = []
 
     def fake_run(cmd, *, capture):

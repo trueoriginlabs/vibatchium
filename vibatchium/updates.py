@@ -78,7 +78,7 @@ def driver_too_old() -> bool:
         return True
 
 
-def _installed_extras() -> str:
+def installed_extras() -> str:
     """`[all]` or the like: the extras of which every package is installed. Nobody keeps a note of
     them, and an install that doesn't name them leaves their packages as old as they are."""
     from importlib.metadata import distribution, requires
@@ -104,7 +104,7 @@ def repair_command() -> str:
     from importlib.util import find_spec
     exe = shlex.quote(sys.executable)
     pip = f"{exe} -m pip install" if find_spec("pip") else f"uv pip install --python {exe}"
-    return f"{pip} -e {shlex.quote(str(Path(__file__).resolve().parents[1]) + _installed_extras())}"
+    return f"{pip} -e {shlex.quote(str(Path(__file__).resolve().parents[1]) + installed_extras())}"
 
 
 def why_no_daemon() -> str | None:
