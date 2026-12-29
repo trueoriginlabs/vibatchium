@@ -522,37 +522,28 @@ class _Until:
                             f"all the same: look at the page before you repeat it")
 
 
-@contextlib.asynccontextmanager
-async def _its_frame(loc, what: str, limit: float):
-    """The element as a handle, and its frame, to run a script on it in our own world: `evaluate` of
-    a locator runs in the page's, where the page can see what it does."""
-    handle = await bounded(loc.element_handle(timeout=limit * 1000), what, limit)
-    try:
-        yield handle, await bounded(handle.owner_frame(), what, limit)
-    finally:
-        await bounded(handle.dispose(), what, limit)
-
-
 async def _look_at(loc, what: str, limit: float) -> dict:
-    """How many elements match, and what one is like. `evaluate_all` finds nothing in a closed web
-    component, but `count` does."""
-    seen = await bounded(loc.evaluate_all(_CLICK_TARGET_JS), what, limit)
-    if seen["n"] or not (n := await bounded(loc.count(), what, limit)):
-        return seen
-    if n > 1:
-        return {**seen, "n": n}
-    async with _its_frame(loc, what, limit) as (el, frame):
-        return await bounded(frame.evaluate(_CLICK_TARGET_JS, [el]), what, limit)
+    """How many elements match, and what one is like."""
+    return await bounded(loc.evaluate_all(_CLICK_TARGET_JS), what, limit)
 
 
 async def _focus_on(loc, ask: dict, what: str, limit: float) -> dict | None:
     """What `_TAKE_FOCUS_JS` says about the element. None: nothing matches."""
     seen = await bounded(loc.evaluate_all(
-        "(els, ask) => els.length === 1 ? (" + _TAKE_FOCUS_JS + ")([els[0], ask]) : null", ask), what, limit)
-    if seen or not await bounded(loc.count(), what, limit):
-        return seen
-    async with _its_frame(loc, what, limit) as (el, frame):     # an error if there are two
-        return await bounded(frame.evaluate(_TAKE_FOCUS_JS, [el, ask]), what, limit)
+        "(els, ask) => els.length === 1 ? (" + _TAKE_FOCUS_JS + ")([els[0], ask]) : els.length", ask), what, limit)
+    if isinstance(seen, int) and seen > 1:
+        await bounded(loc.evaluate("() => {}"), what, limit)        # Playwright's error, which lists them
+    return seen or None
+
+
+async def _frame_of(page, handle):
+    """The frame that an element is in. `owner_frame` runs in the page's world, where the page can
+    see it."""
+    for frame in page.frames:
+        with contextlib.suppress(Exception):        # an element of another process
+            if await bounded(frame.evaluate("el => el.ownerDocument === document", handle), "frame", 5):
+                return frame
+    return page
 
 
 async def _until_ready(loc, until: _Until, *, editable: bool = False, checked: bool | None = None) -> tuple[int, bool]:
@@ -588,8 +579,8 @@ async def _hear_refused(loc, *, by_key: bool):
     Asked only if a field looks wrong. What it is and whether the form goes out can still change:
     the script of the button may fill it in, or send it in a way of its own."""
     try:
-        async with _its_frame(loc, "form", 2) as (el, frame):
-            return await bounded(frame.evaluate_handle(_HEAR_REFUSED_JS, [el, by_key]), "form", 2)
+        return await bounded(loc.evaluate_handle(
+            "(el, byKey) => (" + _HEAR_REFUSED_JS + ")([el, byKey])", by_key, timeout=2000), "form", 2)
     except Exception as exc:  # noqa: BLE001 — then nothing is said about the form
         log.debug("refused fields: %s", exc)
         return None
@@ -663,8 +654,9 @@ async def _take_focus(loc, target: str, until: _Until, *, types: bool, at_start:
 
 async def _no_field_in_frame(loc, what: str, limit: float) -> str | None:
     """The target is a frame that has the keyboard. Has a field in it?"""
-    async with _its_frame(loc, what, limit) as (el, _):
-        inside = await bounded(el.content_frame(), what, limit)
+    el = await bounded(loc.element_handle(timeout=limit * 1000), what, limit)
+    inside = await bounded(el.content_frame(), what, limit)
+    await bounded(el.dispose(), what, limit)
     if inside is None or await bounded(inside.evaluate(_FIELD_IN_FRAME_JS), what, limit):
         return None
     return "no field in this frame has the keyboard. Target the field: `map` lists those in frames too"
@@ -3606,7 +3598,7 @@ def register_all(daemon) -> None:
             # A custom dropdown (Radix, MUI, ...): a button that opens a list.
             page = _need_session(d).page
             button = await loc.element_handle()
-            frame = await bounded(button.owner_frame(), "frame of the button") or page
+            frame = await _frame_of(page, button)
             await loc.click()
             try:
                 option, text = await _custom_option(frame, str(wanted))

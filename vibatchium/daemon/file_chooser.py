@@ -36,6 +36,8 @@ import logging
 import time
 import weakref
 
+from .settle import bounded
+
 log = logging.getLogger("vibatchium.file_chooser")
 
 
@@ -109,8 +111,7 @@ async def _on_chooser(session, chooser) -> None:
     state["armed"] = None
     multiple = chooser.is_multiple()
     try:
-        frame = await chooser.element.owner_frame()
-        url = frame.url if frame else page_url
+        url = await bounded(chooser.element.evaluate("el => el.ownerDocument.URL"), "file dialog", 5)     # its frame's
     except Exception:  # noqa: BLE001 — element/frame gone
         url = page_url
     base = {"files": arm["files"], "multiple": multiple, "url": url,
