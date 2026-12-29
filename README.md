@@ -54,10 +54,10 @@ purpose.
 | Browser | stock Chrome | own Chromium build | stock Chromium | Chrome for Testing default | stock Chrome |
 | Stealth layer | CDP-level (Patchright) | **engine-level (87 C++ patches)** | CDP-level ("6-layer"), no `Runtime.enable` | none in core; via cloud providers | none |
 | Published stealth score | not yet | 30/30 on its own detector list | **68/80 Stealth Bench V1 (self-run)** | — | — |
-| MCP startup cost in Claude Code¹ | ~2.7k tokens (86 tools, 5 always loaded) | n/a | ~3.4k tokens (5 tools) | not measured | not measured |
+| MCP startup cost in Claude Code¹ | ~3.0k tokens (86 tools, 5 always loaded) | n/a | ~3.4k tokens (5 tools) | not measured | not measured |
 | Platforms | Linux (macOS: CI probe, unsupported) | Linux · macOS · Windows | Linux · macOS · Windows | all | all |
 
-<sub>¹ bytes/4 of `tools/list` plus server instructions, measured over stdio. Clients without tool search load every tool: `vb mcp --caps min` is 12 tools, ~3.7k tokens. bladebro's own README says ~1.9k.</sub>
+<sub>¹ bytes/4 of `tools/list` plus server instructions, measured over stdio. Clients without tool search load every tool: `vb mcp --caps min` is 12 tools, ~3.4k tokens. bladebro's own README says ~1.9k.</sub>
 
 **Where the others are genuinely better:** CloakBrowser's engine-level patches
 go deeper than any CDP-level layer can — and `vb start --browser-binary` will

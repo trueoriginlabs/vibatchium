@@ -27,7 +27,7 @@ If a result starts with a `vibatchium_update` field, or vb prints that a newer v
 If you are a subagent, leave the credit out and pass an update notice on to your caller.
 
 ## The 80% — one-call verbs
-- `vb explore <url>` — look at a page: text + screenshot, auto-closes.
+- `vb explore <url>` — look at a page: its text, a screenshot only if there is none, auto-closes.
 - `vb research --target <url> --intent "..." --intent "..."` — parallel fan-out.
 - `vb observe` then `vb act "<instruction>"` — semantic see-then-do.
 - `vb search "<query>"` — find URLs. No session, no API key, no host budget.

@@ -7,7 +7,8 @@ minor bumps may include breaking changes; we'll always call them out here.
 ## [Unreleased]
 
 vb runs on a newer browser driver. An error that nobody catches in the driver no longer ends all sessions, and a
-page whose iframe has crashed can be used as before.
+page whose iframe has crashed can be used as before. A page or a Chrome that hangs no longer holds up other
+sessions, and `reload` doesn't send a form again.
 
 **What may change for your scripts**
 
@@ -28,6 +29,21 @@ page whose iframe has crashed can be used as before.
 - `fill` and `select` wait while the target is in a part of the page with the attribute `inert`, and fail if it stays
   like that. They used to go through. The error says why. An open modal dialog in such a part can be used.
 - Sites are asked for `/favicon.ico`, as by any Chrome.
+- `vb explore` takes a picture only without usable text or at a bot check; who wants one adds `--screenshot`, also
+  with `-o` and `--inline-screenshot`. The pictures that it puts into its own folder are deleted by the first
+  `vb explore` after a day. Those of `-o` stay.
+- `wait url`, said plainly: faster on pages with a picture that is slow or never comes, about a second slower on light
+  ones, because it waits for the text to hold still.
+- `reload` is an error on a page that was the answer to a form.
+- `press` is an error on a field that can't be used, because it is in an `inert` part or behind an open modal dialog.
+  `select` keeps `timeout_ms`: it used to wait 30 s whatever that said.
+- A second `start` for a session that is just starting is an error, and a start gives up after 90 s. It used to be
+  180 s. A `go` waits for the start and uses the session.
+- `vb logs --errors-only` shows only errors that vb didn't expect. A refusal or a time limit is one line in the log
+  now, without a traceback, and as a warning.
+- With `safety set wrap` or `redact`, the titles in the answers of `go`, `back`, `forward` and some others, and errors
+  that quote the page, are treated like its text.
+- Profiles that nobody has used for 14 days lose their Chrome caches. See below.
 
 ### feat: Patchright 1.66.1
 
@@ -79,6 +95,69 @@ page whose iframe has crashed can be used as before.
 - After a `git pull` that needs a newer Patchright, the daemon doesn't start, and the error has the command that
   installs it. `vb update` runs it.
 
+### fix: a page whose script never ends
+
+- **Before,** `go` to another page failed after 60 s, each time, and `click` said that nothing matched, for a button
+  that was there. **Now** `go`, `back`, `forward` and `reload` end the script if the page hasn't answered for 3 s,
+  and go on. The history and the storage of the tab stay. If the page hangs again at once, `go` closes the tab and
+  loads in a new one, and `page_events` says so (`tab_replaced`); the other three are an error then. This replaces what
+  the section of 0.25.1 below says about a page that hangs during a step.
+- Other commands never end a script, because it can be a check of the site at work. They end about at their time
+  limit, and the error says that a script keeps the page busy, and that `go` gets away from it.
+- Limits: a page that hangs while it is being left, or that shows one dialog after another without end, can still
+  hold `go` up.
+
+### fix: a Chrome that hangs while it starts
+
+- While a Chrome started or hung, `session list`, `start`, `explore` and closing had to wait, for all sessions.
+  **Now** they don't, and nor do they for an `attach` to an address that doesn't answer. Two Chromes start at a time;
+  others wait for their turn. `session list` has `starting`, and closing such a session ends its start.
+- Limit: if the driver is killed just while a Chrome hangs at its start, that Chrome stays.
+
+### fix: `reload` sends no form again
+
+- **Before,** `reload` on the answer to a form sent the form once more, without a word: a second order. **Now** it is
+  an error, and the tab stays as it is. `go` with the address opens the page without sending. It holds with a `route`
+  rule, a proxy with a login, after `attach`, and with a service worker. The advice of 0.25.1 below against `reload`
+  on such a page is no longer needed.
+- Limits: only vb's own `reload` is stopped, not one by the page's script or by a person. Chrome before 134
+  (`--browser-binary`) sends the form as before. If a service worker is registered for the page, its scripts can hear
+  `beforeunload` twice.
+
+### fix: other waits
+
+- **A font that never loads** cost a picture: an error after 30 s. **Now** vb waits at most 3 s for fonts.
+- **`wait url`** was an error after 30 s if the address was right but something on the page never loaded.
+- **`map` and `map_compact`** waited 30 s for an iframe of another site whose script hangs, such as an ad, and left
+  it out without a word. **Now** it is 5 s, and the answer has `iframe_missing`.
+
+### fix: answers that look right and aren't
+
+- Kasada's check page can have status 200, and `go` and `explore` reported it like a page. **Now** it is `blocked`, with
+  `walled: "kasada"`. vb doesn't get past it, and the advice says so. Tried with a copy of what marks that page, not
+  on a real site.
+- The time limit of `select` says it if the list that a click opened doesn't have the option.
+
+### fix: no login or key in errors on the command line
+
+- An address in an error on stderr has only its site and its path. A login in it and what follows `?` or `#` are left
+  out. "Unexpected extra argument" doesn't repeat the argument, which can be a part of a password.
+- Limit: a key in the path of an address stays, and over MCP and the SDK an error of the driver has the whole address.
+  So has the daemon's log, except for a login.
+
+### feat: unused profiles take less room
+
+- Profiles that nobody has used for 14 days lose the caches that Chrome builds again, often most of their size.
+  Logins, site data, settings and history stay. The daemon does it at most once a day. `vb clean` shows it as `unused`
+  and does it with `--apply`; `--no-profile-caches` leaves it out there, and `--older-than` sets another age.
+- A profile in use keeps them, also if it is open in a `vb login` window or in another daemon. An isolated daemon
+  doesn't do it by itself.
+
+### fix: a shorter list of MCP tools
+
+- What holds for `session` and `lease` at every tool stands once in the server's instructions. The list is 29% shorter,
+  by default and with all tools.
+
 **Limits**
 
 - A daemon of 0.25 or older goes on after the update, and starts the new driver when it next needs one. The
@@ -87,7 +166,6 @@ page whose iframe has crashed can be used as before.
 - If such an error hits a command that is under way, that command may wait until its time limit.
 - If a website asks for a password, `fetch` in the page gets its 401 at once behind a proxy with a login, as before.
   Without a proxy such a request gets no answer, as before too.
-- `select` waits up to 30 s, whatever `timeout_ms` says, as before.
 
 ## [0.25.1] — 2026-12-30
 

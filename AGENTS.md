@@ -76,14 +76,15 @@ vb count "main section"     # ✗ a text lookup → 0
 vb count "css=main section" # ✓ force the CSS engine
 ```
 
-### `eval` can wedge a session until the daemon dies
+### A page whose script never ends
 
-`page.evaluate` has no timeout of its own, and an isolated-world eval still
-needs the page main thread — an ad-saturated page starves it. The handler then
-holds `entry.lock` **for the life of the daemon**; only registry-class verbs
-(`vb session close`, `vb stop`) can recover, and those are lease-gated.
+Such a page answers nothing. Commands end about at their time limit, with an error
+that says so. They don't end the script: it can be a check of the site at work.
+`vb go` does, and gets away. If the page hangs again at once, it takes a new tab
+(`tab_replaced` in `page_events`).
 
-Prefer the guarded readers, which cap at 30s and release the lock on timeout:
+`eval` has a limit of its own, `--timeout-ms` (30 s). A loop in your expression
+hangs the page in the same way, so prefer the readers:
 
 ```bash
 vb extract --mode markdown --timeout-ms 10000
@@ -651,9 +652,9 @@ not a native window.
 
 ## Output
 
-- `explore` → JSON to stdout `{url, title, text, screenshot_path?, screenshot_reason?, status, elapsed_ms, closed, blocked?, hint?, walled?, advice?, check_waited_ms?, still_rendering?, queued_ms?}`. `blocked: true` means a 401/403/429/503 or a bot check that vb recognises (`walled`), also with status 200: the text is most likely not the page, and for a check `advice` says what can be done. If Cloudflare checks the browser by itself ("Just a moment..."), `explore` waits up to 20 s for the real page (`check_waited_ms`), less if the check shows a box for a person to tick; `go` doesn't wait. **Text-first.** The MCP tool captures a screenshot *only* as a fallback when the page yields no usable text or is walled (`screenshot` = `auto`|`always`|`never`, `min_text_chars` tunes the auto threshold); when it does, the PNG comes back as a viewable image block, not base64. The CLI still screenshots by default, written to `~/.cache/vibatchium/explores/` (no base64 in stdout); `--auto-screenshot` makes the CLI text-first too, `-o <dir>` writes a chosen dir + markdown summary, `--inline-screenshot` returns base64 inline.
-- Any session command → `page_events`, first in the answer, if something happened beside it: `{"dialog": "confirm", "message": "Delete order 7?", "answered": "no"}`, `{"new_tab": "https://…", "active": true}` (the session is on it), `{"download": "a.pdf", "index": 0}` (`vb download save 0 PATH`; no `download arm` needed, except after `attach` and with nodriver). vb answers dialogs by itself: no, unless you pass `click --accept-dialog` or set `vb dialog accept`. It lets a page be left, without an event. `click` and `press` also give `url` if the address changed, `refused_fields` if the browser refused fields of the form, and `still_loading: true` if the click went out but the new page hasn't answered in time: don't click again. The CLI prints one value and says the rest on stderr, in lines that start with `vb: `.
-- `back` and `forward` → like `go`: `{url, title, status, still_rendering?, blocked?, …}`, or an error if the tab has no such page, if it doesn't load, or if it was the answer to a form that Chrome hasn't kept (then don't `reload`: it would send the form again). Another page is loaded again: what its scripts held is gone, and if it sends something by itself when it loads, it sends it again. After 30 s without an answer it is an error, and the tab stays on its page (what that page was still loading is stopped too), unless the error says that it may still move. After `attach`, Chrome may show a page it has kept instead, as it was, with `status: null`. Iframes that such a page adds while it comes back, as pages with ads do, can be missing, and `wait load` and `wait url` can run into their limit, until you `reload`.
+- `explore` → JSON to stdout `{url, title, text, screenshot_path?, screenshot_reason?, status, elapsed_ms, closed, blocked?, hint?, walled?, advice?, check_waited_ms?, still_rendering?, queued_ms?}`. `blocked: true` means a 401/403/429/503 or a bot check that vb recognises (`walled`), also with status 200: the text is most likely not the page, and for a check `advice` says what can be done. If Cloudflare checks the browser by itself ("Just a moment..."), `explore` waits up to 20 s for the real page (`check_waited_ms`), less if the check shows a box for a person to tick; `go` doesn't wait. **Text-first.** The MCP tool captures a screenshot *only* as a fallback when the page yields no usable text or is walled (`screenshot` = `auto`|`always`|`never`, `min_text_chars` tunes the auto threshold); when it does, the PNG comes back as a viewable image block, not base64. The CLI does the same: `--screenshot` forces one, `--no-screenshot` forbids it. It writes the PNG to a folder of its own (`screenshot_path`), and the first explore after a day deletes it. `-o <dir>` writes a chosen dir + markdown summary, `--inline-screenshot` returns base64 inline.
+- Any session command → `page_events`, first in the answer, if something happened beside it: `{"dialog": "confirm", "message": "Delete order 7?", "answered": "no"}`, `{"new_tab": "https://…", "active": true}` (the session is on it), `{"download": "a.pdf", "index": 0}` (`vb download save 0 PATH`; no `download arm` needed, except after `attach` and with nodriver), `{"tab_replaced": "…"}` (the page before hung, so `go` took a new tab). vb answers dialogs by itself: no, unless you pass `click --accept-dialog` or set `vb dialog accept`. It lets a page be left, without an event. `click` and `press` also give `url` if the address changed, `refused_fields` if the browser refused fields of the form, and `still_loading: true` if the click went out but the new page hasn't answered in time: don't click again. The CLI prints one value and says the rest on stderr, in lines that start with `vb: `.
+- `back` and `forward` → like `go`: `{url, title, status, still_rendering?, blocked?, …}`, or an error if the tab has no such page, if it doesn't load, or if it was the answer to a form that Chrome hasn't kept (`go` with its address opens it without sending; `reload` refuses such a page too). Another page is loaded again: what its scripts held is gone, and if it sends something by itself when it loads, it sends it again. After 30 s without an answer it is an error, and the tab stays on its page (what that page was still loading is stopped too), unless the error says that it may still move. After `attach`, Chrome may show a page it has kept instead, as it was, with `status: null`. Iframes that such a page adds while it comes back, as pages with ads do, can be missing, and `wait load` and `wait url` can run into their limit, until you `reload`.
 - `type` and `press` → an error if the keys would go elsewhere: it names what has the keyboard. Target the field itself, or its label. They first wait 5 s for a field that is hidden, disabled or (`type`) read-only.
 - `expect` (MCP and SDK, no `vb` command) → `{passed, failures[]}`. Waits up to `timeout_ms` (10 s) until the element, the text and the address are as asked.
 - `research` → per-thread markdown + landing screenshots + `index.md` in `--output-dir`.
@@ -669,11 +670,11 @@ not a native window.
 ```bash
 $VB logs --tail 50                    # session/error history
 $VB logs --since 10m | grep walled    # Cloudflare/Datadome hits
-$VB logs --since 10m --errors-only    # handler errors
+$VB logs --since 10m --errors-only    # unexpected errors; refusals and time limits are in the log above
 $VB session prune --pattern <prefix>  # wipe stale sessions (by name)
 $VB session prune --older-than 7d     # wipe sessions idle >7d (safer sweep)
 $VB clean                             # dry-run: reclaimable disk report
-$VB clean --apply                     # reclaim stale profiles/locks/caches/log
+$VB clean --apply                     # reclaim stale profiles/locks/caches/log + caches of unused profiles
 ```
 
 **Avoid profile-dir bloat.** Every distinct `--session <name>` leaves a
@@ -682,7 +683,8 @@ work, reuse a *bounded* pool of names (e.g. `work-0..3`) or pass
 `$VB start --ephemeral`, which deletes the profile dir when the session closes
 (refused for a name that has a saved profile)
 (never touches `default`). Run
-`$VB clean` periodically to reclaim what accumulated.
+`$VB clean` periodically to reclaim what accumulated. Profiles that nobody has used for
+14 days lose their Chrome caches by themselves; logins and data stay.
 
 ## Reliability (0.7.0) — self-heal, leases, off-budget explore
 
@@ -927,9 +929,9 @@ an agent to have them, add the bucket: `--caps lean,cleanup`.
 
 **`--caps min` — for clients without tool search.** Claude Code defers MCP tools
 behind tool search, so `lean` costs it little. A client that loads every schema
-on every turn pays for all 86 — about 72 KB, ~17.8k tokens of `tools/list`
-(`full`: 144 tools, ~119 KB, ~29.7k). `vb mcp --caps min` (or `vb setup --caps
-min`) exposes 12 tools in ~15 KB, ~3.7k tokens: `explore`, `go`, `extract`,
+on every turn pays for all 86 — about 52 KB, ~13.1k tokens of `tools/list`
+(`full`: 144 tools, ~86 KB, ~21.4k). `vb mcp --caps min` (or `vb setup --caps
+min`) exposes 12 tools in ~14 KB, ~3.4k tokens: `explore`, `go`, `extract`,
 `screenshot`, `text`, `map_compact`, `click`, `fill`, `press`, `expect`,
 `session_close` and the always-on `status`. That covers reading a walled page and a short
 form or search flow. `go` auto-starts the session, `expect` does the waiting, and
