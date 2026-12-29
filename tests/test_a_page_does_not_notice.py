@@ -125,7 +125,6 @@ MORE = {
     "something that isn't there": ([], ("expect", {"target": "#none", "text_contains": "nowhere", "timeout_ms": 700})),
 }
 LEFT_OUT = {
-    "waits for the next version of going back": {"back", "forward"},
     "asks Claude, with a key; its pictures and clicks are those of `screenshot` and `mouse`": {
         "vision_budget", "vision_clear_cache", "vision_click", "vision_find", "vision_stats", "vision_type"},
     "opens public test pages": {"fingerprint", "search"},
@@ -146,7 +145,7 @@ LEFT_OUT = {
         "verify_url"},
 }
 # Those that open a page: it counts from its first moment on.
-OPENS = {"go", "content", "explore", "checkpoint_load", "storage_restore", "reload"}
+OPENS = {"go", "content", "explore", "checkpoint_load", "storage_restore", "reload", "back", "forward"}
 BESIDE = {"fetch", "humanize_ambient", "login_check", "storage_export"}
 LEFT = set().union(*LEFT_OUT.values())
 VERBS = sorted(Daemon.PAGE_VERBS - LEFT - OPENS)
@@ -267,6 +266,10 @@ def test_a_page_does_not_notice_how_it_is_opened(own, monkeypatch, tmp_path, cmd
     async def steps(do, entry):
         path = str(tmp_path / "storage.json")
         await _open(do, entry, "page")
+        if cmd in ("back", "forward"):
+            assert (await do("go", path="/frame"))["ok"]
+        if cmd == "forward":
+            assert (await do("back"))["ok"]
         if cmd == "checkpoint_load":
             assert (await do("checkpoint_save", name="c"))["ok"]
         if cmd == "storage_restore":
@@ -274,10 +277,33 @@ def test_a_page_does_not_notice_how_it_is_opened(own, monkeypatch, tmp_path, cmd
         out = await entry.daemon.dispatch({"cmd": cmd, "id": "1", "args": {"_session": entry.name, **{
             "go": {"url": own.url + "/page"}, "content": {"html": TITLE + FIELDS}, "checkpoint_load": {"name": "c"},
             "explore": {"url": own.url + "/page", "keep_open": True, "skip_verify": True, "screenshot": "always"},
-            "storage_restore": {"path": path}, "reload": {}}[cmd]}})
+            "storage_restore": {"path": path}}.get(cmd, {})}})
         assert out["ok"], out
         assert not await _noticed(entry)
         assert not any((await _ask_all(entry, "prove()")).values())
+    _run(own, monkeypatch, steps)
+
+
+@pytest.mark.parametrize("place", ["page", "frame", "far"])
+def test_a_page_does_not_notice_a_step_within_it(own, monkeypatch, place):
+    """The page stays, so it would also see what vb does before the step."""
+    async def steps(do, entry):
+        await _open(do, entry, place)
+        await entry.session.target.evaluate("location.hash = 'down'")
+        await _ready(entry)
+        for cmd in ("back", "forward"):
+            assert not await _what_is_noticed(do, entry, place, cmd, {}), cmd
+        assert entry.session.page.frames[place != "page"].url.endswith("#down")
+    _run(own, monkeypatch, steps)
+
+
+def test_a_page_does_not_notice_how_it_is_left(own, monkeypatch):
+    async def steps(do, entry):
+        await _open(do, entry, "page")
+        await do("go", path="/signed-in")
+        own.hits.clear()
+        assert (await do("back"))["ok"] and own.wait_for("/noticed")
+        assert [unquote(h) for h in own.hits if h.startswith("/noticed")] == ["/noticed?{}"]
     _run(own, monkeypatch, steps)
 
 

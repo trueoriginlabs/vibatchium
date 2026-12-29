@@ -51,8 +51,8 @@ page whose iframe has crashed can be used as before.
 
 - What vb reads on a page and does there runs apart from the page's own scripts. A test checks this for the
   commands that read or act, in the page, in frames of the same and of another site, and in closed web components.
-- Limits: `back` and `forward` and the `vision` commands aren't in the test. It is about the page's own functions,
-  not about other signs by which a site may recognize an automated browser.
+- Limits: the `vision` commands aren't in the test. It is about the page's own functions, not about other signs by
+  which a site may recognize an automated browser.
 
 ### fix: `upload --next` on a busy page
 
