@@ -747,8 +747,9 @@ class SessionRegistry:
     def refuse_if_starting(self, name: str) -> None:
         note = self._starting.get(name)
         if note is not None and (note.closed or note.error is not None):
-            raise RuntimeError(f"the browser of session {name!r}, which didn't get to start, is still ending. Try again "
-                               f"in some seconds")
+            what = "the connection" if note.attaches else "the browser"
+            raise RuntimeError(f"{what} of session {name!r}, which didn't get to start, is still ending. Try again in "
+                               f"some seconds")
         if note is not None:
             raise RuntimeError(f"session {name!r} is just starting, for another command. Wait for that, or close it: "
                                f"`vb session close {shlex.quote(name)}`")

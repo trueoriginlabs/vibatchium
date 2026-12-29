@@ -1289,12 +1289,13 @@ def register_all(daemon) -> None:
         # closed via session_close and LEAK (only the `stop` verb could close them).
         # A name that ISN'T a live session is still validated, so a genuinely
         # malformed/unknown name still gets a clean error.
-        starts = d.registry.starting(name) is not None
-        if not d.registry.has(name) and not starts:
+        starts = d.registry.starting(name)
+        if not d.registry.has(name) and starts is None:
             name = validate_name(name, kind="session name")
         closed = await d.registry.close(name)
         return {"closed": closed, "name": name,
-                **({"note": "it was still starting: its browser ends in some seconds"} if starts else {})}
+                **({} if starts is None else {"note": "vb was still connecting to the browser, which goes on running"
+                   if starts.attaches else "it was still starting: its browser ends in some seconds"})}
 
     @daemon.handler("session_close_all")
     async def _session_close_all(d, args):

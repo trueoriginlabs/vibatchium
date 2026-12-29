@@ -176,9 +176,10 @@ def test_an_attach_without_an_answer_blocks_only_itself(rig, silent):
     # It takes no place from those that start a Chrome.
     starts = [rig.later("start", f"s{n}", headless=True) for n in range(3)]
     assert all(s.result(20)[0]["started"] for s in starts)
-    assert _quick(rig, 1, "session_close", name="mine")["closed"] is True
+    out = _quick(rig, 1, "session_close", name="mine")
+    assert out["closed"] is True and "goes on running" in out["note"]       # it isn't vb's
     error, took = attach.result(20)
-    assert "'mine' was closed while" in error and took < 20, (error, took)
+    assert "'mine' was closed while vb was connecting" in error and took < 5, (error, took)
     assert rig("go", "user", url=rig.site.url + "/one")["title"] == "one"
     assert "starting" not in rig.session("mine")
     assert rig("status")["running_sessions"] == ["s0", "s1", "s2", "user"]

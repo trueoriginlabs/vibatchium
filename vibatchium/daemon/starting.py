@@ -83,7 +83,7 @@ class Starting:
         self.leftover: asyncio.Task | None = None
 
     def close(self, grace_s: float = GRACE_S) -> None:
-        at = time.monotonic() + grace_s
+        at = time.monotonic() + (0 if self.attaches else grace_s)       # nothing of vb's has to end there
         self.give_up_at = min(at, self.give_up_at or at)
 
     @property
@@ -92,7 +92,8 @@ class Starting:
 
     def stop_if_closed(self) -> None:
         if self.closed:
-            raise RuntimeError(f"session {self.name!r} was closed while its browser was starting")
+            raise RuntimeError(f"session {self.name!r} was closed while " + (
+                "vb was connecting to the browser" if self.attaches else "its browser was starting"))
 
     async def wait_for_a_place(self, notes: dict) -> None:
         """At most AT_A_TIME of these start at once, in the order in which they came."""
