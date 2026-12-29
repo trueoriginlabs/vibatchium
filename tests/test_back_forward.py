@@ -8,7 +8,10 @@ import time
 
 import pytest
 
+from vibatchium.client import DaemonError
+
 from .local_site import WORDS, Site, Vb, own_chrome
+from .test_right_page_right_element import _in_a_daemon
 
 QUICK_S = 8.0           # it used to be 16 s
 NOW: dict = {}          # what the server does at the next visit, by path
@@ -94,9 +97,21 @@ addEventListener('pagehide', e => sessionStorage.kept = e.persisted)</script>"""
 let n = 0, there = 0; const timer = setInterval(() => {{ if (++n > 60) return clearInterval(timer)
 const f = document.createElement('iframe'); f.onload = () => document.title = `${{++there}} there`; f.src = '/child?' + n; all.append(f) }}, 30)
 </script>""",
-    # Leaving it takes 4 s.
+    # Leaving it takes some seconds.
     "/clings": f"""<title>clings</title>{WORDS}<script>
-addEventListener('pagehide', () => {{const end = Date.now() + 4000; while (Date.now() < end);}})</script>""",
+addEventListener('pagehide', () => {{const end = Date.now() + 1000 * location.search.slice(3); while (Date.now() < end);}})</script>""",
+    # Its iframe begins to load after some seconds.
+    "/late-shop": f"""<title>late shop</title>{WORDS}<script src='/wait'></script><iframe name=same src=/no-store-order></iframe>""",
+    "/wait": lambda r: (time.sleep(3), r.answer("1", kind="text/javascript", Cache_Control="no-store")),
+    # A service worker answers for these.
+    "/sw/worker.js": lambda r: r.answer("""oninstall = () => skipWaiting(); onactivate = e => e.waitUntil(clients.claim())
+onfetch = e => e.respondWith(fetch(e.request))""", kind="text/javascript"),
+    "/sw/order": lambda r: _form(r, Cache_Control="no-store"),
+    "/sw/begin": f"""<title>begin</title>{WORDS}<script>navigator.serviceWorker.register('/sw/worker.js')
+.then(() => navigator.serviceWorker.ready).then(() => document.title = 'ready')</script>""",
+    "/sw/acts": lambda r: r.answer(f"""<title>acts</title>{WORDS}<script>fetch(location.href, {{method: 'POST'}})
+.then(() => document.title = 'done')</script>""", Cache_Control="no-store"),
+    "/leads-back": f"<title>leads back</title><a id=a href='javascript:history.back()'>back</a>{WORDS}",
     **{p: _changes(p) for p in ("/gone", "/none", "/broken", "/refused", "/late")},
 }
 
@@ -108,6 +123,9 @@ def vb(request):
 <iframe name=cross src='{_other(site)}/child'></iframe>{WORDS}"""
     PAGES["/shops"] = f"""<title>shops</title><iframe name=same src=/no-store-order></iframe>
 <iframe name=cross src='{_other(site)}/no-store-order'></iframe>{WORDS}"""
+    a, b = (site.url.replace("127.0.0.1", name) for name in ("a.localhost", "b.localhost"))
+    PAGES["/holds"] = f"<title>holds</title><iframe name=inner src='{b}/no-store-order'></iframe>"
+    PAGES["/nested"] = f"<title>nested</title><iframe name=outer src='{a}/holds'></iframe>{WORDS}"
     vb = Vb(site, VIBATCHIUM_SELF_HEAL=request.param)
     yield vb
     vb.close()
@@ -382,18 +400,119 @@ def test_a_form_in_an_iframe_is_not_sent_again_while_a_rule_is_on(vb, rule, name
     assert "iframe" in error and "answer to a form" in error and vb.site.posts == sent
 
 
-@IFRAMES
-def test_nor_when_its_page_is_loaded_again(vb, rule, name):
-    vb.go("/shops")
+def _buy_in(vb, path, name):
+    """Send the form in the iframe `name` of a page. Gives how many were sent up to then."""
+    vb.go(path)
     vb("frame", name=name)
     vb("click", target="#buy")
     assert vb("wait_selector", selector="text=Thank you")
     vb("frame")
-    sent = vb.site.posts
+    return vb.site.posts
+
+
+@pytest.mark.parametrize("path, name", [("/shops", "same"), ("/shops", "cross"), ("/nested", "inner")])
+def test_nor_when_its_page_is_loaded_again(vb, rule, path, name):
+    sent = _buy_in(vb, path, name)
     vb("go", url=vb.site.url + "/two")
-    assert vb("back")["title"] == "shops"
+    assert vb("back")["title"] == path[1:]
     time.sleep(1)
     assert vb.site.posts == sent
+
+
+def test_nor_when_the_iframe_loads_after_the_time_limit(vb, rule):
+    sent = _buy_in(vb, "/late-shop", "same")
+    vb("go", url=vb.site.url + "/two")
+    vb.site.hits.clear()
+    assert vb("back", timeout_ms=1000)["still_rendering"] is True
+    assert vb("wait_fn", expr="document.readyState === 'complete'", timeout_ms=10000)
+    assert vb.site.count("/wait") == 1 and vb.site.posts == sent
+
+
+@IFRAMES
+def test_nor_when_the_page_and_its_iframe_move_in_one_step(vb, rule, name):
+    sent = _buy_in(vb, "/shops", name)
+    two = (vb.site.url if name == "same" else _other(vb.site)) + "/two"
+    vb("eval", expr=f"""history.pushState(null, '', '/shops?step=2'),
+        void document.querySelector('iframe[name={name}]').contentWindow.location.replace('{two}')""")
+    vb("frame", name=name)
+    assert vb("wait_selector", selector="text=Two")
+    vb("frame")
+    assert vb("back")["url"].endswith("/shops")
+    time.sleep(1)
+    assert vb.site.posts == sent
+
+
+@pytest.mark.parametrize("rule_on", [True, False])
+def test_the_pages_own_link_back_does_not_send_a_form_again(vb, rule_on):
+    if rule_on:
+        _with_a_rule(vb)
+    try:
+        vb.go("/kept-order")
+        vb("click", target="#buy")
+        vb("go", url=vb.site.url + "/leads-back")
+        sent = vb.site.posts
+        vb("click", target="#a")
+        time.sleep(1.5)
+        assert vb.site.posts == sent
+        assert vb("url")["url"].startswith("chrome-error:") is rule_on
+        if not rule_on:
+            assert vb("title")["title"] == "ordered"        # Chrome has kept it
+    finally:
+        vb("route_clear")
+
+
+@pytest.fixture
+def worker(vb):
+    vb.go("/sw/begin")
+    assert vb("wait_fn", expr="document.title === 'ready'")
+
+
+def _controlled(vb):
+    return vb.js("!!navigator.serviceWorker.controller")
+
+
+@pytest.mark.parametrize("by", ["back", "link"])
+def test_nor_when_a_service_worker_answers_for_the_page(vb, rule, worker, by):
+    vb.go("/sw/order")
+    assert _controlled(vb)
+    vb("click", target="#buy")
+    vb("go", url=vb.site.url + "/leads-back")
+    sent = vb.site.posts
+    if by == "back":
+        assert "answer to a form" in vb.error("back")
+    else:
+        vb("click", target="#a")
+        time.sleep(1.5)
+        assert vb("url")["url"].startswith("chrome-error:")
+    assert vb.site.posts == sent
+    vb.go("/sw/order")          # and one that is really sent goes out
+    vb("click", target="#buy")
+    assert vb("title")["title"] == "ordered" and vb.site.posts == sent + 1
+
+
+def test_a_page_behind_a_worker_that_sends_something_by_itself_still_does(vb, rule, worker):
+    vb.go("/sw/acts")
+    assert _controlled(vb) and vb("wait_fn", expr="document.title === 'done'")
+    vb.go("/two")
+    sent = vb.site.posts
+    assert vb("back")["title"] == "done" and vb.site.posts == sent + 1
+
+
+def test_a_form_is_not_sent_again_while_a_plugin_has_a_route(monkeypatch):
+    """vb doesn't know of it."""
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    own = Site(PAGES)
+
+    async def steps(do, entry):
+        await entry.session.context.route("**/*.png", lambda route: route.abort())
+        await do("go", path="/kept-order")
+        assert (await do("click", target="#buy"))["ok"]
+        await do("go", path="/two")
+        assert own.posts == 1
+        out = await do("back")
+        assert out["ok"] is False and "answer to a form" in out["error"] and own.posts == 1, out
+    _in_a_daemon(own.url, steps)
+    own.close()
 
 
 @pytest.mark.parametrize("rule_on", [False, True])
@@ -440,7 +559,7 @@ def test_after_the_time_limit_the_tab_stays_and_works(vb):
     vb("map_compact")
     NOW["/late"] = _slow(5)
     error, took = _timed(vb.error, "back", timeout_ms=2500)
-    assert error.startswith("no answer within 2.5s") and 2 < took < 4, (error, took)     # no "Stayed:"
+    assert error.startswith("no answer within 2.5s") and "still on that page" in error and 2 < took < 4, (error, took)     # no "Stayed:"
     _, took = _timed(vb, "click", target="#b")
     assert took < 2 and vb("title")["title"] == "pressed"
     time.sleep(4)           # the server has answered by now
@@ -454,7 +573,7 @@ def test_the_time_limit_on_a_page_that_changes_its_address_all_the_time(vb):
     vb.go("/late")
     vb.go("/keeps-moving")
     NOW["/late"] = _slow(6)
-    assert "still on its page" in vb.error("back", timeout_ms=2000)
+    assert "still on that page" in vb.error("back", timeout_ms=2000)
     assert vb("title")["title"] == "moving"
 
 
@@ -539,11 +658,31 @@ def test_a_page_that_hangs_for_good_is_not_left(vb):
 
 
 def test_a_page_that_hangs_while_it_is_left(vb):
+    """The server has answered by then, so vb waits longer."""
     vb.go("/late")
-    vb.go("/clings")
-    error, took = _timed(vb.error, "back", timeout_ms=1500)
-    assert "may still move" in error and took < 4, (error, took)
+    vb.go("/clings?s=3")
+    out, took = _timed(vb, "back", timeout_ms=1000)
+    assert (out["title"], out["status"]) == ("late", 200) and took < QUICK_S, (out, took)
+    vb.go("/late")
+    vb.go("/clings?s=9")
+    error, took = _timed(vb.error, "back", timeout_ms=1000)
+    assert "may still move" in error and 6 <= took < 9, (error, took)
     assert vb("wait_url", pattern="**/late", timeout_ms=10000)
+
+
+def test_a_page_that_comes_just_when_the_time_is_up_is_whole(vb):
+    whole = f"<title>late</title><h1>Late</h1>{WORDS * 400}<script src='/slow?ms=200&body=1'></script><p id=end>End</p>"
+    for ms in range(950, 992, 6):
+        NOW.clear()
+        vb.go("/late")
+        vb.go("/two")
+        NOW["/late"] = lambda r, ms=ms: (time.sleep(ms / 1000), r.answer(whole, Cache_Control="no-store"))
+        try:
+            assert vb("back", timeout_ms=1000)["title"] == "late"
+        except DaemonError as exc:
+            assert "still on that page" in str(exc) or "may be incomplete" in str(exc)
+        else:
+            assert vb("wait_selector", selector="#end", timeout_ms=3000), ms
 
 
 # ─── a Chrome that vb didn't start ──────────────────────────────────────

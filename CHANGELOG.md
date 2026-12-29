@@ -16,9 +16,10 @@ they say so when there is nothing to go to.
 - Another page is loaded again instead of shown from memory. What its scripts held is gone, and so is text in
   fields with `autocomplete=off`. Its scripts run again: a page that sends something by itself when it loads
   sends it again.
-- They wait up to 30 s for the server. Then it is an error, and the tab stays on its page, unless a script of that
-  page hangs while it is left: then the error says that the tab may still move. It used to be 15 s, without a
-  word. `timeout_ms` over the SDK sets another limit, as before. `wait_until` isn't read any more.
+- They wait up to 30 s for the server. Then it is an error, and the tab stays on its page; what that page was
+  still loading is stopped too. If the server has answered by then, vb waits up to 5 s more for the other page. If
+  a script of the old page still holds it up after that, the error says that the tab may still move. The limit used
+  to be 15 s, without a word. `timeout_ms` over the SDK sets another one, as before. `wait_until` isn't read any more.
 
 ### fix: `back` and `forward` take seconds, and the tab works afterwards
 
@@ -39,7 +40,9 @@ they say so when there is nothing to go to.
   send the form again. The step itself doesn't send it. But a page that sends its form by script when it loads
   sends it again.
 - **While a `route` rule was on,** a step to such a page did send the form again and reported success, because
-  Chrome's cache is off then. **Now** it doesn't, and gives the same error as without a rule.
+  Chrome's cache is off then. **Now** it doesn't, and gives the same error as without a rule. Nor is a
+  form sent again in an iframe, with a route that a plugin has set, through a page's own link with
+  `history.back()`, or if a service worker answers for the page.
 - If the page asks before it is left and vb was told to answer no, it is an error at once.
 - If a script of the page on the tab hangs, the step waits for it. If it still hangs at the limit, it is an error, and
   the tab stays: `go` to another site leaves such a page.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,11 +18,13 @@ ANSWER = {"requestId": LOAD, "response": {"status": 200}}
 
 class _Chrome:
     """The tab and its session. `says` are the events after the command, each after some seconds;
-    those at 0 come before its answer. `moved`: where Chrome's list says that the tab is at the end."""
+    those at 0 come before its answer. `moved`: does Chrome's list say that the tab is there, after vb has
+    stopped the step? `before` is the address of the page that is left."""
     frames = ()
+    stopped = False
 
-    def __init__(self, *says, moved=True, hides=0):
-        self.says, self.moved, self.hides = says, moved, hides
+    def __init__(self, *says, moved=True, hides=0, before="http://x/two"):
+        self.says, self.moved, self.hides, self.before = says, moved, hides, before
         self.context, self.pages, self.at, self.hears, self.said = self, [self], 1, {}, []
 
     async def new_cdp_session(self, _page):
@@ -47,7 +50,7 @@ class _Chrome:
             if self.at != 1 and self.hides:
                 self.hides -= 1
                 raise RuntimeError("Protocol error: Not attached to an active page")
-            return {"currentIndex": self.at, "entries": [{"id": 7, "url": "http://x/one"}, {"id": 8, "url": "http://x/two"}]}
+            return {"currentIndex": self.at, "entries": [{"id": 7, "url": "http://x/one"}, {"id": 8, "url": self.before}]}
         if method == "Page.navigateToHistoryEntry":
             self.at = 0
             for after, name, event in self.says:
@@ -55,13 +58,13 @@ class _Chrome:
                     asyncio.get_running_loop().call_later(after, self._say, name, event)
                 else:
                     self._say(name, event)
-        if method == "Page.stopLoading" and not self.moved:
-            self.at = 1
+        if method == "Page.stopLoading":
+            self.stopped = True
+            self.at = 0 if self.moved else 1
         return {}
 
     async def back(self, timeout_s=1.0):
-        async with history.Tab(self) as tab:
-            return await history.step(tab, -1, timeout_s)
+        return await history.step(self, -1, timeout_s)
 
 
 async def test_the_announcement_of_something_else_is_not_the_steps():
@@ -102,15 +105,64 @@ async def test_and_soon_if_chrome_never_shows_one(monkeypatch):
     assert time.monotonic() - began < 3
 
 
-@pytest.mark.parametrize("moved", [True, False])
-async def test_at_the_limit_chromes_own_list_says_where_the_tab_is(moved):
-    """It never said that the other page is there."""
-    chrome = _Chrome((0, history.STARTED, TO_ONE), (0.1, history.ANSWERED, ANSWER), moved=moved)
-    if moved:
-        assert await chrome.back(0.3) == 200
-    else:
-        with pytest.raises(history.Stayed, match="still on its page"):
-            await chrome.back(0.3)
+@pytest.mark.parametrize("moved, error, says", [
+    (True, RuntimeError, "may be incomplete"), (False, history.Stayed, "still on that page")])
+async def test_after_the_stop_chromes_own_list_says_where_the_tab_is(moved, error, says):
+    """The other page can come in the same moment."""
+    with pytest.raises(error, match=says):
+        await _Chrome((0, history.STARTED, TO_ONE), moved=moved).back(0.2)
+
+
+async def test_a_page_whose_server_has_answered_is_not_stopped(monkeypatch):
+    monkeypatch.setattr(history, "COMING_S", 0.5)
+    chrome = _Chrome((0, history.STARTED, TO_ONE), (0.1, history.ANSWERED, ANSWER), (0.4, history.SHOWN, HERE))
+    assert await chrome.back(0.2) == 200 and not chrome.stopped
+    chrome = _Chrome((0, history.STARTED, TO_ONE), (0.1, history.ANSWERED, ANSWER))
+    with pytest.raises(RuntimeError, match="may still move"):
+        await chrome.back(0.2)
+    assert not chrome.stopped
+
+
+async def test_a_page_of_a_restored_tab():
+    """After a restart Chrome calls the steps to the pages from before otherwise."""
+    ad = {"frameId": "ad", "loaderId": "ad", "url": "http://ad/", "navigationType": "differentDocument"}
+    own = {**TO_ONE, "frameId": "own", "url": "http://x/child", "navigationType": "restore"}
+    chrome = _Chrome((0, history.STARTED, own), (0, history.STARTED, ad), (0.1, history.SHOWN, {"frame": {"id": "ad", "loaderId": "ad"}}),
+                     (0.3, history.SHOWN, {"frame": {"id": "own", "loaderId": LOAD}}))
+    assert await chrome.back() is None and len(chrome.said) == 4
+
+
+async def test_if_the_page_and_an_iframe_move_the_page_counts():
+    iframe = {**TO_ONE, "frameId": "own", "loaderId": "other", "url": "http://x/child"}
+    chrome = _Chrome((0, history.STARTED, TO_ONE), (0, history.STARTED, iframe),
+                     (0.1, history.SHOWN, {"frame": {"id": "own", "loaderId": "other"}}),
+                     (0.3, history.ANSWERED, ANSWER), (0.3, history.SHOWN, HERE))
+    assert await chrome.back() == 200
+
+
+def _asked(method="GET"):
+    return {"requestId": LOAD, "loaderId": LOAD, "frameId": MAIN, "type": "Document", "request": {"method": method}}
+
+
+async def test_a_chrome_that_announces_nothing():
+    """Before 134. If the address stays the same it seems to be an iframe, until the page is asked for."""
+    shown = SimpleNamespace(parent_frame=True, url="http://x/child")
+    chrome = _Chrome((0.1, "framenavigated", shown), before="http://x/one")
+    assert await chrome.back() is None
+    chrome = _Chrome((0.1, history.ASKED, _asked()), (0.2, "framenavigated", shown), (0.3, history.ANSWERED, ANSWER),
+                     (0.4, history.SHOWN, HERE), before="http://x/one")
+    assert await chrome.back() == 200
+    chrome = _Chrome((0.1, "framenavigated", shown), (0.3, history.SHOWN, HERE))     # an ad: the address changes
+    assert await chrome.back() is None and len(chrome.said) == 2
+
+
+@pytest.mark.parametrize("method, says", [("POST", "answer to a form"), ("GET", "ERR_FAILED")])
+async def test_a_form_that_the_driver_has_stopped(method, says):
+    """See FORMS in driver_guard.cjs. A rule that aborts a page gives the same error."""
+    failed = {"requestId": LOAD, "errorText": "net::ERR_FAILED", "canceled": False}
+    with pytest.raises(RuntimeError, match=says):
+        await _Chrome((0, history.STARTED, TO_ONE), (0, history.ASKED, _asked(method)), (0, history.FAILED, failed),
+                      (0.1, history.SHOWN, HERE)).back()
 
 
 async def test_a_tab_that_is_changing_pages_has_not_stayed():
@@ -134,7 +186,7 @@ async def test_chromes_list_of_pages_is_asked_again(monkeypatch, refusals, says,
             if len(asked) <= refusals:
                 raise RuntimeError(says)
             return {"currentIndex": 1, "entries": ["a", "b"]}
-    tab = history.Tab(None)
+    tab = history._Tab(None)
     tab._cdp = Session()
     if error:
         with pytest.raises(RuntimeError, match=error):

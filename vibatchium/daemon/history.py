@@ -14,12 +14,12 @@ from .settle import bounded
 STARTED, STOPPED = "Page.frameStartedNavigating", "Page.frameStoppedLoading"
 SHOWN, WITHIN = "Page.frameNavigated", "Page.navigatedWithinDocument"
 ASKED, ANSWERED, FAILED = "Network.requestWillBeSent", "Network.responseReceived", "Network.loadingFailed"
-# These two come from the driver.
-IFRAME, CLOSED = "iframe", "closed"
+IFRAME = "iframe"       # this one comes from the driver
 
 OF_A_STEP = ("history", "restore")      # how the types of its navigations begin
 
 ERROR_PAGE_S = 2.0      # Chrome shows it some milliseconds after the failure
+COMING_S = 5.0          # after the time limit, for a page whose server has answered
 CHANGING_S = 2.0        # for some milliseconds, while a tab changes pages, Chrome doesn't say where it is
 
 
@@ -33,23 +33,45 @@ def empty_error(url: str) -> RuntimeError:
                         f"That is usually a block on automated clients.")
 
 
-async def step(tab: Tab, delta: int, timeout_s: float) -> int | None:
+async def step(page, delta: int, timeout_s: float) -> int | None:
     """Go there and wait until that page has begun. Gives the status of the server's answer, or
     None if there was none: a step within the page, or one of an iframe in it."""
     where = "back" if delta < 0 else "forward"
     end = time.monotonic() + timeout_s
-    here, pages = await tab.history()
-    there = here + delta
-    # The first page of a new tab is Chrome's own empty one.
-    if not 0 <= there < len(pages) or (there == 0 and pages[0]["url"] == "about:blank"):
-        more = "" if len(tab.page.context.pages) < 2 else ". Another tab may have it: `pages` lists them"
-        raise Stayed(f"this tab has no page to go {where} to{more}")
-    if not await tab.listen(timeout_s):
-        raise Stayed(f"the page on this tab hasn't answered within {timeout_s:g}s, so a script of it hangs. vb hasn't "
-                     f"begun the step: the tab is still on that page. `go` to another site leaves it")
-    if pages[here]["url"] == pages[there]["url"]:       # so an iframe may be what moves
-        await tab.listen_to_iframes()
-    nav = _Navigation(where, tab.main, pages[here]["url"], pages[there]["url"], await tab.begin(pages[there]["id"]))
+    async with _Tab(page) as tab:
+        here, pages = await tab.history()
+        there = here + delta
+        # The first page of a new tab is Chrome's own empty one.
+        if not 0 <= there < len(pages) or (there == 0 and pages[0]["url"] == "about:blank"):
+            more = "" if len(page.context.pages) < 2 else ". Another tab may have it: `pages` lists them"
+            raise Stayed(f"this tab has no page to go {where} to{more}")
+        if not await tab.listen(timeout_s):
+            raise Stayed(f"the page on this tab hasn't answered within {timeout_s:g}s, so a script of it hangs. vb "
+                         f"hasn't begun the step: the tab is still on that page. `go` to another site leaves it")
+        if pages[here]["url"] == pages[there]["url"]:       # so an iframe may be what moves
+            await tab.listen_to_iframes()
+        target = pages[there]["id"]
+        nav = _Navigation(where, tab.main, pages[here]["url"], pages[there]["url"], await tab.begin(target))
+        if await _arrives(tab, nav, here, end):
+            return nav.answer
+        # The time is up. Stop the step, else the tab moves later, when nobody expects it. But not if the
+        # server has answered: the other page would stay as empty as it is then.
+        if nav.status is None and await tab.stop():
+            now, pages = await tab.history()
+            if pages[now]["id"] == target:
+                raise RuntimeError(f"the other page came just when the {timeout_s:g}s were up and vb stopped the step, "
+                                   f"so it may be incomplete. `go` to its address loads it whole")
+            raise Stayed(f"no answer within {timeout_s:g}s, so vb stopped the step, and with it what the page on the "
+                         f"tab was still loading. The tab is still on that page. `go` to an address waits longer")
+        if await _arrives(tab, nav, here, time.monotonic() + COMING_S):
+            return nav.answer
+        raise RuntimeError(f"the tab is on its way to the other page, but hasn't got there within {timeout_s:g}s and "
+                           f"{COMING_S:g}s more: a script of the page that is left may hang. The tab may still move, so "
+                           f"ask `url` before you go on")
+
+
+async def _arrives(tab: _Tab, nav: _Navigation, here: int, end: float) -> bool:
+    """False if the time is up first."""
     while heard := await tab.next(end - time.monotonic()):
         if heard[0] == STOPPED:
             # It also comes when the page that is left has loaded, or when a page comes from memory:
@@ -58,63 +80,31 @@ async def step(tab: Tab, delta: int, timeout_s: float) -> int | None:
                 raise Stayed("the tab stayed on its page. If the page asks before it is left, vb was told to "
                              "answer no: `dialog accept` changes that")
         elif nav.ends_with(*heard):
-            return nav.answer
+            return True
         elif nav.failure:
             end = min(end, time.monotonic() + ERROR_PAGE_S)
     if nav.failure:
         raise nav.error()
-    return await _give_up(tab, nav, pages[there]["id"], timeout_s)
-
-
-async def _give_up(tab: Tab, nav: _Navigation, there: int, timeout_s: float) -> int | None:
-    """The time is up. Stop the step, else the tab moves later, when nobody expects it."""
-    try:
-        await tab.ask("Page.stopLoading")
-    except Exception as exc:
-        if not (_changing(exc) or isinstance(exc, TimeoutError)):
-            raise
-        raise RuntimeError(f"no answer within {timeout_s:g}s, and the step can't be stopped any more: a script of the "
-                           f"page that is left hangs. The tab may still move when that page lets it, so ask `url` "
-                           f"before you go on") from exc
-    # If the other page has come just now, Chrome has said so before it answered.
-    while heard := await tab.next(0):
-        by_vb = heard[0] == STOPPED or heard[0] == FAILED and heard[1].get("canceled")
-        if not by_vb and nav.ends_with(*heard):
-            return nav.answer
-    if nav.failure:
-        raise nav.error()
-    now, pages = await tab.history()
-    if pages[now]["id"] == there:
-        return nav.answer
-    raise Stayed(f"no answer within {timeout_s:g}s, so vb stopped the step: the tab is still on its page. `go` to an "
-                 f"address waits longer")
+    return False
 
 
 def _changing(exc: Exception) -> bool:
     return "Not attached to an active page" in str(exc)
 
 
-class Tab:
-    """What Chrome and the driver say about a tab, in the order in which they say it.
+class _Tab:
+    """What Chrome and the driver say about a tab, in the order in which they say it."""
 
-    ``cache_off``: Chrome's cache is off, as with any `route` rule. Then Chrome doesn't say that it
-    hasn't kept the answer to a form, but sends the form again. So this stops it, also for the
-    iframes of the page that comes: they load after the step, while this is still open."""
-
-    def __init__(self, page, *, cache_off: bool = False) -> None:
+    def __init__(self, page) -> None:
         self.page = page
         self.main = ""      # the number of its main frame
-        self._cache_off = cache_off
         self._cdp = None
         self._iframes: list = []            # sessions of those with a process of their own
-        self._loads: set[str] = set()       # the numbers of what Chrome loads for a step
-        self._answers: set = set()
         self._said: asyncio.Queue = asyncio.Queue()
 
-    async def __aenter__(self) -> Tab:
+    async def __aenter__(self) -> _Tab:
         self._cdp = await bounded(self.page.context.new_cdp_session(self.page), "history", 10)
         self.page.on("framenavigated", self._navigated)
-        self.page.on("close", self._closed)
         try:
             self.main = (await self.ask("Target.getTargetInfo"))["targetInfo"]["targetId"]     # the same number
         except BaseException:
@@ -124,22 +114,13 @@ class Tab:
 
     async def __aexit__(self, *_exc) -> None:
         self.page.remove_listener("framenavigated", self._navigated)
-        self.page.remove_listener("close", self._closed)
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception):    # begun and not waited for: the driver is slow to answer while a page loads
             await bounded(asyncio.gather(*(cdp.detach() for cdp in (self._cdp, *self._iframes)), return_exceptions=True),
-                          "history", 0.2)
+                          "history", 0)
 
     def _navigated(self, frame) -> None:
         if frame.parent_frame:
             self._said.put_nowait((IFRAME, frame.url))
-
-    def _closed(self, _page) -> None:
-        self._said.put_nowait((CLOSED, None))
-
-    def _heard(self, what: str, event: dict) -> None:
-        if what == STARTED and event["navigationType"].startswith(OF_A_STEP):
-            self._loads.add(event["loaderId"])
-        self._said.put_nowait((what, event))
 
     async def listen(self, within_s: float) -> bool:
         """Have Chrome say what happens in the tab. False if the page doesn't answer in time: then
@@ -160,23 +141,10 @@ class Tab:
 
     async def _listen(self, cdp, within_s: float) -> None:
         for name in (STARTED, STOPPED, SHOWN, WITHIN, ASKED, ANSWERED, FAILED):
-            cdp.on(name, lambda event, name=name: self._heard(name, event))
-        calls = [cdp.send("Network.enable", {"maxTotalBufferSize": 0, "maxResourceBufferSize": 0}), cdp.send("Page.enable")]
-        if self._cache_off:
-            cdp.on("Fetch.requestPaused", lambda event: self._paused(cdp, event))
-            calls.append(cdp.send("Fetch.enable", {"patterns": [{"resourceType": "Document"}]}))
-        await bounded(asyncio.gather(*calls), "history", within_s)
-
-    def _paused(self, cdp, event: dict) -> None:
-        load, request = event.get("networkId"), {"requestId": event["requestId"]}
-        if event["request"]["method"] == "POST" and load in self._loads:
-            self._said.put_nowait((FAILED, {"requestId": load, "errorText": "net::ERR_CACHE_MISS"}))
-            answer = cdp.send("Fetch.failRequest", {**request, "errorReason": "Failed"})
-        else:
-            answer = cdp.send("Fetch.continueRequest", request)
-        task = asyncio.ensure_future(answer)
-        self._answers.add(task)         # asyncio itself holds only a weak reference
-        task.add_done_callback(lambda t: (self._answers.discard(t), t.cancelled() or t.exception()))
+            cdp.on(name, lambda event, name=name: self._said.put_nowait((name, event)))
+        await bounded(asyncio.gather(
+            cdp.send("Network.enable", {"maxTotalBufferSize": 0, "maxResourceBufferSize": 0}),
+            cdp.send("Page.enable")), "history", within_s)
 
     async def ask(self, method: str, **params) -> dict:
         return await bounded(self._cdp.send(method, params), "history", 10)
@@ -201,6 +169,16 @@ class Tab:
             return (await self.ask("Page.getNavigationHistory"))["currentIndex"] == index
         except Exception as exc:
             if not _changing(exc):
+                raise
+            return False
+
+    async def stop(self) -> bool:
+        """End what the tab is loading. False if a page is just coming, and Chrome can't."""
+        try:
+            await self.ask("Page.stopLoading")
+            return True
+        except Exception as exc:
+            if not (_changing(exc) or isinstance(exc, TimeoutError)):
                 raise
             return False
 
@@ -240,6 +218,7 @@ class _Navigation:
         self.unknown_iframe = not begun and from_url == to_url
         self.status: int | None = None
         self.failure: str | None = None
+        self.posts = False      # it would send a form
 
     @property
     def answer(self) -> int | None:
@@ -247,10 +226,10 @@ class _Navigation:
 
     def ends_with(self, what: str, e) -> bool:
         """Is it there now? Raises if it won't be."""
-        if what == CLOSED:
-            raise RuntimeError("Target page, context or browser has been closed")
         if what == ASKED and not self.load and e.get("type") == "Document" and e.get("frameId") == self.main:
             self.load, self.unknown_iframe = e["loaderId"], False
+        if what == ASKED and e["requestId"] == self.load:
+            self.posts = e["request"]["method"] == "POST"
         elif what == ANSWERED and e["requestId"] == self.load:
             self.status = e["response"]["status"]
         elif what == FAILED and e["requestId"] == self.load:
@@ -271,7 +250,9 @@ class _Navigation:
         if self.failure:
             return
         if not e.get("canceled"):
-            self.failure = e["errorText"]       # Chrome shows its error page in a moment
+            # Chrome shows its error page in a moment. While a route is set, driver_guard.cjs stops a form.
+            stopped = self.posts and e["errorText"] == "net::ERR_FAILED"
+            self.failure = "net::ERR_CACHE_MISS" if stopped else e["errorText"]
         elif self.status:
             raise Stayed(f"the server answered {self.status} and no page to show (an empty answer or a download), "
                          f"so the tab stayed on its page")

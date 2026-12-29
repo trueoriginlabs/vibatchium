@@ -2950,10 +2950,9 @@ def register_all(daemon) -> None:
         page = s.page
         limit = int(args.get("timeout_ms", 30_000)) / 1000 or 3600.0       # 0 is no limit, as for the driver
         end = time.monotonic() + limit
-        cache_off = bool(getattr(s, "_routes", None))
-        async with RequestWatch(page) as watch, _history.Tab(page, cache_off=cache_off) as tab:
+        async with RequestWatch(page) as watch:
             try:
-                status = await _history.step(tab, delta, limit)
+                status = await _history.step(page, delta, limit)
             except _history.Stayed:
                 raise
             except Exception:       # there may be an error page now
@@ -2962,13 +2961,12 @@ def register_all(daemon) -> None:
                 raise
             # Asks the page, not the driver: an attached Chrome keeps pages in memory, and when it
             # shows such a page again, the driver never says "loaded".
-            left = max(1.0, end - time.monotonic())
-            try:
-                await bounded(page.wait_for_function("document.readyState !== 'loading'", timeout=left * 1000),
-                              "page", left + 0.5)
+            left, loaded = max(1.0, end - time.monotonic()), False
+            with contextlib.suppress(Exception):    # the tab is there all the same, and the answer says so
+                handle = await bounded(page.wait_for_function("document.readyState !== 'loading'", timeout=left * 1000),
+                                       "page", left + 0.5)
                 loaded = True
-            except Exception:  # noqa: BLE001 — the tab is there all the same, and the answer says so
-                loaded = False
+                await handle.dispose()
             settled = await wait_settled(page, watch=watch) and loaded
         # If the page that was left has opened a tab, the answer is about that one.
         return await _nav_report(d, s, status if s.page is page else None, settled)

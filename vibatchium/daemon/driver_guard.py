@@ -1,4 +1,5 @@
-"""Keep a proxy's login away from websites, and the driver alive when a tab closes at once.
+"""Keep a proxy's login away from websites, the driver alive when a tab closes at once, and a form
+from being sent again.
 
 Patchright's driver answers every login prompt with the proxy's username and
 password, so any website that asks for a password gets them (playwright#43326;
@@ -6,8 +7,8 @@ fixed in Playwright 1.65, not yet in Patchright's Python builds). ``install()``
 has every driver this process starts load ``driver_guard.cjs``, which changes
 that. The script reports whether it found the lines to change. Whoever starts a
 driver keeps that answer with it (``login_safe``), and ``launch_session`` uses a
-proxy with a login only on a driver that said "ok". A second line in the report says
-that the change for the tabs didn't work. It only gets into the log.
+proxy with a login only on a driver that said "ok". More lines in the report say which
+of the other changes didn't work. They only get into the log.
 """
 from __future__ import annotations
 
@@ -25,6 +26,11 @@ log = logging.getLogger("vibatchium.driver_guard")
 
 _SCRIPT = Path(__file__).with_name("driver_guard.cjs")
 _report = None      # the newest driver's open file; the script writes its answer to it
+
+MISSING = {
+    "tabs": "a tab that closes at once can end this driver, and all sessions with it",
+    "forms": "while a route is set, going back to the answer to a form sends the form again",
+}
 
 REFUSED = (
     "this session's proxy has a login, and vibatchium could not load the fix that "
@@ -71,12 +77,13 @@ def active() -> bool:
     """Did the newest driver load the script, and did it find the lines to change that
     keep a proxy login safe? Ask once, right after starting it: the next driver's answer
     replaces this one, and what is missing goes to the log."""
-    answer, tabs = "not loaded", ""
+    answer, more = "not loaded", []
     if _report is not None:
         _report.seek(0)
-        answer, _, tabs = _report.read().decode().partition("\n")
+        answer, *more = _report.read().decode().split("\n")
     if answer != "ok":
         log.warning("a proxy login would reach websites through this driver: %s", answer)
-    if tabs:
-        log.warning("a tab that closes at once can end this driver, and all sessions with it: %s", tabs)
+    for line in more:
+        what, _, found = line.partition(": ")
+        log.warning("%s: %s", MISSING.get(what, what), found)
     return answer == "ok"

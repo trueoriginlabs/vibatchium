@@ -300,30 +300,34 @@ def test_only_a_driver_with_both_lines_once_gets_an_ok(tmp_path, lines, ok):
 # ─── a tab that closes at once ──────────────────────────────────────────
 
 TABS = "this._networkManager.setRequestInterception(true);"
+FORMS = ['eventsHelper.addEventListener(session2, "Fetch.requestPaused", this._onRequestPaused.bind(this, sessionInfo)),',
+         "if (this._alreadyTrackedNetworkIds.has(event.networkId)) return;"]
 
 
+@pytest.mark.parametrize("forms", [FORMS, FORMS[:1], FORMS[1:]], ids=["forms", "no-second", "no-first"])
 @pytest.mark.parametrize("tabs", [[TABS], [], [TABS, TABS]], ids=["tabs", "no-tabs", "tabs-twice"])
 @pytest.mark.parametrize("proxy", [[PAGES, CLIENT], [PAGES]], ids=["proxy", "no-proxy"])
-def test_the_change_for_tabs_and_those_for_a_login_are_on_their_own(tmp_path, caplog, proxy, tabs):
+def test_each_change_is_on_its_own(tmp_path, caplog, proxy, tabs, forms):
     bundle = tmp_path / "coreBundle.js"
-    bundle.write_text("function made() {" + "\n".join(f"/* {x} */" for x in [*proxy, *tabs])
+    bundle.write_text("function made() {" + "\n".join(f"/* {x} */" for x in [*proxy, *tabs, *forms])
                       + "}\nconsole.log(JSON.stringify(made.toString()))")
     r = _driver_node(_transport.get_driver_env(), "require(process.argv[1])", str(bundle))
     made = json.loads(r.stdout)
     assert ("withhold" in made) is (len(proxy) == 2)
     assert made.count(TABS[:-1] + ".catch(() => {});") == (len(tabs) == 1)
+    assert ("frameStartedNavigating" in made, "failRequest" in made) == ((True, True) if forms == FORMS else (False, False))
     assert driver_guard.active() is (len(proxy) == 2)
-    said = [x.getMessage() for x in caplog.records]
-    assert [("tab that closes at once" in x, f"found {len(tabs)} times" in x) for x in said if "proxy login" not in x] == (
-        [] if len(tabs) == 1 else [(True, True)])
-    assert any("proxy login" in x for x in said) is (len(proxy) != 2)
+    said = "\n".join(x.getMessage() for x in caplog.records)
+    assert ("proxy login" in said) is (len(proxy) != 2)
+    assert (f"end this driver, and all sessions with it: found {len(tabs)} times" in said) is (len(tabs) != 1)
+    assert ("sends the form again: found " in said) is (forms != FORMS)
 
 
 def test_the_installed_driver_has_all_the_lines_once(caplog):
     """The change for tabs goes away with the update to Patchright 1.64.4, which has it."""
     _, cli = _driver.compute_driver_executable()
     text = (Path(cli).parent / "lib" / "coreBundle.js").read_text(encoding="utf-8")
-    assert [text.count(x) for x in (PAGES, CLIENT, TABS)] == [1, 1, 1]
+    assert [text.count(x) for x in (PAGES, CLIENT, TABS, *FORMS)] == [1] * 5
     _start_a_driver()
     assert driver_guard.active() and not caplog.records
 
@@ -337,8 +341,10 @@ def test_the_report_is_only_ok_when_all_is_well():
 
 
 @pytest.mark.parametrize("report, safe, logs", [
-    ("ok", True, []), ("ok\nfound 0 times", True, ["tab"]), ("found 1 and 0 times", False, ["login"]),
-    ("found 1 and 0 times\nfound 2 times", False, ["login", "tab"]), ("?", False, ["login"]), (None, False, ["login"])])
+    ("ok", True, []), ("ok\ntabs: found 0 times", True, ["tab"]), ("found 1 and 0 times", False, ["login"]),
+    ("ok\nforms: found 0 and 1 times", True, ["form"]),
+    ("found 1 and 0 times\ntabs: found 2 times\nforms: found 0 and 1 times", False, ["login", "tab", "form"]),
+    ("?", False, ["login"]), (None, False, ["login"])])
 def test_what_each_report_means(tmp_path, monkeypatch, caplog, report, safe, logs):
     """"?": the script was not loaded. None: there is no report."""
     file = None
@@ -348,7 +354,7 @@ def test_what_each_report_means(tmp_path, monkeypatch, caplog, report, safe, log
     monkeypatch.setattr(driver_guard, "_report", file)
     assert driver_guard.active() is safe
     said = [x.getMessage() for x in caplog.records]
-    assert ["login" if "proxy login" in x else "tab" for x in said] == logs
+    assert [next(w for w in ("login", "tab that", "form") if w in x).split()[0] for x in said] == logs
     if file:
         file.close()
 
