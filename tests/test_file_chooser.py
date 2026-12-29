@@ -46,13 +46,12 @@ _PAGE = """<!doctype html><html><body style="margin:0">
 # A tab that clicks a fresh file input every 50ms, with no user gesture.
 _POLLER = """<!doctype html><html><body><div id="out"></div><script>
   const out = document.getElementById('out');
-  setInterval(() => {
-    if (!document.documentElement.dataset.go) return;
+  addEventListener('click', () => setInterval(() => {
     const i = document.createElement('input');
     i.type = 'file';
     i.onchange = () => { out.textContent += [...i.files].map(f => f.name).join(',') + ';'; };
     i.click();
-  }, 50);
+  }, 50), {once: true});
 </script></body></html>"""
 
 _FRAMED = """<!doctype html><html><body style="margin:0">
@@ -234,13 +233,14 @@ def test_arm_is_bound_to_the_active_tab(chooser_page, tmp_path):
     log_start = LOG_PATH.stat().st_size if LOG_PATH.exists() else 0
 
     call("upload_next", {"files": [_file(tmp_path, "mine.txt", "mmm")]}, session=s)
-    # Start the poller only now. Its clicks need user activation, which an eval
-    # grants for 5s, and a chooser opened before the arm can stay pending on macOS.
-    call("page_switch", {"index": 1}, session=s)
-    call("eval", {"expr": "document.documentElement.dataset.go = '1'"}, session=s)
-    call("page_switch", {"index": 0}, session=s)
-    st = _wait_status(s, lambda st: st["foreign"] >= 3)
-    assert st["foreign"] >= 3, st
+    # Start the poller only now: a chooser opened before the arm can stay pending on
+    # macOS. Each real click grants the user activation for one chooser.
+    for n in (1, 2, 3):
+        call("page_switch", {"index": 1}, session=s)
+        _click(s, ONE)
+        call("page_switch", {"index": 0}, session=s)
+        st = _wait_status(s, lambda st, n=n: st["foreign"] >= n)
+        assert st["foreign"] >= n, st
     assert st["armed"] and not st["consumed"]
     _click(s, ONE)
     st = call("upload_status", {"wait_s": 5}, session=s)

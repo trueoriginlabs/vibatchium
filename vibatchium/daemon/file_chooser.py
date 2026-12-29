@@ -249,8 +249,7 @@ async def ready(session) -> None:
         return
     for p in pages:
         try:
-            await p._impl_obj._channel.send(
-                "updateSubscription", None, {"event": "fileChooser", "enabled": True})
+            await p._impl_obj._channel.updateSubscription(event="fileChooser", enabled=True)
         except Exception as exc:  # noqa: BLE001
             log.debug("file chooser subscription not confirmed on %s: %s",
                       getattr(p, "url", "?"), exc)

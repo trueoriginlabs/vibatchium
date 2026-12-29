@@ -6,6 +6,7 @@ import asyncio
 import html
 import http.server
 import os
+import re
 import threading
 import time
 import types
@@ -92,6 +93,8 @@ cookies.</p><button onclick="w.remove()">Accept</button></div>""",
     "/opener": """<button onclick="window.open('/popup')">Open</button><button id=pay
 onclick="document.title='PAID'">Pay</button>""",
     "/popup": "<title>popup</title><button>First</button><button>Second</button>",
+    "/framed-opener": "<h1>Top</h1><iframe name=inner src=/inner-opener></iframe>",
+    "/inner-opener": """<h1>Inner</h1><button onclick="window.open('/other')">Open</button>""",
     "/framed": "<h1>Top</h1><button class=x>Top one</button><iframe name=inner src=/inner></iframe>",
     "/inner": "<h1>Inner</h1><button class=x>In one</button><button class=x>In two</button>",
     "/other": "<h1>Other tab</h1>",
@@ -104,7 +107,8 @@ onclick="document.title='PAID'">Pay</button>""",
 def site():
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            HITS.append(self.path)
+            if self.path != "/favicon.ico":
+                HITS.append(self.path)
             self.send_response(200)
             if self.path.endswith(".bin"):
                 self.send_header("Content-Disposition", "attachment; filename=f.bin")
@@ -315,8 +319,8 @@ def test_no_verb_takes_a_ref_of_the_tab_before(tab, site, tmp_path):
                        ("count", {"target": "@e2"}), ("upload", {"target": "@e2", "files": [str(file)]})]:
         with pytest.raises(DaemonError, match="another tab.*map"):
             tab(verb, **args)
-    assert "Pay" in tab("diff_map")["text"]
-    assert tab("count", target="@e2")["count"] == 1
+    pay = re.search(r'"Pay".*?(@\w+)', tab("diff_map")["text"])[1]
+    assert tab("count", target=pay)["count"] == 1
     _one_tab(tab)
 
 
@@ -343,9 +347,9 @@ def test_the_chosen_frame_belongs_to_its_tab(tab, site):
 
 def test_a_popup_is_read_and_not_the_frame_that_opened_it(tab):
     _one_tab(tab)
-    tab.go("/framed")
+    tab.go("/framed-opener")
     tab("frame", name="inner")
-    tab("eval", expr="void window.open('/other')")
+    tab("click", target="button")
     tab("wait_url", pattern="**/other")
     assert "Other tab" in tab("text")["text"]
     assert "Other tab" in tab("map")["text"]

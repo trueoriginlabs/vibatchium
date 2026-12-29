@@ -2294,8 +2294,7 @@ def register_all(daemon) -> None:
             if not wrong or left <= 0:
                 return wrong
             if wrong[-1]["check"] == "text_contains":
-                # Wait in the page, not by reading again and again: each reading gives the page a
-                # user activation (see settle.py).
+                # Wait in the page, not by reading again and again.
                 with contextlib.suppress(Exception):
                     await bounded(s.target.wait_for_function(
                         "t => document.body && document.body.innerText.includes(t)", arg=want_text,

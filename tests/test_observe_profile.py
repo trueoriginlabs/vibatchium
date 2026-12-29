@@ -1,4 +1,6 @@
 """Tests for observe/act planning and profile management."""
+import re
+
 from vibatchium.client import call
 
 
@@ -9,7 +11,7 @@ def test_observe_heuristic_match(local_server):
     assert res["plan"], "expected at least one step"
     step = res["plan"][0]
     assert step["verb"] == "click"
-    assert step["target"].startswith("@e")
+    assert re.fullmatch(r"@(f\d+)?e\d+", step["target"])
     assert "Increment" in step["rationale"]
 
 

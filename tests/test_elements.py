@@ -8,7 +8,7 @@ def test_map_returns_refs(local_server):
     call("go", {"url": f"{local_server}/simple.html"})
     m = call("map")
     assert m["count"] > 0
-    assert "@e" in m["text"]
+    assert re.search(r"@(f\d+)?e\d+", m["text"])
 
 
 def test_map_compact(local_server):
@@ -34,7 +34,7 @@ def test_click_increment_button(local_server):
     # in playwright's aria_snapshot output)
     snap_text = call("map")["text"]
     import re
-    m = re.search(r'"Increment"[^\n]*@(e\d+)', snap_text)
+    m = re.search(r'"Increment"[^\n]*@((?:f\d+)?e\d+)', snap_text)
     assert m, f"Increment button not found in snapshot: {snap_text[:300]}"
     ref = "@" + m.group(1)
     call("click", {"target": ref})

@@ -366,7 +366,7 @@ what you know about the element:
 
 | Form | Resolves to |
 |---|---|
-| `@e3` | last `map`'s ref (refresh map after navigation); `@f1e5` is an element inside an iframe, usable without switching frames |
+| `@e3` | last `map`'s ref (refresh map after navigation); with a prefix, `@f1e5`, it is in an iframe, usable without switching frames, or on a later page of the tab |
 | `"Sign Up"` (bare text with space) | `page.get_by_text("Sign Up")` — auto-fallback |
 | `@text:Sign Up` | `page.get_by_text("Sign Up")` |
 | `@label:Email` | `page.get_by_label("Email")` |

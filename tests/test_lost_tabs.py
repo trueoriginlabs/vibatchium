@@ -54,9 +54,12 @@ def _run(site, monkeypatch, steps):  # noqa: F811
 
 
 async def _popup(do, entry, path):
-    """A window that the page opens. The answer to `eval` can come before vb has heard of it."""
+    """A window that the page opens, on a click: Chrome blocks one from `eval`. The answer can come
+    before vb has heard of it."""
     opener = entry.session.page
-    await do("eval", expr=f"void window.open('{path}')")
+    await do("eval", expr=f"""document.body.insertAdjacentHTML('beforeend', `<button id=opens
+onclick="this.remove(); window.open('{path}')">w</button>`)""")
+    await do("click", target="#opens")
     for _ in range(100):
         if entry.session.page is not opener:
             break

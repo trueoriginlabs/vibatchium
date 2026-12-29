@@ -7,6 +7,8 @@ LIVE: map_compact preserves state AND keeps links (cursor:pointer) end-to-end.
 """
 from __future__ import annotations
 
+import re
+
 from vibatchium.daemon.elements import Snapshot, compact_lines
 from vibatchium.client import call
 
@@ -165,7 +167,7 @@ def test_map_compact_preserves_live_state(local_server):
     # 0.14.2 fresh-eyes review caught. This is the REAL-Chrome guard for that class.
     assert "paragraph" in m["text"]
     assert "Sort: Newest" in m["text"]
-    assert all(ln.startswith("@e") for ln in m["text"].splitlines() if ln.strip())
+    assert all(re.match(r"@(f\d+)?e\d+ ", ln) for ln in m["text"].splitlines() if ln.strip())
 
 
 def test_map_compact_interactive_excludes_heading(local_server):

@@ -285,7 +285,9 @@ def test_a_window_of_the_real_page_isnt_called_blocked(site, monkeypatch):
         page = entry.session.page
         explore = await _while_it_waits(do, entry, f"{site}/check?after=7")
         await page.wait_for_selector("h1")
-        await page.evaluate("void window.open('/window')")
+        await page.evaluate("""document.body.insertAdjacentHTML("beforeend",
+            `<button id=opens onclick="window.open('/window')">w</button>`)""")
+        await page.click("#opens")
         out = (await explore)["result"]
         assert out["title"] == "A window" and "Window text" in out["text"], out
         assert out["status"] is None and not {"walled", "blocked"} & set(out), out

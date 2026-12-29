@@ -185,25 +185,24 @@ async def coherent_headless_ua(pw: Playwright,
 # the installed driver so a patchright bump can't drift it silently.
 PLAYWRIGHT_DISABLED_FEATURES = (
     "AvoidUnnecessaryBeforeUnloadCheckSync",
-    "BoundaryEventDispatchTracksNodeRemoval",
     "DestroyProfileOnBrowserClose",
-    "DialMediaRouteProvider",
-    "GlobalMediaControls",
     "HttpsUpgrades",
+    "HttpsFirstBalancedModeAutoEnable",
     "LensOverlay",
-    "MediaRouter",
     "PaintHolding",
-    "ThirdPartyStoragePartitioning",
-    "Translate",
-    "AutoDeElevate",
-    "RenderDocument",
+    "SuppressFullscreenFromUnfocusedView",
+    "AvoidCorsURLLoaderRestartOnRedirect",
+    "TcpPortRandomizationWin",
     "OptimizationHints",
+    "NetworkTimeServiceQuerying",
+    "AimEnabled",
+    "PreconnectToSearch",
     "msForceBrowserSignIn",
     "msEdgeUpdateLaunchServicesPreferredVersion",
 )
 
 # The same for its `--enable-features`: ours replaces it, so it repeats the list.
-PLAYWRIGHT_ENABLED_FEATURES = ("CDPScreenshotNewSurface",)
+PLAYWRIGHT_ENABLED_FEATURES = ("CDPScreenshotNewSurface", "SkipListAccountsWithoutGaiaCookies")
 
 # Chrome keeps the last pages of a tab in memory, to show them again at once on back and forward.
 # The driver isn't made for that (playwright.dev/docs/navigations): such a page has no iframes for
@@ -681,7 +680,6 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     owns_pw = pw is None
     if pw is None:
         pw = await async_playwright().start()
-        pw.login_safe = _driver_guard.active()
     # Chrome args for multi-session reliability:
     #   --disable-dev-shm-usage: write shared-memory files to /tmp instead of
     #     /dev/shm. /dev/shm defaults to 64MB in many containers/distros and
@@ -768,21 +766,25 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     # On any working Linux user-namespace setup the sandbox runs fine; only
     # disable as an explicit opt-out via VIBATCHIUM_DISABLE_SANDBOX=1 (Docker
     # images / restricted environments).
-    ignore_default_args = None
+    #
+    # Patchright 1.66 also adds `--enable-unsafe-swiftshader`, which gives every Chrome without
+    # a graphics card WebGL drawn by the processor. Chrome itself has it off.
+    ignore_default_args = ["--enable-unsafe-swiftshader"]
     if os.environ.get("VIBATCHIUM_DISABLE_SANDBOX", "0") not in ("1", "true", "yes"):
-        ignore_default_args = ["--no-sandbox"]
+        ignore_default_args.append("--no-sandbox")
     # 0.13.0: drop the software-WebGL defaults so the GPU args above take. Extend
     # (never clobber) the --no-sandbox drop. ignore_default_args silently ignores any
     # entry that isn't an actual Playwright default, so this is safe unconditionally.
     if gpu and headless:
         from ..gpu import GPU_IGNORE_DEFAULTS
-        ignore_default_args = list(ignore_default_args or []) + GPU_IGNORE_DEFAULTS
+        ignore_default_args += GPU_IGNORE_DEFAULTS
     launch_kwargs = {
         "user_data_dir": str(profile_dir),
         "channel": "chrome",
         "headless": headless,
         "no_viewport": True,
         "args": extra_args if extra_args else None,
+        "ignore_default_args": ignore_default_args,
     }
     # A caller-chosen binary REPLACES the channel rather than riding next to it,
     # so there's no question which one Playwright honours.
@@ -802,14 +804,7 @@ async def launch_session(profile_dir: Path, headless: bool = False,
         launch_kwargs["viewport"] = {"width": int(vp["width"]),
                                      "height": int(vp["height"])}
         launch_kwargs["device_scale_factor"] = scale
-    if ignore_default_args:
-        launch_kwargs["ignore_default_args"] = ignore_default_args
     if proxy:
-        has_login = proxy.get("username") or proxy.get("password")
-        if has_login and not getattr(pw, "login_safe", False):
-            if owns_pw:
-                await pw.stop()
-            raise RuntimeError(_driver_guard.REFUSED)
         launch_kwargs["proxy"] = proxy
     # 0.6.11: timezone coherence. Protocol-level CDP Emulation override
     # (survives Patchright's add_init_script filter AND reaches workers). Set to

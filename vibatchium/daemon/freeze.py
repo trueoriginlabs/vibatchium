@@ -1,7 +1,7 @@
 """0.16.0 idle-freeze: a parked session must not burn the box.
 
-A headless page is never "hidden" and the launch defaults keep Chrome's
-anti-throttle flags on (stealth posture), so a session parked on a page with
+A page of ours is never "hidden", not even in a tab behind another one, so Chrome
+never slows it down, and a session parked on a page with
 WebGL / CSS animations / rAF loops renders at full speed forever. Under
 software GL (SwiftShader) that pegs multiple CPU cores per parked session —
 seen twice on a shared machine, both times with a THREE.js background costing

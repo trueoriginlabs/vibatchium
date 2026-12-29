@@ -53,32 +53,22 @@ def test_add_joins_the_last_existing_switch_and_adds_nothing_else():
     assert B.add_disabled_feature(out, "UACHOverrideBlank") == out  # idempotent
 
 
-def _driver_source(has: str) -> str:
-    import patchright
-    lib = Path(patchright.__file__).parent / "driver" / "package" / "lib"
-    src = None
-    for f in [lib / "coreBundle.js",
-              *lib.glob("server/chromium/chromiumSwitches.js")]:
-        if f.exists() and has in (txt := f.read_text(errors="replace")):
-            src = txt
-            break
-    assert src, f"can't find Playwright's {has} under {lib}"
-    return src
+async def test_the_lists_match_what_the_installed_driver_gives_chrome(tmp_path):
+    """Tripwire: our copies must be what patchright passes, or our switches, which come last and
+    win, would turn on a feature that it turns off, or the other way round. Read from a command
+    line: its source has names in the list that it then takes out again."""
+    from patchright.async_api import async_playwright
+    browser, seen = tmp_path / "browser", tmp_path / "args"
+    browser.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{seen}'\n")
+    browser.chmod(0o755)
+    async with async_playwright() as p:
+        with pytest.raises(Exception, match="closed"):
+            await p.chromium.launch(executable_path=str(browser))
 
-
-def test_playwright_list_matches_the_installed_driver():
-    """Tripwire: our copy must match what patchright actually passes, or the
-    merged switch would re-enable a feature Playwright disables."""
-    src = _driver_source("disabledFeatures")
-    m = re.search(r"disabledFeatures\s*=\s*\[(.*?)\]", src, re.S)
-    assert m, "disabledFeatures array not found — driver layout changed"
-    body = re.sub(r"//[^\n]*", "", m.group(1))
-    assert tuple(re.findall(r'"([^"]+)"', body)) == B.PLAYWRIGHT_DISABLED_FEATURES
-
-
-def test_playwrights_enabled_list_matches_the_installed_driver():
-    found = re.findall(r'"--enable-features=([^"]*)"', _driver_source("--enable-features="))
-    assert [tuple(f.split(",")) for f in found] == [B.PLAYWRIGHT_ENABLED_FEATURES]
+    def lists(switch):
+        return [tuple(a[len(switch):].split(",")) for a in seen.read_text().splitlines() if a.startswith(switch)]
+    assert lists("--disable-features=") == [B.PLAYWRIGHT_DISABLED_FEATURES]
+    assert lists("--enable-features=") == [B.PLAYWRIGHT_ENABLED_FEATURES]
 
 
 # ─── launch args ────────────────────────────────────────────────────────

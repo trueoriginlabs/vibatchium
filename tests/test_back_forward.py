@@ -318,7 +318,7 @@ def test_refs_of_the_page_before_are_not_used_on_an_error_page(vb):
 @pytest.mark.parametrize("way", ["back", "forward"])
 def test_no_page_there_leaves_everything_as_it_was(vb, way):
     vb.go("/one")
-    ref = "@" + re.search(r"@?(e\d+)", vb("map_compact")["text"])[1]
+    ref = re.search(r"@\w+", vb("map_compact")["text"])[0]
     error, took = _timed(vb.error, way)
     assert f"no page to go {way} to" in error and took < 2
     assert "pages" not in error         # there is no other tab
@@ -617,7 +617,7 @@ def test_a_slow_page_with_the_address_of_the_one_before_is_waited_for(vb):
 def test_a_page_that_is_not_left(vb):
     vb.go("/one")
     vb.go("/asks")
-    vb("map_compact")
+    ref = re.search(r"@\w+", vb("map_compact")["text"])[0]
     vb("fill", target="#i", text="a long letter")
     vb("dialog_policy", action="dismiss")
     try:
@@ -626,7 +626,7 @@ def test_a_page_that_is_not_left(vb):
         vb("dialog_policy", action="accept")
     assert error.startswith("the tab stayed") and took < 1, (error, took)
     assert vb("url")["url"].endswith("/asks") and vb("value", target="#i")["value"] == "a long letter"
-    assert vb("click", target="@e2")["clicked"] == "@e2"
+    assert vb("click", target=ref)["clicked"] == ref
     assert vb("back")["title"] == "one"
 
 

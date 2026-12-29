@@ -1,7 +1,9 @@
 """A proxy's login goes to the proxy, never to a website that asks for a password.
 
-Patchright's driver answers every login prompt with the proxy's username and
-password (playwright#43326). vibatchium/daemon/driver_guard.py stops that.
+Patchright's driver used to answer every login prompt with the proxy's username and password
+(playwright#43326), and vibatchium changed that as the driver loaded. Since 1.65 it doesn't. The
+tests for it stay, and with them those for vibatchium/daemon/driver_guard.py, which still changes
+the driver.
 """
 from __future__ import annotations
 
@@ -12,6 +14,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -21,12 +24,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from patchright._impl import _driver, _transport
+from patchright._impl import _driver, transport
 from patchright.async_api import async_playwright
 
+from vibatchium import client
 from vibatchium.client import DaemonError
 from vibatchium.daemon import browser, driver_guard
-from vibatchium.daemon.registry import SessionRegistry
 
 from .local_site import WORDS, Site, Vb
 
@@ -55,7 +58,7 @@ class _Quiet(http.server.BaseHTTPRequestHandler):
 SERVICE_WORKER = b"""
 oninstall = () => skipWaiting();
 onactivate = (e) => e.waitUntil(clients.claim());
-onmessage = (e) => fetch("/login").then((r) => e.source.postMessage(r.status));
+onmessage = (e) => fetch(e.data);
 """
 
 
@@ -66,10 +69,13 @@ class _Site(_Quiet):
         sent = self.headers.get("Authorization")
         if sent:
             self.server.passwords_seen.append(sent)
-        if self.path == "/login" and sent != _basic("site", "pw"):
+        if self.path.startswith("/login") and sent != _basic("site", "pw"):
+            self.server.asked_for.append(self.path)
             self.answer(401, b"password please", WWW_Authenticate='Basic realm="site"')
         elif self.path == "/sw.js":
             self.answer(200, SERVICE_WORKER, Content_Type="text/javascript")
+        elif self.path == "/worker.js":
+            self.answer(200, b"onmessage = (e) => fetch(e.data);", Content_Type="text/javascript")
         else:
             self.answer(200, b"<title>front page</title>hello", Content_Type="text/html")
 
@@ -110,7 +116,7 @@ def _copy(source, target):
 @pytest.fixture
 def rig():
     site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Site)
-    site.passwords_seen = []
+    site.passwords_seen, site.asked_for = [], []
     proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Proxy)
     proxy.asked, proxy.site_port = 0, site.server_port
     for s in (site, proxy):
@@ -144,27 +150,14 @@ def test_a_website_that_asks_never_gets_the_proxy_login(rig, tmp_path):
         await s.page.goto("http://site.test/", timeout=20_000)
         title = await s.page.title()
         with contextlib.suppress(Exception):   # Chrome may report the 401 as an error
-            await s.page.goto("http://site.test/login", timeout=20_000)
+            await s.page.goto("http://site.test/login", timeout=5000)
         # The driver has a second HTTP client, which plugins can use.
-        for client in (s.context.request, s.page.request):
-            assert (await client.get("http://site.test/login")).status == 401
+        for http_client in (s.context.request, s.page.request):
+            assert (await http_client.get("http://site.test/login")).status == 401
         return title
 
     assert _in_session(steps, tmp_path / "p", proxy=_config(proxy)) == "front page"
     assert proxy.asked                             # the proxy did get its login
-    assert site.passwords_seen == []
-
-
-def test_a_page_gets_its_401_at_once(rig, tmp_path):
-    """Left to Chrome, the prompt would wait for a login box that nobody can see."""
-    site, proxy = rig
-
-    async def steps(s):
-        await s.page.goto("http://site.test/", timeout=20_000)
-        return await asyncio.wait_for(
-            s.page.evaluate("fetch('/login').then(r => r.status, e => String(e))"), 10)
-
-    assert _in_session(steps, tmp_path / "p", proxy=_config(proxy)) == 401
     assert site.passwords_seen == []
 
 
@@ -196,18 +189,26 @@ def test_a_proxy_in_a_plugins_own_browser_is_covered(rig, given_to):
                 args=["--unsafely-treat-insecure-origin-as-secure=http://site.test"])
             page = await b.new_page(**(own if given_to == "context" else {}))
             await page.goto("http://site.test/", timeout=20_000)
-            found = [await page.evaluate("fetch('/login').then(r => r.status)"),
-                     await page.evaluate("""async () => {
-                         await navigator.serviceWorker.register("/sw.js");
-                         const answer = new Promise((done) => {
-                             navigator.serviceWorker.onmessage = (e) => done(e.data); });
-                         (await navigator.serviceWorker.ready).active.postMessage("go");
-                         return answer; }""", isolated_context=False),
-                     (await page.request.get("http://site.test/login")).status]
+            # Nobody waits for the answers here: what counts is what the site is sent.
+            await page.evaluate("""async () => {
+                await navigator.serviceWorker.register("/sw.js");
+                (await navigator.serviceWorker.ready).active.postMessage("/login?service-worker");
+                new Worker("/worker.js").postMessage("/login?worker");
+                fetch("/login?page");
+                document.body.append(Object.assign(new Image(), {src: "/login?image"}),
+                    Object.assign(document.createElement("iframe"), {src: "/login?iframe"})); }""",
+                isolated_context=False)
+            assert (await page.request.get("http://site.test/login?client")).status == 401
+            ways = {"/login?" + way for way in ("service-worker", "worker", "page", "image", "iframe", "client")}
+            for _ in range(100):
+                if ways <= set(site.asked_for):
+                    break
+                await asyncio.sleep(0.1)
+            assert ways <= set(site.asked_for)
+            await asyncio.sleep(1)          # a login would be sent with a second request
             await b.close()
-            return found
 
-    assert asyncio.run(asyncio.wait_for(go(), 40)) == [401, 401, 401]
+    asyncio.run(asyncio.wait_for(go(), 40))
     assert proxy.asked
     assert site.passwords_seen == []
 
@@ -216,32 +217,15 @@ def _full_disk(*a, **k):
     raise OSError(28, "No space left on device")
 
 
-def test_a_driver_is_judged_by_its_own_answer(rig, tmp_path, monkeypatch):
-    """A later driver that did load the script, a plugin's own, used to vouch for the
-    daemon's driver, and the website got the login."""
-    site, proxy = rig
-
-    async def go():
-        registry = SessionRegistry()
-        with monkeypatch.context() as m:
-            m.setattr(tempfile, "NamedTemporaryFile", _full_disk)
-            daemons_own = await registry._ensure_pw()
-        async with async_playwright():
-            assert driver_guard.active()
-            with pytest.raises(RuntimeError, match="proxy has a login"):
-                await browser.launch_session(tmp_path / "p", headless=True, pw=daemons_own,
-                                             proxy=_config(proxy))
-        await registry._maybe_stop_pw()
-
-    asyncio.run(go())
-    assert proxy.asked == 0
-
-
 def _start_a_driver():
     async def go():
         async with async_playwright():
             pass
     asyncio.run(go())
+
+
+def _report():
+    return Path(driver_guard._report.name).read_text()
 
 
 def test_the_guard_loads_from_any_folder(tmp_path, monkeypatch):
@@ -252,28 +236,24 @@ def test_the_guard_loads_from_any_folder(tmp_path, monkeypatch):
     script.write_bytes(driver_guard._SCRIPT.read_bytes())
     monkeypatch.setattr(driver_guard, "_SCRIPT", script)
     _start_a_driver()
-    assert driver_guard.active()
+    assert _report() == "ok"
 
 
-def test_without_a_temp_folder_only_a_proxy_login_is_refused(monkeypatch):
+def test_without_a_temp_folder_the_changes_are_still_made(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(tempfile, "NamedTemporaryFile", _full_disk)
-    _start_a_driver()
-    assert not driver_guard.active()
+    env = transport.get_driver_env()
+    assert "driver_guard.cjs" in env["NODE_OPTIONS"]
+    assert _driver_node(env, "console.log('started')").stdout == "started\n"
+    driver_guard.check()
+    assert len(caplog.records) == 1
 
 
-def test_without_the_script_only_a_proxy_login_is_refused(tmp_path, monkeypatch):
+def test_without_the_script_the_driver_starts_all_the_same(tmp_path, monkeypatch, caplog):
     """Node refuses to start when the file is gone, say after a checkout of an old version."""
     monkeypatch.setattr(driver_guard, "_SCRIPT", tmp_path / "gone.cjs")
     _start_a_driver()
-    assert not driver_guard.active()
-
-
-def test_an_old_drivers_answer_does_not_count_for_a_new_one():
-    """After a restart, a driver that never loaded the script must not pass."""
-    _start_a_driver()
-    assert driver_guard.active()
-    _transport.get_driver_env()      # the next driver is starting and has said nothing yet
-    assert not driver_guard.active()
+    driver_guard.check()
+    assert len(caplog.records) == 1
 
 
 def _driver_node(env, script, *args):
@@ -282,81 +262,58 @@ def _driver_node(env, script, *args):
                           timeout=30)
 
 
-PAGES = "const shouldProvideCredentials = this._shouldProvideCredentials(event.request.url);"
-CLIENT = "httpCredentials: this._context._options.httpCredentials,"
+def test_the_installed_driver_takes_all_the_changes(caplog):
+    _start_a_driver()
+    driver_guard.check()
+    assert not caplog.records
 
 
-@pytest.mark.parametrize("lines, ok", [([PAGES, CLIENT], True), ([], False), ([PAGES], False),
-                                       ([CLIENT], False), ([PAGES, CLIENT, PAGES], False)])
-def test_only_a_driver_with_both_lines_once_gets_an_ok(tmp_path, lines, ok):
-    """When a new Patchright changes a line, this answer is all that stops the leak."""
-    bundle = tmp_path / "coreBundle.js"
-    bundle.write_text("".join(f"/* {line} */" for line in lines) + "console.log('started')")
-    r = _driver_node(_transport.get_driver_env(), "require(process.argv[1])", str(bundle))
+@pytest.mark.parametrize("bundle, answer", [("_proxyCredentials", "ok"), ("", "a driver from before 1.65")])
+def test_a_daemon_from_before_the_update_can_read_the_answer(tmp_path, bundle, answer):
+    """0.25 and older go on after an update and load this script with their next driver. They use a
+    proxy that has a login only if the answer is "ok", whether or not our changes found their place.
+    An old driver, say after a `git pull` without an install, still gives the login to websites."""
+    (tmp_path / "coreBundle.js").write_text(f"/* {bundle} */ console.log('started')")
+    env = transport.get_driver_env()
+    report, options, _ = json.loads(env["VIBATCHIUM_DRIVER_GUARD"])
+    env["VIBATCHIUM_DRIVER_GUARD"] = json.dumps([report, options])      # as they start it
+    r = _driver_node(env, "require(process.argv[1])", str(tmp_path / "coreBundle.js"))
     assert r.stdout == "started\n", r.stderr
-    assert driver_guard.active() is ok
+    assert _report() == answer
+
+
+def test_no_daemon_starts_on_a_driver_that_gives_the_login_away(monkeypatch):
+    """The Patchrights before 1.65 don't have this module."""
+    monkeypatch.setattr(client, "daemon_is_running", lambda: False)
+    monkeypatch.setattr(client, "DAEMON_CMD", [
+        sys.executable, "-c", "import sys; sys.modules['patchright._impl.transport'] = None; import vibatchium.daemon.server"])
+    with pytest.raises(client.DaemonError, match=r"rc=1.*too old.*vb update"):
+        client.spawn_daemon(wait=20)
+
+
+FORMS = ['eventsHelper.addEventListener(session, "Fetch.requestPaused", this._onRequestPaused.bind(this, sessionInfo)),',
+         "_onRequestPaused(sessionInfo, event) {"]
+
+
+@pytest.mark.parametrize("forms", [FORMS, FORMS[:1], FORMS[1:], FORMS * 2], ids=["both", "no-second", "no-first", "twice"])
+def test_a_change_is_made_as_a_whole_or_not_at_all(tmp_path, caplog, forms):
+    bundle = tmp_path / "coreBundle.js"
+    bundle.write_text("console.log(JSON.stringify((function () {/* _proxyCredentials "
+                      + "\n".join(forms) + " */}).toString()))")
+    made = _driver_node(transport.get_driver_env(), "require(process.argv[1])", str(bundle)).stdout
+    assert ("frameStartedNavigating" in made, "failRequest" in made) == ((True, True) if forms == FORMS else (False, False))
+    driver_guard.check()
+    said = "\n".join(x.getMessage() for x in caplog.records)
+    assert (driver_guard.MISSING["forms"] + ": found " in said) is (forms != FORMS)
+    assert "without vibatchium's changes" not in said
+
+
+def test_each_change_has_its_text_for_the_log():
+    names = re.findall(r"^CHANGES\.(\w+) = ", driver_guard._SCRIPT.read_text(), re.M)
+    assert sorted(names) == sorted(driver_guard.MISSING)
 
 
 # ─── a tab that closes at once ──────────────────────────────────────────
-
-TABS = "this._networkManager.setRequestInterception(true);"
-FORMS = ['eventsHelper.addEventListener(session2, "Fetch.requestPaused", this._onRequestPaused.bind(this, sessionInfo)),',
-         "if (this._alreadyTrackedNetworkIds.has(event.networkId)) return;"]
-
-
-@pytest.mark.parametrize("forms", [FORMS, FORMS[:1], FORMS[1:]], ids=["forms", "no-second", "no-first"])
-@pytest.mark.parametrize("tabs", [[TABS], [], [TABS, TABS]], ids=["tabs", "no-tabs", "tabs-twice"])
-@pytest.mark.parametrize("proxy", [[PAGES, CLIENT], [PAGES]], ids=["proxy", "no-proxy"])
-def test_each_change_is_on_its_own(tmp_path, caplog, proxy, tabs, forms):
-    bundle = tmp_path / "coreBundle.js"
-    bundle.write_text("function made() {" + "\n".join(f"/* {x} */" for x in [*proxy, *tabs, *forms])
-                      + "}\nconsole.log(JSON.stringify(made.toString()))")
-    r = _driver_node(_transport.get_driver_env(), "require(process.argv[1])", str(bundle))
-    made = json.loads(r.stdout)
-    assert ("withhold" in made) is (len(proxy) == 2)
-    assert made.count(TABS[:-1] + ".catch(() => {});") == (len(tabs) == 1)
-    assert ("frameStartedNavigating" in made, "failRequest" in made) == ((True, True) if forms == FORMS else (False, False))
-    assert driver_guard.active() is (len(proxy) == 2)
-    said = "\n".join(x.getMessage() for x in caplog.records)
-    assert ("proxy login" in said) is (len(proxy) != 2)
-    assert (f"end this driver, and all sessions with it: found {len(tabs)} times" in said) is (len(tabs) != 1)
-    assert ("sends the form again: found " in said) is (forms != FORMS)
-
-
-def test_the_installed_driver_has_all_the_lines_once(caplog):
-    """The change for tabs goes away with the update to Patchright 1.64.4, which has it."""
-    _, cli = _driver.compute_driver_executable()
-    text = (Path(cli).parent / "lib" / "coreBundle.js").read_text(encoding="utf-8")
-    assert [text.count(x) for x in (PAGES, CLIENT, TABS, *FORMS)] == [1] * 5
-    _start_a_driver()
-    assert driver_guard.active() and not caplog.records
-
-
-def test_the_report_is_only_ok_when_all_is_well():
-    """A daemon of 0.24.0 that goes on after an update loads this script with its next driver,
-    but compares the whole report with "ok". With more in it, it would refuse every proxy that
-    has a login, until somebody restarts it."""
-    _start_a_driver()
-    assert Path(driver_guard._report.name).read_text() == "ok"
-
-
-@pytest.mark.parametrize("report, safe, logs", [
-    ("ok", True, []), ("ok\ntabs: found 0 times", True, ["tab"]), ("found 1 and 0 times", False, ["login"]),
-    ("ok\nforms: found 0 and 1 times", True, ["form"]),
-    ("found 1 and 0 times\ntabs: found 2 times\nforms: found 0 and 1 times", False, ["login", "tab", "form"]),
-    ("?", False, ["login"]), (None, False, ["login"])])
-def test_what_each_report_means(tmp_path, monkeypatch, caplog, report, safe, logs):
-    """"?": the script was not loaded. None: there is no report."""
-    file = None
-    if report is not None:
-        (tmp_path / "report").write_text(report)
-        file = open(tmp_path / "report", "rb")
-    monkeypatch.setattr(driver_guard, "_report", file)
-    assert driver_guard.active() is safe
-    said = [x.getMessage() for x in caplog.records]
-    assert [next(w for w in ("login", "tab that", "form") if w in x).split()[0] for x in said] == logs
-    if file:
-        file.close()
 
 
 def test_tabs_that_close_at_once_do_not_end_the_driver():
@@ -388,7 +345,7 @@ def test_tabs_that_close_at_once_do_not_end_the_driver():
 def test_a_lost_report_does_not_stop_the_driver(tmp_path):
     bundle = tmp_path / "coreBundle.js"
     bundle.write_text("console.log('started')")
-    env = _transport.get_driver_env()
+    env = transport.get_driver_env()
     driver_guard._report.close()
     r = _driver_node(env, "require(process.argv[1])", str(bundle))
     assert r.stdout == "started\n", r.stderr
@@ -398,7 +355,7 @@ def test_the_driver_keeps_the_settings_to_itself(monkeypatch):
     """What the driver starts, Chrome and any program Chrome opens, gets the user's own
     NODE_OPTIONS back. A worker thread, which loads the script again, must survive it."""
     monkeypatch.setenv("NODE_OPTIONS", "--no-warnings")
-    env = _transport.get_driver_env()
+    env = transport.get_driver_env()
     r = _driver_node(env, """
         const { Worker } = require("worker_threads");
         const left = [process.env.NODE_OPTIONS, process.env.VIBATCHIUM_DRIVER_GUARD ?? null];

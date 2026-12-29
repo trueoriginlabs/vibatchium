@@ -320,9 +320,7 @@ def webrtc_leak_guard_args(server: str) -> list[str]:
         "--webrtc-ip-handling-policy=disable_non_proxied_udp",
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         # Empty on purpose. A switch here has always replaced Playwright's own list, so
-        # a proxied session runs with Chrome's defaults. One of them, partitioned
-        # third-party storage, decides where embedded sites keep their logins: without
-        # this line those sessions would lose them.
+        # a proxied session runs with Chrome's defaults.
         "--disable-features=",
         # WebRTC looks up names with this machine's own DNS and shows the page the answer.
         # For everything else the proxy does the looking up.

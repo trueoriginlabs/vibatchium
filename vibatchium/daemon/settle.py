@@ -37,11 +37,9 @@ OLD_REQUEST_S = 10.0
 
 PAGE_CALL_TIMEOUT_S = 10.0
 
-# Polls inside the page, in one call. Every evaluate from the driver hands the
-# page a user activation (Playwright sends userGesture), so polling from Python
-# would keep pages "activated" for the whole wait, letting them open popups and
-# file dialogs. `s` keeps its state between polls: Playwright reuses the arg. It
-# is also the answer, so that a wait can go on where the one before it stopped.
+# Polls inside the page, in one call. `s` keeps its state between polls: Playwright
+# reuses the arg. It is also the answer, so that a wait can go on where the one before
+# it stopped.
 #
 # `polled` counts the time in which the page could answer. If it was stuck between
 # two polls, nothing it wanted to do has happened: that is no quiet time. (Chrome

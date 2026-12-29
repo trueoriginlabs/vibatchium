@@ -67,6 +67,15 @@ def test_no_sandbox_flag_is_not_present(local_server):
     )
 
 
+def test_no_software_webgl_that_chrome_has_off(local_server):
+    """Patchright 1.66 switches it on in every Chrome that it starts."""
+    argv = _chrome_argv_for_profile(
+        os.path.basename(os.environ["VIBATCHIUM_TEST_PROFILE"]))
+    if not argv:
+        pytest.skip("no running Chrome found for the test profile")
+    assert "--enable-unsafe-swiftshader" not in argv
+
+
 def test_chrome_object_is_present_with_real_chrome_subproperties(local_server):
     """Wave 7.5d posture: bare Patchright sets `window.chrome` with the
     real-Chrome sub-properties `loadTimes` and `csi`. `chrome.runtime` is

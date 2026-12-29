@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 
 
-REF_RE = re.compile(r"\[ref=((?:f\d+)?e\d+)\]")  # f1e5 = element e5 in the page's frame 1
+REF_RE = re.compile(r"\[ref=((?:f\d+)?e\d+)\]")  # f1e5 = element e5 in document 1 of the tab: an iframe, or a page after the first
 
 
 def _to_vibium(yaml_text: str) -> str:

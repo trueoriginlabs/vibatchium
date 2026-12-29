@@ -508,8 +508,7 @@ def _driver_lost(pw: Playwright) -> bool:
     """True once the driver subprocess is gone. Its connection never comes back,
     so every launch on this handle would fail until the daemon restarted.
     Patchright has no public check for this."""
-    conn = pw._impl_obj._connection
-    return conn._closed_error is not None or conn._transport.on_error_future.done()
+    return pw._impl_obj._connection._closed_error is not None
 
 
 class SessionRegistry:
@@ -555,7 +554,7 @@ class SessionRegistry:
             if self._pw is None:
                 _no_core_dumps()
                 self._pw = await async_playwright().start()
-                self._pw.login_safe = _driver_guard.active()
+                _driver_guard.check()
                 log.info("started shared Playwright driver")
             return self._pw
 
