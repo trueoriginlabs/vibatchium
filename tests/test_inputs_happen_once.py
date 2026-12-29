@@ -333,7 +333,7 @@ def test_a_cancelled_mcp_call_orders_nothing(vb):
 
     async def main():
         params = StdioServerParameters(command=sys.executable, args=["-m", "vibatchium.cli", "mcp"], env=vb.env)
-        async with stdio_client(params) as pipes, ClientSession(*pipes) as s:
+        async with stdio_client(params, errlog=sys.__stderr__) as pipes, ClientSession(*pipes) as s:
             await s.initialize()
             await asyncio.to_thread(vb.go, "/disabled-long")
             number = s._request_id
