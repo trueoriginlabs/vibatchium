@@ -52,10 +52,11 @@ from .. import updates as _updates
 from ..gone import GONE
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, LOCK_PATH, LOG_PATH, NO_DISPLAY_FLAG,
-    PID_PATH, SOCK_PATH, _LOG_SUFFIX, drop_display_if_flagged, get_active_session_name,
+    PID_PATH, PROFILES_DIR, SOCK_PATH, STATE_DIR, _LOG_SUFFIX, drop_display_if_flagged, get_active_session_name,
     validate_session_ref,
 )
 from . import ambient as _ambient
+from . import caches as _caches
 from . import freeze as _freeze
 from . import caller as _caller
 from . import captcha_gate as _captcha
@@ -156,6 +157,7 @@ _PATH_WATCH_INTERVAL = 2.0
 # How often to look whether the daily request is due. The first look is an hour
 # in, so a daemon that only lives for one job never asks.
 _UPDATE_CHECK_POLL = 3600.0
+_CACHES_POLL = 900.0         # the same for the caches of unused profiles
 
 _PACKAGE = Path(__file__).resolve().parent.parent
 _SALT = os.urandom(16)
@@ -1370,6 +1372,22 @@ class Daemon:
             await asyncio.sleep(_UPDATE_CHECK_POLL)
             threading.Thread(target=_updates.ask_pypi_if_due, daemon=True).start()
 
+    async def _cache_cleaner(self) -> None:
+        """Once a day, delete the caches of the profiles that nobody has used for 14 days
+        (caches.py). Only the primary daemon does."""
+        if _LOG_SUFFIX:
+            return
+        while not self._stopping.is_set():
+            await asyncio.sleep(_CACHES_POLL)
+            try:
+                if _caches.due(STATE_DIR / "caches-cleared"):
+                    cleared = await _caches.clear(self.registry, PROFILES_DIR)
+                    if cleared:
+                        log.info("deleted the caches of %d unused profiles, %d MB", len(cleared),
+                                 sum(cleared.values()) // 1_000_000)
+            except Exception:  # noqa: BLE001 — never kill the loop
+                log.exception("caches of unused profiles: failed")
+
     async def _idle_reaper(self) -> None:
         """0.9.1 (opt-in): self-shutdown after VIBATCHIUM_DAEMON_IDLE_TIMEOUT
         seconds with ZERO sessions/warm. Disabled by default (0/unset) so a
@@ -1572,10 +1590,11 @@ class Daemon:
         agent_reaper = asyncio.create_task(self._agent_session_reaper())
         watchdog = asyncio.create_task(self._path_watchdog())
         updater = asyncio.create_task(self._update_checker())
+        cleaner = asyncio.create_task(self._cache_cleaner())
         try:
             await stopper
         finally:
-            for t in (stopper, reaper, freezer, agent_reaper, watchdog, updater):
+            for t in (stopper, reaper, freezer, agent_reaper, watchdog, updater, cleaner):
                 t.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await t

@@ -809,6 +809,17 @@ class SessionRegistry:
         names |= {n for n, t in self._warm_tasks.items() if not t.done()}
         return names
 
+    def in_use(self, profile_dir: Path) -> bool:
+        """Does anybody have this profile open: a session of this daemon, one that is starting or
+        that nobody waits for any more, or a Chrome of a `vb show` window or another daemon?"""
+        from ..login import chrome_running
+        if profile_dir.name in self._entries or profile_dir.name in self.warming_names():
+            return True
+        mine = [n.profile_dir for n in (*self._entries.values(), *self._starting.values(), *self._warm_notes.values())]
+        mine += [p for p in self._leftovers.values() if p]
+        here = profile_dir.resolve()
+        return any(p.resolve() == here for p in mine) or chrome_running(profile_dir)
+
     def list_all(self) -> list[dict]:
         """List every on-disk session plus its running state.
 

@@ -758,9 +758,10 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "session_lease_info", None),
     ("clean",
      "Housekeeping — reclaim disk from stale profile dirs, superseded Chrome "
-     "cache dirs, leftover Chrome lock files, regenerable caches, and the "
-     "daemon log. DRY-RUN by default; pass apply=true to actually delete. Never "
-     "touches the default/active/running sessions. Returns a per-category "
+     "cache dirs, the Chrome caches of unused profiles, leftover Chrome lock "
+     "files, regenerable caches, and the daemon log. DRY-RUN by default; pass "
+     "apply=true to actually delete. Never deletes the default or active profile, "
+     "never touches one in use. Returns a per-category "
      "{count, bytes} report.",
      {"type": "object", "properties": {
          "apply": _bool("Actually delete (default false = dry-run report).", False),
@@ -772,6 +773,8 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
          "cache_mirror": _bool("Include superseded Chrome cache dirs — caches "
                                "whose profile is gone, or which the profile no "
                                "longer uses (default true).", True),
+         "profile_caches": _bool("Include the Chrome caches of profiles that stay but "
+                                 "are unused; logins and data stay (default true).", True),
          "locks": _bool("Include leftover Chrome lock files (default true).", True),
          "cache": _bool("Include regenerable caches (default true).", True),
          "logs": _bool("Include daemon-log truncation (default true).", True),

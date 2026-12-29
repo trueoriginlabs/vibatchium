@@ -1015,7 +1015,7 @@ def _clean_item_count(report: dict) -> int:
     # a category missing from this tuple makes `clean --apply` report "nothing
     # to reclaim" and silently do nothing whenever it is the only work to do.
     n = sum(cats.get(k, {}).get("count", 0)
-            for k in ("profiles", "cache_mirror", "locks", "cache"))
+            for k in ("profiles", "cache_mirror", "profile_caches", "locks", "cache"))
     if cats.get("logs", {}).get("reclaimed", 0) > 0:
         n += 1
     return n
@@ -1033,6 +1033,10 @@ def _print_clean_report(report: dict, *, applied: bool) -> None:
     if cm is not None:
         click.echo(f"  cachedirs: {cm['count']:>4} dirs    {_human_bytes(cm['bytes'])}"
                    "  (superseded Chrome caches no profile can reach)", err=True)
+    pc = cats.get("profile_caches")
+    if pc is not None:
+        click.echo(f"  unused   : {pc['count']:>4} profiles {_human_bytes(pc['bytes'])}"
+                   "  (their Chrome caches only: logins and data stay)", err=True)
     lk = cats.get("locks")
     if lk is not None:
         click.echo(f"  locks    : {lk['count']:>4} files   {_human_bytes(lk['bytes'])}",
@@ -1057,7 +1061,7 @@ def _print_clean_report(report: dict, *, applied: bool) -> None:
                    "reclaim (safe dry-run).")
 @click.option("--older-than", "older_than", default="14d", show_default=True,
               help="Profile idle cutoff: only profiles untouched at least this long "
-                   "are pruned (e.g. 7d, 30d, 12h).")
+                   "are pruned or lose their caches (e.g. 7d, 30d, 12h).")
 @click.option("--keep", "keep_list", multiple=True,
               help="Extra session names to protect (repeatable). 'default', the "
                    "active session, and any running session are always protected.")
@@ -1065,6 +1069,8 @@ def _print_clean_report(report: dict, *, applied: bool) -> None:
 @click.option("--no-cache-mirror", is_flag=True,
               help="Skip superseded Chrome cache dirs (caches whose profile is "
                    "gone, or which the profile no longer uses).")
+@click.option("--no-profile-caches", is_flag=True,
+              help="Skip the Chrome caches of the profiles that stay but are unused.")
 @click.option("--no-locks", is_flag=True, help="Skip stale Chrome lock-file removal.")
 @click.option("--no-cache", is_flag=True,
               help="Skip cache cleanup (clearing the vision cache means paid "
@@ -1074,12 +1080,12 @@ def _print_clean_report(report: dict, *, applied: bool) -> None:
               help="Skip the confirmation prompt when --apply is set.")
 @click.pass_context
 def clean(ctx, apply, older_than, keep_list, no_profiles, no_cache_mirror,
-          no_locks, no_cache, no_logs, assume_yes):
+          no_profile_caches, no_locks, no_cache, no_logs, assume_yes):
     """Reclaim disk: stale profiles, superseded Chrome caches, lock files, caches, and the daemon log.
 
     Safe by default — with no --apply it prints a dry-run report of what it
-    WOULD reclaim. Never touches the 'default' profile, the active session, or
-    any running session. Ideal after upgrading from a pre-0.6.x build that left
+    WOULD reclaim. Never deletes the 'default' profile or that of the active
+    session, and never touches one in use. Ideal after upgrading from a pre-0.6.x build that left
     a pile of per-run profile dirs behind.
 
         vb clean                          # report only
@@ -1089,7 +1095,7 @@ def clean(ctx, apply, older_than, keep_list, no_profiles, no_cache_mirror,
     older_seconds = _parse_age_seconds(older_than)
     base = {"older_than": older_seconds, "keep": list(keep_list),
             "profiles": not no_profiles, "cache_mirror": not no_cache_mirror,
-            "locks": not no_locks, "cache": not no_cache, "logs": not no_logs}
+            "profile_caches": not no_profile_caches, "locks": not no_locks, "cache": not no_cache, "logs": not no_logs}
     json_mode = ctx.obj["json"]
 
     # Always compute the dry-run report first — cheap, and it's what we confirm on.

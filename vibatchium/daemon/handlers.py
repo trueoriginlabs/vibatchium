@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .. import fspolicy
 from . import caller as _caller
+from . import caches as _caches
 from . import elements
 from . import freeze as _freeze
 from . import history as _history
@@ -809,21 +810,6 @@ def _file_size(p: Path) -> int:
         return p.stat().st_size
     except OSError:
         return 0
-
-
-def _dir_size(p: Path) -> int:
-    """Total size of a directory tree (follows no symlinks). 0 if missing."""
-    total = 0
-    try:
-        for root, _dirs, files in os.walk(p):
-            for f in files:
-                try:
-                    total += os.lstat(os.path.join(root, f)).st_size
-                except OSError:
-                    continue
-    except OSError:
-        pass
-    return total
 
 
 def _truncate_log_tail(path: Path, keep_bytes: int, *, apply: bool = True) -> int:
@@ -1976,7 +1962,7 @@ def register_all(daemon) -> None:
 
     @daemon.handler("clean")
     async def _clean(d, args):
-        """One-shot housekeeping — reclaim disk from five sources:
+        """One-shot housekeeping — reclaim disk from six sources:
 
           profiles : stale per-run profile dirs (idle ≥ older_than seconds)
           cache_mirror : XDG cache twins nothing can reach any more — either
@@ -1988,10 +1974,13 @@ def register_all(daemon) -> None:
           cache    : regenerable caches (vision-cache, observe-cache,
                      screenshots/, explores/) — NOT the vision-spend ledger
           logs     : truncate daemon.log to its last log_keep_bytes
+          profile_caches : in the other profiles that nobody has used for older_than
+                     seconds, what Chrome builds again. The daemon does this by
+                     itself once a day, after 14 days
 
-        Dry-run by default — pass apply=true to actually delete. Never touches
-        the 'default' profile, the active session, or anything running in this
-        daemon. HAR/network captures go to user-chosen paths, so they're out of
+        Dry-run by default — pass apply=true to actually delete. Never deletes
+        the 'default' profile or that of the active session, and never touches
+        one in use. HAR/network captures go to user-chosen paths, so they're out of
         scope. Returns a per-category {count, bytes} report.
         """
         import shutil as _shutil
@@ -2025,7 +2014,7 @@ def register_all(daemon) -> None:
                 la = row.get("last_active")
                 if la is None or (now - la) < older_than:
                     continue
-                total += _dir_size(PROFILES_DIR / name)
+                total += _caches.dir_size(PROFILES_DIR / name)
                 names.append(name)
                 if apply:
                     try:
@@ -2072,7 +2061,7 @@ def register_all(daemon) -> None:
                     continue
                 if (now - stamp) < older_than:
                     continue
-                total += _dir_size(twin)
+                total += _caches.dir_size(twin)
                 names.append(name)
                 if apply:
                     try:
@@ -2116,7 +2105,7 @@ def register_all(daemon) -> None:
             for t in targets:
                 if not t.exists():
                     continue
-                total += _dir_size(t) if t.is_dir() else _file_size(t)
+                total += _caches.dir_size(t) if t.is_dir() else _file_size(t)
                 items.append(t.name)
                 if apply:
                     try:
@@ -2137,8 +2126,15 @@ def register_all(daemon) -> None:
             cats["logs"] = {"bytes_before": before, "bytes_after": after,
                             "reclaimed": max(0, before - after)}
 
+        # Last, because the registry's lock is free meanwhile: sessions start, and `in_use` gets old.
+        if args.get("profile_caches", True):
+            async with d.registry.mutate_lock.given_back():
+                cleared = await _caches.clear(d.registry, PROFILES_DIR, idle_s=older_than, apply=apply,
+                                              keep=keep | set(cats.get("profiles", {}).get("names", ())))
+            cats["profile_caches"] = {"count": len(cleared), "bytes": sum(cleared.values()), "names": sorted(cleared)}
+
         total_bytes = sum(cats.get(k, {}).get("bytes", 0)
-                          for k in ("profiles", "cache_mirror", "locks", "cache"))
+                          for k in ("profiles", "cache_mirror", "locks", "cache", "profile_caches"))
         total_bytes += cats.get("logs", {}).get("reclaimed", 0)
         return {"dry_run": not apply, "categories": cats,
                 "total_bytes": total_bytes}
