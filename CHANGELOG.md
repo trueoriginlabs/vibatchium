@@ -134,8 +134,8 @@ sessions, and `reload` doesn't send a form again.
 ### fix: answers that look right and aren't
 
 - Kasada's check page can have status 200, and `go` and `explore` reported it like a page. **Now** it is `blocked`, with
-  `walled: "kasada"`. vb doesn't get past it, and the advice says so. Tried with a copy of what marks that page, not
-  on a real site.
+  `walled: "kasada"`. vb doesn't get past it, and the advice says so. Tried on one real
+  site.
 - The time limit of `select` says it if the list that a click opened doesn't have the option.
 
 ### fix: no login or key in errors on the command line
