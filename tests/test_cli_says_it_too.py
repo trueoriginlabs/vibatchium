@@ -208,7 +208,7 @@ def real():
                               timeout=60)
         assert done.returncode == 0, done.stderr
         return done.stdout, done.stderr.splitlines()
-    run.site = site
+    run.site, run.env = site, vb.env
     yield run
     vb.close()
     site.close()
@@ -247,6 +247,39 @@ def test_the_advice_of_a_real_wall_has_no_token(real, page):
     assert any(x.startswith("vb: advice: ") and "--url URL" in x for x in err) and "S3CRET" not in "\n".join(err)
     out, err = real(None, "--json", "go", url)
     assert "S3CRET" in json.loads(out)["advice"] and err == []
+
+
+CLOSED = "http://joe:S3CRET@127.0.0.1:9/x?key=S3CRET#S3CRET"
+
+
+@pytest.mark.parametrize("argv, words", [
+    (("go", CLOSED), "ERR_UNSAFE_PORT at http://127.0.0.1:9/x?…\n"),
+    (("go", "127.0.0.1:9/x?key=S3CRET 'S3CRET' \"S3CRET\""), "navigating to \"127.0.0.1:9/x?…\", waiting until"),
+    (("go", "http://127.0.0.1:9/plain"), "ERR_UNSAFE_PORT at http://127.0.0.1:9/plain\n"),
+    (("explore", CLOSED, "--no-screenshot"), "ERR_UNSAFE_PORT at http://127.0.0.1:9/x?…\n"),
+    (("wait", "url", "**/cb?code=S3CRET", "--timeout", "300"), "navigation to \"**/cb?…\" until"),
+    (("wait", "url", "http://a.test/cb?code=S3CRET", "--timeout", "300"), "navigation to \"http://a.test/cb?…\" until"),
+    (("frame", "--url", "http://a.test/f?code=S3CRET"), "url='http://a.test/f?…'"),
+    (("shop.test/?key=S3CRET",), "unknown command: shop.test/?…"),
+    (("localhost/?key=S3CRET",), "No such command 'localhost/?…'"),
+    (("go", "http://a.test/", "http://a.test/?key=S3CRET"), "Got unexpected extra argument. "),
+    (("fill", "#pw", "my", "S3CRET", "S3CRET"), "Got unexpected extra arguments. "),
+], ids=["go", "go-without-scheme", "go-plain", "explore", "wait-url", "wait-url-address", "frame", "unknown", "no-such", "extra",
+        "extra-words"])
+def test_no_error_line_has_a_login_or_a_key(real, argv, words):
+    done = subprocess.run([sys.executable, "-m", "vibatchium.cli", *argv], env=real.env, capture_output=True, text=True,
+                          timeout=60)
+    assert done.returncode and words in done.stderr and "S3CRET" not in done.stderr + done.stdout, done.stderr
+
+
+def test_a_command_in_an_error_can_be_copied_or_says_url(monkeypatch, capsys):
+    def fails(*_a, **_k):
+        raise cli.DaemonError("run `vb show a --url 'https://x.test/?k=S3CRET'`, or `vb go https://x.test/a`")
+    monkeypatch.setattr(cli, "call", fails)
+    monkeypatch.setattr("sys.argv", ["vb", "title"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert capsys.readouterr().err == "error: run `vb show a --url URL`, or `vb go https://x.test/a`\n"
 
 
 def test_a_download_and_an_open_request_of_a_real_page(real):

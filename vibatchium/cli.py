@@ -63,6 +63,24 @@ def _without_secrets(advice: str) -> str:
     return _ADDRESS_RE.sub(lambda m: "URL" if re.search(r"[?#]|://[^/]*@", m[0]) else m[0], advice)
 
 
+# In an error: a command, what the driver tried (it can hold spaces), a name that isn't a command, any address.
+_IN_ERROR_RE = re.compile(
+    r"""(?P<command>`[^`\n]*`)|(?P<lead>net::ERR_\w+ at |navigat(?:ing|ion) to "|unknown command: |No such command ')"""
+    r"""(?P<place>[^\n]*?)(?=$|\n|", waiting until|" until|'\.)|(?P<address>[a-z][\w+.-]*://\S+)""", re.I)
+
+
+def _error_without_secrets(error: str) -> str:
+    """The same for an error. An address keeps its site and its path."""
+    def short(m):
+        if m["command"]:
+            return _without_secrets(m[0])
+        if m["lead"]:
+            return m["lead"] + _place(m["place"])
+        place = _place(m[0])
+        return m[0] if place == m[0] else place + re.search(r"[\"')\],.;:]*$", m[0])[0]
+    return _IN_ERROR_RE.sub(short, error)
+
+
 def _say_the_rest(result: dict, printed: str) -> None:
     """The command has printed one value of its answer. What else matters goes to stderr, one line
     each. Much of it comes from the page: no line breaks, no control codes."""
@@ -318,7 +336,14 @@ class VibatchiumGroup(click.Group):
         return super().parse_args(ctx, args)
 
     def invoke(self, ctx):
-        rv = super().invoke(ctx)
+        try:
+            rv = super().invoke(ctx)
+        except click.UsageError as exc:
+            # One word too many can be a part of a password or an address with a key.
+            said = re.sub(r"^(Got unexpected extra arguments?) \(.*\)$", r"\1. A value with spaces needs quotes.",
+                          exc.message, flags=re.S)
+            exc.message = _error_without_secrets(said)
+            raise
         if not (ctx.obj or {}).get("json") and _stderr_is_read() and (update := _due_update()):
             click.echo(update["note"], err=True)
         return rv
@@ -5462,7 +5487,7 @@ def main():
     try:
         cli(obj={})
     except DaemonError as exc:
-        click.echo(f"error: {_no_line_of_its_own(str(exc))}", err=True)
+        click.echo(f"error: {_no_line_of_its_own(_error_without_secrets(str(exc)))}", err=True)
         sys.exit(1)
     except DaemonNotRunning as exc:
         click.echo(f"daemon not running: {exc}", err=True)
