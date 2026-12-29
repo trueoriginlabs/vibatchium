@@ -1257,24 +1257,23 @@ def stop(ctx):
               help="Optional natural-language description (reserved for future).")
 @click.option("--keep-open", is_flag=True,
               help="Leave session running after extracting; default is auto-close.")
-@click.option("--screenshot/--no-screenshot", "screenshot_on", default=True,
-              help="Capture a landing-page screenshot (default: on; written to a "
-                   "cache file, not inlined into stdout). --no-screenshot for text only.")
+@click.option("--screenshot/--no-screenshot", "screenshot_on", default=None,
+              help="Always or never take a picture of the page. Default: only if the page "
+                   "has no usable text or is a bot check.")
 @click.option("--auto-screenshot", "auto_screenshot", is_flag=True,
-              help="Text-first: screenshot only as a fallback when the page yields no "
-                   "usable text. This is the MCP/agent default. Takes precedence over "
-                   "--screenshot/--no-screenshot if both are given.")
+              help="The default, for scripts that say it. Takes precedence over "
+                   "--screenshot/--no-screenshot.")
 @click.option("--no-full-page", "full_page", flag_value=False, default=True,
               help="Viewport-only screenshot instead of full-page (when one is taken).")
 @click.option("--skip-verify", is_flag=True,
               help="Skip the DNS pre-check (trusted URLs only).")
 @click.option("-o", "--output-dir", default=None,
-              help="If set: save screenshot + markdown summary to this dir.")
+              help="If set: save a markdown summary to this dir, and the screenshot if one is taken.")
 @click.option("--inline-screenshot", is_flag=True,
-              help="Return the base64 screenshot inline in JSON (old default). "
-                   "Without this flag the CLI writes to ~/.cache/vibatchium/explores/ "
-                   "and returns a `screenshot_path` instead — avoids flooding agent "
-                   "stdout with thousands of lines of base64.")
+              help="If a screenshot is taken, return it as base64 in the JSON. "
+                   "Without this flag the CLI writes it to a file and returns a "
+                   "`screenshot_path`. Such a file is deleted by the first explore "
+                   "after a day.")
 @click.pass_context
 def explore(ctx, url, intent, keep_open, screenshot_on, auto_screenshot,
             full_page, skip_verify, output_dir, inline_screenshot):
@@ -1301,9 +1300,7 @@ def explore(ctx, url, intent, keep_open, screenshot_on, auto_screenshot,
     from hashlib import md5 as _md5
     from pathlib import Path as _P
     from .daemon.paths import CACHE_DIR, secure_mkdir, secure_write
-    # --auto-screenshot → text-first fallback; else the CLI default keeps a
-    # screenshot on (spilled to a file below), and --no-screenshot suppresses it.
-    screenshot = "auto" if auto_screenshot else ("always" if screenshot_on else "never")
+    screenshot = "auto" if auto_screenshot or screenshot_on is None else "always" if screenshot_on else "never"
     args = {"url": url, "keep_open": keep_open,
             "screenshot": screenshot, "full_page": full_page,
             "skip_verify": skip_verify}
@@ -1311,25 +1308,33 @@ def explore(ctx, url, intent, keep_open, screenshot_on, auto_screenshot,
         args["intent"] = intent
     # An explore can wait 60s for a slot and then 60s on the navigation.
     result = call("explore", args, timeout=240.0)
+    # They can show what a login protects, and the folder is in memory on most systems.
+    for old in (CACHE_DIR / "explores").glob("explore-*.png"):
+        try:
+            if old.lstat().st_mtime < _time.time() - 86400:
+                old.unlink()
+        except OSError:
+            pass
     b64 = result.get("screenshot_b64")
-    if b64 and output_dir:
+    if output_dir and "text" in result:     # else there is no such address
         # Explicit -o: user chose the path, honor their dir permissions.
         # Don't force 0700 on a dir they might want to share.
         out = _P(output_dir).resolve()
         out.mkdir(parents=True, exist_ok=True)
         shot = out / "landing.png"
-        shot.write_bytes(_b64.b64decode(b64))
+        if b64:
+            shot.write_bytes(_b64.b64decode(b64))
+            result["screenshot_path"] = str(shot)
         md = out / "explore.md"
         md.write_text(
             f"# explore {result.get('url')}\n\n"
             f"- title: {result.get('title')}\n"
             f"- status: {result.get('status')}\n"
             f"- elapsed: {result.get('elapsed_ms')}ms\n"
-            f"- screenshot: [landing.png]({shot.name})\n"
+            + (f"- screenshot: [landing.png]({shot.name})\n" if b64 else "")
             + (f"- walled: {result['walled']}\n" if result.get("walled") else "")
             + f"\n## text\n\n{result.get('text', '_(empty)_')}\n"
         )
-        result["screenshot_path"] = str(shot)
         result["markdown_path"] = str(md)
         result.pop("screenshot_b64", None)
     elif b64 and not inline_screenshot:

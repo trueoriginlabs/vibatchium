@@ -101,7 +101,7 @@ class _FakePage:
     def __init__(self, screenshot_bytes: bytes, dpr: float = 1.0):
         self._png = screenshot_bytes
         self._dpr = dpr
-    async def screenshot(self, *, type='png'):
+    async def screenshot(self, *, type='png', timeout=None):
         return self._png
     async def evaluate(self, expr):
         if "devicePixelRatio" in expr:

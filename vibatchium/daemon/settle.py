@@ -117,6 +117,22 @@ async def bounded(call, what: str, timeout_s: float | None = PAGE_CALL_TIMEOUT_S
     return task.result()
 
 
+FONTS_S = 3.0
+PICTURE_S = 30.0
+
+
+async def picture(page, **options) -> bytes:
+    """`page.screenshot()`, after a wait for the page's fonts that ends if one never loads. The driver
+    would wait for them until its limit, and then give no picture (driver_guard.install stops that)."""
+    end = time.monotonic() + PICTURE_S
+    with contextlib.suppress(Exception):        # the picture itself says what is wrong
+        await bounded(page.evaluate(
+            "ms => Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, ms))]).then(() => 0)",
+            FONTS_S * 1000), "fonts", FONTS_S + 0.5)
+    left = end - time.monotonic()
+    return await bounded(page.screenshot(timeout=left * 1000, **options), "screenshot", left + 1)
+
+
 class RequestWatch:
     """The data requests of a page that are still open. It listens over a CDP session of its own
     with only the `Network` domain: for Playwright's request events the driver keeps an object

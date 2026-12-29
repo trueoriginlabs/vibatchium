@@ -43,7 +43,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from .daemon.settle import bounded
+from .daemon.settle import bounded, picture
 
 log = logging.getLogger("vibatchium.vision")
 
@@ -356,7 +356,7 @@ async def find_element(page, intent: str, *,
     if cache_log is not None:
         check_rate_limit(cache_log, max_per_minute=max_per_minute)
 
-    screenshot_bytes = await bounded(page.screenshot(type='png'), "screenshot", 35)
+    screenshot_bytes = await picture(page, type='png')
 
     # Try cache
     if use_cache:

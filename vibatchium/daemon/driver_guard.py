@@ -42,7 +42,8 @@ def install() -> None:
 
     def guarded_env() -> dict:
         global _report
-        env = plain()
+        # Not the fonts: a font that never loads would cost the picture. See settle.picture.
+        env = {**plain(), "PW_TEST_SCREENSHOT_NO_FONTS_READY": "1"}
         # Open until the next driver starts, which closes and deletes it.
         _report = None
         if not _SCRIPT.is_file():       # Node would refuse to start at all

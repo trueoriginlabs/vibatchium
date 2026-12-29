@@ -107,7 +107,7 @@ def test_verify_url_no_url_at_all_errors_clearly():
 # ─── Bug 3: explore default no longer floods stdout with base64 ────────
 
 
-def test_explore_default_writes_screenshot_to_cache(local_server, tmp_path):
+def test_explore_writes_a_screenshot_to_cache(local_server, tmp_path):
     """Without -o or --inline-screenshot, CLI should write the PNG to
     a cache dir and return a screenshot_path instead of a base64 blob.
     Use a unique session so explore's auto-close doesn't affect the
@@ -120,7 +120,7 @@ def test_explore_default_writes_screenshot_to_cache(local_server, tmp_path):
     env["HOME"] = str(tmp_path)
     r = subprocess.run([_vibatchium_bin(),
                        "--session", "codex_friction_default_test",
-                       "explore", f"{local_server}/simple.html", "--skip-verify"],
+                       "explore", f"{local_server}/simple.html", "--skip-verify", "--screenshot"],
                       capture_output=True, text=True, timeout=30, env=env)
     assert r.returncode == 0, f"stderr: {r.stderr}"
     data = json.loads(r.stdout)
@@ -143,7 +143,7 @@ def test_explore_inline_screenshot_flag_preserves_base64(local_server, tmp_path)
     r = subprocess.run([_vibatchium_bin(),
                        "--session", "codex_friction_inline_test",
                        "explore", f"{local_server}/simple.html",
-                       "--skip-verify", "--inline-screenshot"],
+                       "--skip-verify", "--screenshot", "--inline-screenshot"],
                       capture_output=True, text=True, timeout=30, env=env)
     assert r.returncode == 0, f"stderr: {r.stderr}"
     data = json.loads(r.stdout)
@@ -153,12 +153,12 @@ def test_explore_inline_screenshot_flag_preserves_base64(local_server, tmp_path)
 
 
 def test_explore_output_dir_still_writes_markdown(local_server, tmp_path):
-    """Pre-existing -o behavior unchanged: writes landing.png + explore.md."""
+    """-o with a screenshot writes landing.png + explore.md."""
     out = tmp_path / "scrape-out"
     r = subprocess.run([_vibatchium_bin(),
                        "--session", "codex_friction_outputdir_test",
                        "explore", f"{local_server}/simple.html",
-                       "--skip-verify", "-o", str(out)],
+                       "--skip-verify", "--screenshot", "-o", str(out)],
                       capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, f"stderr: {r.stderr}"
     assert (out / "landing.png").exists()

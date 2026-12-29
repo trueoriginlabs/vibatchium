@@ -19,7 +19,7 @@ from pathlib import Path
 from . import elements, observe as _observe_mod
 from .browser import is_crash_error
 from .registry import current_session_ctx as _session_ctx
-from .settle import INPUT_TIMEOUT_S, MayHaveActed, bounded
+from .settle import INPUT_TIMEOUT_S, MayHaveActed, bounded, picture
 from .. import fspolicy
 
 
@@ -1719,7 +1719,7 @@ def register_extra(daemon) -> None:
             ref, L, T, W, H = m.group(1), *(float(v) for v in m.groups()[1:])
             boxes.append((ref, L, T, W, H))
 
-        png_bytes = await bounded(s.page.screenshot(full_page=full_page), "screenshot", 35)
+        png_bytes = await picture(s.page, full_page=full_page)
         img = Image.open(BytesIO(png_bytes)).convert("RGBA")
         overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)

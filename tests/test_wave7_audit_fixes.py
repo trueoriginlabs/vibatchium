@@ -310,7 +310,7 @@ def test_explore_default_uses_cache_dir_with_0700(local_server, tmp_path):
     r = subprocess.run([_vibatchium_bin(),
                        "--session", name,
                        "explore", f"{local_server}/simple.html",
-                       "--skip-verify"],
+                       "--skip-verify", "--screenshot"],
                       capture_output=True, text=True, timeout=30, env=env)
     assert r.returncode == 0, f"stderr: {r.stderr}"
     data = json.loads(r.stdout)
