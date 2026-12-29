@@ -12,11 +12,14 @@ fills fires neither `change` nor `cancel`).
 """
 from __future__ import annotations
 
+import itertools
 import time
 
 import pytest
 
 from vibatchium.client import DaemonError, call
+
+from tests.local_site import WORDS, Site, Vb
 
 _PAGE = """<!doctype html><html><body style="margin:0">
 <button id="one" style="position:absolute;left:40px;top:40px;width:160px;height:50px">
@@ -383,3 +386,61 @@ def test_self_heal_relaunch_settles_the_arm(tmp_path):
             await reg.close_all()
 
     asyncio.run(go())
+
+
+# ─── an iframe of another site that hangs, such as an ad ────────────────
+
+_UP = """<button id=up onclick="const i = document.createElement('input'); i.type = 'file';
+i.onchange = () => { document.title = 'got ' + i.files[0].name }; i.click()">up</button>"""
+
+
+def _hangs_for(ms):
+    return f"<script>setTimeout(() => {{ const t = Date.now(); while (Date.now() - t < {ms}); }}, 700)</script>"
+
+
+@pytest.fixture(scope="module")
+def ad():
+    pages, number = {"/hangs": _UP + _hangs_for(15000), "/late": _UP + _hangs_for(4000)}, itertools.count()
+    for name, own in (("page", ""), ("busy", _hangs_for(3500))):
+        pages["/" + name] = lambda r, own=own: r.answer(
+            # Each time another site, else it is the process that still hangs from the test before.
+            f"""<title>top</title>{_UP}{WORDS}{own}
+<iframe name=ad src=http://ad{next(number)}.localhost:{r.server.server_port}/hangs></iframe>""")
+    site = Site(pages)
+    vb = Vb(site)
+    yield vb
+    vb.close()
+    site.close()
+
+
+def _opened(vb, path):
+    vb.go(path)
+    time.sleep(1)           # now it hangs
+    return time.monotonic()
+
+
+@pytest.mark.parametrize("path, least, most", [("/page", 0, 2), ("/busy", 2, 6)])
+def test_an_iframe_that_hangs_does_not_stop_the_upload(ad, tmp_path, path, least, most):
+    """And the page has confirmed, though the driver says nothing: a click right after it, on a page
+    that was busy itself, would else open the browser's own dialog."""
+    began = _opened(ad, path)
+    out = ad("upload_next", files=[_file(tmp_path, "a.jpg", "a")])
+    assert out["armed"] and "iframe" in out["warning"] and least < time.monotonic() - began < most, out
+    ad("click", target="#up")
+    assert ad("upload_status", wait_s=5)["consumed"] and ad("title")["title"] == "got a.jpg"
+
+
+def test_the_chosen_iframe_has_to_confirm(ad, tmp_path):
+    ad.go("/page")
+    ad("frame", name="ad")
+    time.sleep(1)
+    assert "file dialog: no answer from the page in 10s" in ad.error("upload_next", files=[_file(tmp_path, "a.jpg", "a")])
+    assert not ad("upload_status")["intercepting"]
+
+
+def test_the_time_begins_when_it_is_armed(ad, tmp_path):
+    _opened(ad, "/late")
+    out = ad("upload_next", files=[_file(tmp_path, "a.jpg", "a")], timeout_s=2)
+    assert out["armed"] and 1.5 < out["expires_in_s"] <= 2 and "warning" not in out, out
+    st = ad("upload_status", wait_s=5)
+    assert not st["armed"] and st["last"]["expired"]

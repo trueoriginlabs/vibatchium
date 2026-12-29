@@ -40,6 +40,8 @@ from .settle import bounded
 
 log = logging.getLogger("vibatchium.file_chooser")
 
+ALL_FRAMES_S = 1.0      # how long it waits for the iframes too
+
 
 def new_state() -> dict:
     return {"installed": False, "armed": None, "last": None,
@@ -88,7 +90,7 @@ def _expire(session, arm: dict) -> None:
 
 def _expire_if_due(session) -> None:
     arm = session.file_chooser["armed"]
-    if arm and time.time() > arm["expires_at"]:
+    if arm and arm["expires_at"] and time.time() > arm["expires_at"]:
         _expire(session, arm)
 
 
@@ -209,7 +211,7 @@ def uninstall(session, *, force: bool = False) -> None:
 
 def arm(session, files: list, resolved: list, timeout_s: float) -> dict:
     """Arm the next chooser of the active page with ``resolved`` (already
-    fspolicy-checked). Replaces any earlier arm."""
+    fspolicy-checked). Replaces any earlier arm. Its time begins in ``ready``."""
     state = session.file_chooser
     page = session.page
     _drop_arm_hooks(state)        # an earlier arm's timer and watch
@@ -217,7 +219,7 @@ def arm(session, files: list, resolved: list, timeout_s: float) -> dict:
         raise RuntimeError("file chooser interception could not be installed on "
                            "this session (see the daemon log)")
     new = {"files": files, "resolved": resolved, "page": page,
-           "expires_at": time.time() + timeout_s}
+           "timeout_s": timeout_s, "expires_at": None}
     state["_settled"].set()       # wake anyone waiting on the replaced arm
     state.update(armed=new, _current=new, last=None, _settled=asyncio.Event())
 
@@ -237,8 +239,6 @@ def arm(session, files: list, resolved: list, timeout_s: float) -> dict:
         state["_watch"] = (page, hooks)
     except Exception:  # noqa: BLE001
         pass
-    state["_timer"] = asyncio.get_running_loop().call_later(
-        timeout_s, _expire, session, new)
     return status(session)
 
 
@@ -246,19 +246,24 @@ async def ready(session) -> None:
     """Wait until Chrome intercepts on the armed page, or raise and disarm.
 
     Until its main thread gets to it, a click can overtake it: the page then opens a native dialog
-    that we never see. On a busy page that takes a while."""
+    that we never see. The driver's answer comes when each frame has confirmed, and one of them, such
+    as an ad, may hang. Then only the page and the chosen frame count: what they are asked after the
+    interception, they answer after it."""
     state = session.file_chooser
     arm, answer = state["_current"], state["_answers"].get(session.page)
-    if answer is None:
-        return
     try:
-        await bounded(answer, "file dialog")
+        if answer is not None and not (await asyncio.wait({answer}, timeout=ALL_FRAMES_S))[0]:
+            await bounded(asyncio.gather(session.page.evaluate("0"), session.target.evaluate("0")), "file dialog")
     except TimeoutError as exc:
         _settle(session, arm, {"consumed": False, "files": arm["files"], "error": str(exc),
                                "at": time.time(), "url": None})
         raise
     except Exception as exc:  # noqa: BLE001 — page gone: the arm says so
         log.debug("file chooser subscription not confirmed: %s", exc)
+    finally:
+        if arm is not None and state["armed"] is arm:
+            arm["expires_at"] = time.time() + arm["timeout_s"]
+            state["_timer"] = asyncio.get_running_loop().call_later(arm["timeout_s"], _expire, session, arm)
 
 
 def abandon(session, reason: str) -> None:
@@ -294,7 +299,11 @@ def status(session) -> dict:
            "consumed": bool(state["last"] and state["last"].get("consumed"))}
     if arm:
         out["files"] = arm["files"]
-        out["expires_in_s"] = round(arm["expires_at"] - time.time(), 1)
+        if arm["expires_at"]:
+            out["expires_in_s"] = round(arm["expires_at"] - time.time(), 1)
+        if (answer := state["_answers"].get(arm["page"])) and not answer.done():
+            out["warning"] = ("an iframe of this page, such as an ad, hasn't confirmed yet: a click in that one may "
+                              "still open the browser's own dialog. The rest of the page is ready")
     if state["last"]:
         out["last"] = state["last"]
     return out

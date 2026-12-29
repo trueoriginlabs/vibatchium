@@ -282,6 +282,8 @@ $VB --session work upload --status               # waits up to --wait (3s): {"co
 - **The arm belongs to the tab that was active when you armed it.** A chooser
   from any frame of that tab gets the files; one from another tab gets nothing
   and is counted as `foreign`. Switch tabs (`page switch`) *before* arming.
+- The answer has a `warning` if an iframe, such as an ad that hangs, hasn't confirmed yet: only a click in that
+  one can still open the browser's own dialog.
 - One arm fills one chooser. A second chooser from the same click finds no arm
   and is counted as `swallowed`. Several files into a single-file chooser is
   refused (`last.error`), not truncated.
