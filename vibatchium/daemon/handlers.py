@@ -3864,9 +3864,22 @@ def register_all(daemon) -> None:
     async def _wait_url(d, args):
         s = _need_session(d)
         pattern = args["pattern"]
-        timeout = int(args.get("timeout_ms", 30_000))
-        await s.page.wait_for_url(pattern, timeout=timeout)
-        return {"url": s.page.url}
+        page = s.page
+        limit = int(args.get("timeout_ms", 30_000)) / 1000 or 3600.0       # 0 is no limit
+        end = time.monotonic() + limit
+        since_input = s.input_watch(page)
+        async with contextlib.nullcontext(since_input) if since_input else RequestWatch(page) as watch:
+            await page.wait_for_url(pattern, timeout=limit * 1000, wait_until="commit")
+            # Not until everything has loaded: one picture that never comes would cost the whole limit.
+            left = max(0.5, end - time.monotonic())
+            try:
+                await bounded(page.wait_for_function("document.readyState !== 'loading'", timeout=left * 1000),
+                              "page", left + 0.5)
+            except (TimeoutError, PlaywrightTimeoutError) as exc:
+                raise TimeoutError(f"wait_url: the address is right, but the page wasn't read in within {limit:g}s"
+                                   ) from exc
+            settled = await wait_settled(page, watch=watch, cap_ms=int(min(5.0, max(0.5, end - time.monotonic())) * 1000))
+        return {"url": page.url, **({} if settled else {"still_rendering": True})}
 
     @daemon.handler("wait_load")
     async def _wait_load(d, args):

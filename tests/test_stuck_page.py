@@ -157,10 +157,10 @@ LIMIT = {"timeout_ms": 3000}
 COMMANDS = [("click", {"target": "#b"}), ("dblclick", {"target": "#b"}), ("fill", {"target": "#i", "text": "x"}),
             ("type", {"target": "#i", "text": "x"}), ("press", {"target": "#i", "keys": "a"}), ("check", {"target": "#b"}),
             ("hover", {"target": "#b"}), ("focus", {"target": "#b"}), ("wait_selector", {"selector": "#zz"}),
-            ("wait_fn", {"expr": "false"}), ("html", {}), ("extract", {})]
+            ("wait_fn", {"expr": "false"}), ("html", {}), ("extract", {}), ("wait_url", {"pattern": "**/once"})]
 # Their limit is always 30 s.
 SLOW = [("text", {}), ("map", {}), ("title", {}), ("candidates", {"target": "#b"}), ("eval", {"expr": "1"}),
-        ("scroll", {"dy": 9}), ("keys", {"keys": "a"}), ("mouse", {"action": "click", "x": 5, "y": 5})]
+        ("scroll", {"dy": 9}), ("keys", {"keys": "a"}), ("mouse", {"action": "click", "x": 5, "y": 5}), ("screenshot", {})]
 
 
 def _says_so(error, took, limit):

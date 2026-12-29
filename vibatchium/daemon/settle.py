@@ -207,7 +207,7 @@ class RequestWatch:
         cdp, self._cdp = self._cdp, None
         if cdp is not None:
             with contextlib.suppress(Exception):
-                await bounded(cdp.detach(), "request watch", 2)
+                await bounded(cdp.detach(), "request watch", 0.5)       # on a stuck page it ends later
 
     __aenter__ = start
 
