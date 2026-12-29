@@ -2505,11 +2505,13 @@ def wait_load(ctx, state, timeout_ms):
 @wait.command("fn")
 @click.argument("expr")
 @click.option("--timeout", "timeout_ms", default=30_000, type=int)
+@click.option("--in-page", is_flag=True,
+              help="Runs among the page's own scripts: it sees their variables, and the page can notice it.")
 @click.pass_context
-def wait_fn(ctx, expr, timeout_ms):
+def wait_fn(ctx, expr, timeout_ms, in_page):
     """Wait until a JS expression returns truthy. It sees the page, but not the variables of
     the page's own scripts."""
-    _emit(call("wait_fn", {"expr": expr, "timeout_ms": timeout_ms}), ctx.obj["json"])
+    _emit(call("wait_fn", {"expr": expr, "timeout_ms": timeout_ms, "in_page": in_page}), ctx.obj["json"])
 
 
 @cli.command()

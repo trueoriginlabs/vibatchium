@@ -3853,8 +3853,16 @@ def register_all(daemon) -> None:
         expr = args["expr"]
         timeout = int(args.get("timeout_ms", 30_000))
         # Playwright's own timeout normally fires first; it overruns on a stuck page.
-        await bounded(s.page.wait_for_function(expr, timeout=timeout),
-                      "wait_fn", timeout / 1000 + 2 if timeout > 0 else None)
+        in_page = bool(args.get("in_page", False))
+        try:
+            await bounded(s.page.wait_for_function(expr, timeout=timeout, isolated_context=not in_page),
+                          "wait_fn", timeout / 1000 + 2 if timeout > 0 else None)
+        except PlaywrightTimeoutError as exc:
+            if in_page:
+                raise
+            raise PlaywrightTimeoutError(
+                f"{exc}\nThe variables of the page's own scripts can't be seen like this. If the expression "
+                "needs them: `vb wait fn --in-page` (`in_page: true`)") from exc
         return {"satisfied": True}
 
     @daemon.handler("sleep")

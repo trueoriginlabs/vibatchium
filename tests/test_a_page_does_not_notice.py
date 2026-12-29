@@ -340,6 +340,18 @@ def test_two_matches_in_a_closed_component_are_an_error(own, monkeypatch, cmd):
     _run(own, monkeypatch, steps)
 
 
+def test_only_wait_fn_in_page_is_noticed(own, monkeypatch):
+    """The exception: `in_page` asks for the page's own world, and its text says so."""
+    async def steps(do, entry):
+        await _open(do, entry, "page")
+        await _ready(entry)
+        expr = {"expr": "document.body.innerText"}
+        assert not await _what_is_noticed(do, entry, "page", "wait_fn", expr)
+        noticed = await _what_is_noticed(do, entry, "page", "wait_fn", {**expr, "in_page": True})
+        assert noticed["page"]["innerText"] == 1, noticed
+    _run(own, monkeypatch, steps)
+
+
 def test_a_command_in_the_pages_own_world_is_caught(own, monkeypatch):
     """This test can fail: the same check with a `text` that reads where the page can see it."""
     async def steps(do, entry):

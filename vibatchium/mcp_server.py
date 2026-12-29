@@ -421,7 +421,9 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
     ("wait_fn", "Wait until a JS expression returns truthy. It sees the page, but not the variables of the page's own scripts.",
      {"type": "object",
       "properties": {"expr": _str("JS expression."),
-                     "timeout_ms": _int("Timeout in ms.", 30_000)},
+                     "timeout_ms": _int("Timeout in ms.", 30_000),
+                     "in_page": _bool("Runs among the page's own scripts: it sees their variables, "
+                                      "and the page can notice it.")},
       "required": ["expr"]},
      "wait_fn", None),
     ("pages", "List all open browser tabs.",

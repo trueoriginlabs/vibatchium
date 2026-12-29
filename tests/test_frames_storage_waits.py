@@ -1,6 +1,8 @@
 """Frames, storage round-trip, waits, network capture, multi-page."""
 
-from vibatchium.client import call
+import pytest
+
+from vibatchium.client import DaemonError, call
 
 
 def test_frames_list(local_server):
@@ -50,6 +52,19 @@ def test_wait_fn(local_server):
     call("go", {"url": f"{local_server}/simple.html"})
     res = call("wait_fn", {"expr": "document.title.length > 0"})
     assert res["satisfied"] is True
+
+
+@pytest.mark.parametrize("in_page", [False, True])
+def test_wait_fn_sees_one_of_the_two_worlds(local_server, in_page):
+    """Without `in_page` what `eval` left behind, with it what the page's own scripts did."""
+    call("go", {"url": f"{local_server}/simple.html"})
+    call("content", {"html": "<script>window.ofThePage = 1</script><p>words</p>"})
+    call("eval", {"expr": "window.ofEval = 1"})
+    seen, unseen = ("window.ofThePage", "window.ofEval") if in_page else ("window.ofEval", "window.ofThePage")
+    assert call("wait_fn", {"expr": seen, "in_page": in_page})["satisfied"]
+    with pytest.raises(DaemonError, match="Timeout 600ms exceeded") as failed:
+        call("wait_fn", {"expr": unseen, "in_page": in_page, "timeout_ms": 600})
+    assert ("--in-page" in str(failed.value)) is not in_page
 
 
 def test_network_capture(local_server):

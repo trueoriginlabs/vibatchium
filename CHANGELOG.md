@@ -12,7 +12,9 @@ longer ends all sessions, and a page whose iframe has crashed can be used as bef
 **What may change for your scripts**
 
 - `wait fn` no longer sees the variables of the page's own scripts, such as `window.appReady`, and runs into its
-  limit. It is where `eval` has always been. Wait for something on the page, or for its title or address.
+  limit. It is where `eval` has always been. Wait for something on the page, or for its title or address. Or use the
+  new option `--in-page` (`in_page: true` over MCP and in the SDK): then it runs among the page's own scripts. It
+  sees their variables, and the page can notice it.
 - `eval` is no longer a user's gesture, so Chrome blocks a window or a file dialog that it opens. Click instead.
 - Refs can have a prefix, `@f2e7`, also outside of iframes: from the second page of a tab on. A script that looks
   for `@e` and a number has to allow for it. `map` has the address of an iframe in a line of its own.

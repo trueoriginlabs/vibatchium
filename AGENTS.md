@@ -93,6 +93,8 @@ vb extract-fields --timeout-ms 10000 ...
 Use `eval` only for expressions you know return synchronously, and only after
 the page settled (`vb wait load` / `vb wait selector`). `eval` and `wait fn` see the page, but not
 the variables of its scripts, and Chrome blocks a window that `eval` opens: click instead.
+`wait fn --in-page` (`in_page: true`) runs among the page's own scripts: it sees their variables,
+and the page can notice it.
 
 ### `extract --mode links` returning 0 means shadow DOM, not a cap
 
