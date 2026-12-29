@@ -39,6 +39,12 @@ CHANGES.forms = [
         }`],
 ];
 
+// A daemon of 0.25 or older that goes on after an update has the old Python side of the driver,
+// which gives the time limit of a call in another place. Without a limit the first click on
+// something that isn't there would never end, and the session would be blocked.
+const MESSAGE = "const { id, guid, method: method2, params: params2, metadata } = message;";
+const LIMITS = [[MESSAGE, MESSAGE + " if (metadata) metadata.timeout ??= params2?.timeout;"]];
+
 // Only the driver needs these two settings. Chrome, and whatever it opens, gets back what
 // the user had. A worker thread loads this file again, finds nothing, and carries on.
 const given = process.env.VIBATCHIUM_DRIVER_GUARD;
@@ -60,6 +66,7 @@ if (given) {
         else for (const [before, after] of edits) content = content.replace(before, () => after);
       };
       for (const name in CHANGES) change(name, CHANGES[name]);
+      if (!isNew) change("limits", LIMITS);
       // A daemon of 0.25 or older that goes on after an update doesn't give the third setting. It uses
       // a proxy with a login only if the first line is "ok", and 0.24.0 only if there is no other one.
       if (!isNew) lines.length = 1;

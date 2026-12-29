@@ -282,6 +282,34 @@ def test_a_daemon_from_before_the_update_can_read_the_answer(tmp_path, bundle, a
     assert _report() == answer
 
 
+def test_calls_of_a_daemon_from_before_the_update_end_at_their_limit(monkeypatch):
+    """Its Python side gives the limit with the arguments of a call, where the driver doesn't look."""
+    env, send = transport.get_driver_env, transport.PipeTransport.send
+
+    def old_env():
+        given = env()
+        given["VIBATCHIUM_DRIVER_GUARD"] = json.dumps(json.loads(given["VIBATCHIUM_DRIVER_GUARD"])[:2])
+        return given
+
+    def old_send(self, message):
+        limit = message.get("metadata", {}).pop("timeout", None)
+        if limit is not None:
+            message["params"]["timeout"] = limit
+        send(self, message)
+
+    async def go():
+        async with async_playwright() as p:
+            b = await p.chromium.launch(channel="chrome", headless=True)
+            page = await b.new_page()
+            with pytest.raises(Exception, match="Timeout 500ms exceeded"):
+                await asyncio.wait_for(page.click("#never", timeout=500), 10)
+            await b.close()
+
+    monkeypatch.setattr(transport, "get_driver_env", old_env)
+    monkeypatch.setattr(transport.PipeTransport, "send", old_send)
+    asyncio.run(go())
+
+
 def test_no_daemon_starts_on_a_driver_that_gives_the_login_away(monkeypatch):
     """The Patchrights before 1.65 don't have this module."""
     monkeypatch.setattr(client, "daemon_is_running", lambda: False)
