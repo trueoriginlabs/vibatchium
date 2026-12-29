@@ -42,8 +42,7 @@ def explain_action_timeout(exc: BaseException) -> str | None:
     target = resolved.group(1)
     if _INERT_RE.search(text):
         return (prefix + f"{_short(target)} is in a part of the page that ignores all input for now, "
-                f"usually because a menu or dialog is open. Finish that first, or close it with `keys` "
-                f"Escape, then retry.")
+                f"usually because a menu or dialog is open somewhere else on it. Finish with that one, then retry.")
     blockers = _BLOCKER_RE.findall(text)
     if blockers and re.match(r"<(?:html|body)\b", blockers[-1]):
         return (prefix + "an open menu or dialog is making the rest of the page "

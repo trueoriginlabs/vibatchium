@@ -12,6 +12,7 @@ import pytest
 
 from vibatchium.daemon import browser, file_chooser
 
+from tests.local_site import WORDS, Site, Vb
 from tests.test_right_page_right_element import _in_a_daemon, site  # noqa: F401
 
 
@@ -60,3 +61,41 @@ def test_chrome_confirms_that_it_waits_for_a_file_dialog(tmp_path, caplog):
         await browser.close_session(s)
     asyncio.run(go())
     assert "not confirmed" not in caplog.text
+
+
+FIELDS = """<input id=i><select id=s><option value=0>0<option value=1>1</select><input type=checkbox id=c>
+<button id=b onclick="document.title = 'hit'">b</button>"""
+OPEN = "<script>const d = (document.querySelector('x-box')?.shadowRoot ?? document).querySelector('dialog'); d.showModal()</script>"
+DIALOGS = {      # whether a person can use it
+    "a dialog in an inert part": (True, f"<div inert><dialog>{FIELDS}</dialog></div>{OPEN}"),
+    "in a web component": (True, f"<div inert><x-box><template shadowrootmode=open><dialog>{FIELDS}</dialog></template></x-box></div>{OPEN}"),
+    "with a component in it": (True, f"<div inert><dialog><x-in><template shadowrootmode=open>{FIELDS}</template></x-in></dialog></div>{OPEN}"),
+    "a dialog that is inert itself": (False, f"<dialog inert>{FIELDS}</dialog>{OPEN}"),
+    "an inert part of a dialog": (False, f"<div inert><dialog><div inert>{FIELDS}</div></dialog></div>{OPEN}"),
+    "a dialog that isn't modal": (False, f"<div inert><dialog open>{FIELDS}</dialog></div>"),
+    "an inert part": (False, f"<div inert>{FIELDS}</div>"),
+}
+
+
+@pytest.fixture(scope="module")
+def dialogs():
+    own = Site({f"/{n}": f"<title>{n}</title>{WORDS}{html}" for n, (_, html) in enumerate(DIALOGS.values())})
+    vb = Vb(own)
+    yield vb
+    vb.close()
+    own.close()
+
+
+@pytest.mark.parametrize("what", DIALOGS)
+def test_an_open_dialog_can_be_used_where_a_person_can(dialogs, what):
+    vb, usable = dialogs, DIALOGS[what][0]
+    for cmd, args in (("fill", {"target": "#i", "text": "a"}), ("select", {"target": "#s", "value": "1"}),
+                      ("check", {"target": "#c"}), ("click", {"target": "#b"})):
+        if cmd == "select" and not usable:
+            continue        # it waits for 30 s
+        vb.go(f"/{list(DIALOGS).index(what)}")
+        if usable:
+            vb(cmd, **args, timeout_ms=3000)
+        else:
+            assert "ignores all input" in vb.error(cmd, **args, timeout_ms=1200)
+    assert (vb("title")["title"] == "hit") is usable

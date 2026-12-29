@@ -63,6 +63,11 @@ CHANGES.iframe = [[`
 CHANGES.refs = [["if (!ariaRef || ariaRef.role !== ariaNode.role ",
   "if (!ariaRef || !ariaRef.ref.startsWith(`${options.refPrefix || ``}e`) || ariaRef.role !== ariaNode.role "]];
 
+// An open modal dialog can be used, also if it sits in a part of the page with the attribute `inert`:
+// only its own attribute counts. The place is in a string, so its line breaks are written out.
+const INERT = String.raw`if (e.hasAttribute("inert"))\n      return true;\n`;
+CHANGES.inert = [[INERT, INERT + String.raw`    if (e.matches("dialog:modal"))\n      return false;\n`]];
+
 // A daemon of 0.25 or older that goes on after an update has the old Python side of the driver,
 // which gives the time limit of a call in another place. Without a limit the first click on
 // something that isn't there would never end, and the session would be blocked.

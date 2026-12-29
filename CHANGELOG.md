@@ -22,7 +22,7 @@ page whose iframe has crashed can be used as before.
   filled on its own pages. Cookies work as before. With a proxy it was already like that. Chrome does that by
   default.
 - `fill` and `select` wait while the target is in a part of the page with the attribute `inert`, and fail if it stays
-  like that. They used to go through. The error says why.
+  like that. They used to go through. The error says why. An open modal dialog in such a part can be used.
 - Sites are asked for `/favicon.ico`, as by any Chrome.
 
 ### feat: Patchright 1.66.1

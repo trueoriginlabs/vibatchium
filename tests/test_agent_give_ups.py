@@ -143,6 +143,7 @@ def test_error_reads_a_page_wide_block_as_an_open_menu():
 def test_error_says_that_a_part_of_the_page_ignores_input(action, line):
     reason = explain_action_timeout(_log(action, "    - locator resolved to <button>Pay</button>", line))
     assert "ignores all input" in reason and "dialog" in reason and "<button>Pay</button>" in reason
+    assert "Escape" not in reason       # it could close the dialog that the target is in
 
 
 def test_error_points_a_hidden_select_at_the_visible_control():
