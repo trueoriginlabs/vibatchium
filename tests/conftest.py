@@ -38,6 +38,20 @@ def _run_dir(name: str) -> str:
     return d
 
 
+# ── A HOME of its own, also before any vibatchium import: without it the tests open the user's
+# profiles in ~/.config/vibatchium, with their logins, and change which session is active.
+# Only the browsers that Playwright has downloaded and the key of the X server are the user's.
+_real_home = os.path.expanduser("~")
+os.environ["HOME"] = _run_dir("home")
+for _xdg in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
+    os.environ.pop(_xdg, None)
+for _dir in (".cache/ms-playwright", "Library/Caches/ms-playwright"):
+    if os.path.isdir(os.path.join(_real_home, _dir)):
+        os.makedirs(os.path.dirname(os.path.join(os.environ["HOME"], _dir)))
+        os.symlink(os.path.join(_real_home, _dir), os.path.join(os.environ["HOME"], _dir))
+if os.path.exists(os.path.join(_real_home, ".Xauthority")):
+    os.environ.setdefault("XAUTHORITY", os.path.join(_real_home, ".Xauthority"))
+
 _iso_rt = _run_dir("rt")
 _real_rt = os.environ.get("XDG_RUNTIME_DIR")
 if _real_rt and os.path.isdir(_real_rt):

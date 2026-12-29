@@ -14,8 +14,8 @@ pytest tests/                  # full suite (needs Chrome + Xvfb headless)
 ruff check vibatchium/ tests/
 ```
 
-Run the suite under an **isolated** `HOME` + `XDG_RUNTIME_DIR` if you have a
-real daemon running locally, so the test daemon can't disturb it.
+The suite makes a `HOME` and an `XDG_RUNTIME_DIR` of its own (`tests/conftest.py`), so it reaches
+neither your daemon nor your profiles.
 
 ## How a change goes in
 
