@@ -721,6 +721,7 @@ class Daemon:
                                 return {"id": req_id, "ok": False, "error": reason}
                 # Registry mutation — serialized by the registry's mutate_lock
                 # so concurrent session_new / start can't race on the dict.
+                # `start` gives it back while Chrome starts.
                 async with self.registry.mutate_lock:
                     result = await self._handlers[cmd](self, args)
             elif lock_class == "unlocked":
@@ -1563,6 +1564,8 @@ class Daemon:
         # Drop queued scans: their replies have nowhere to go. A scan already
         # running can't be interrupted and finishes on its own.
         self._scan_pool.shutdown(wait=False, cancel_futures=True)
+        with contextlib.suppress(Exception):
+            await self.registry.end_starts()
         with contextlib.suppress(Exception):
             await self.registry.close_all()
         # Remove only what this daemon created. A Daemon that never won the

@@ -210,7 +210,7 @@ def test_start_handler_raises_headed_no_display_before_launch(monkeypatch, tmp_p
 
     monkeypatch.delenv("DISPLAY", raising=False)              # display-less daemon
     fake_d = types.SimpleNamespace(
-        registry=types.SimpleNamespace(has=lambda n: False))  # not already running
+        registry=types.SimpleNamespace(has=lambda n: False, refuse_if_starting=lambda n: None))  # not already running
     tok = current_session_ctx.set("acct")
     try:
         with pytest.raises(handlers.HeadedNoDisplayError) as ei:
@@ -245,7 +245,7 @@ def test_start_handler_notes_headed_ignored_on_already_running(monkeypatch, tmp_
             session=types.SimpleNamespace(mode="launch", gpu=False,
                                           headless=session_headless),
             profile_dir=Path("/p/realprof"), ephemeral=False)  # name 'acct' != profile
-        fake_d = types.SimpleNamespace(registry=types.SimpleNamespace(
+        fake_d = types.SimpleNamespace(registry=types.SimpleNamespace(refuse_if_starting=lambda n: None,
             has=lambda n: True, get=lambda n: entry))
         tok = current_session_ctx.set("acct")
         try:

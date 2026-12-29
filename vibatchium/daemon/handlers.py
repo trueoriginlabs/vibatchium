@@ -1007,6 +1007,8 @@ def register_all(daemon) -> None:
         else:
             profile_dir = session_dir(name)
 
+        d.registry.refuse_if_starting(name)     # before anything is written to its profile
+
         # 'default' is never deletable, so never mark/report it ephemeral
         # (close() guards it anyway — this keeps the response honest).
         want_ephemeral = bool(args.get("ephemeral")) and name != DEFAULT_SESSION_NAME
@@ -1287,10 +1289,12 @@ def register_all(daemon) -> None:
         # closed via session_close and LEAK (only the `stop` verb could close them).
         # A name that ISN'T a live session is still validated, so a genuinely
         # malformed/unknown name still gets a clean error.
-        if not d.registry.has(name):
+        starts = d.registry.starting(name) is not None
+        if not d.registry.has(name) and not starts:
             name = validate_name(name, kind="session name")
         closed = await d.registry.close(name)
-        return {"closed": closed, "name": name}
+        return {"closed": closed, "name": name,
+                **({"note": "it was still starting: its browser ends in some seconds"} if starts else {})}
 
     @daemon.handler("session_close_all")
     async def _session_close_all(d, args):
@@ -2167,6 +2171,7 @@ def register_all(daemon) -> None:
             "source": _package_root(),
             "python": sys.executable,
             "running_sessions": d.registry.list_running(),
+            "starting": d.registry.starting(name) is not None,
             # 0.7.0 self-heal: how many times THIS session auto-recovered from a
             # Chrome renderer crash, and when (epoch seconds, None if never).
             "recovered": entry.recovered if entry else 0,
@@ -2687,28 +2692,32 @@ def register_all(daemon) -> None:
         """Start the current session if it isn't running (Wave 7.7.5), unless
         VIBATCHIUM_NO_AUTO_START is set."""
         name = current_session_ctx.get()
-        if (d.registry.get(name) is None
-                and os.environ.get("VIBATCHIUM_NO_AUTO_START", "0").lower()
-                    not in ("1", "true", "yes")):
-            log.info("auto-start session=%s (no existing session for `go`)", name)
+        while True:
+            if (note := d.registry.starting(name)) is not None:
+                closed = note.closed        # somebody wants it gone, and this came after that
+                await note.over.wait()
+                _caller.stop_if_gone("go")
+                if note.error is not None and not closed:
+                    raise RuntimeError(f"another command was starting session {name!r}, and that failed: {note.error}")
+                continue
+            if (d.registry.get(name) is not None
+                    or os.environ.get("VIBATCHIUM_NO_AUTO_START", "0").lower() in ("1", "true", "yes")):
+                break
             # 0.6.11: respect VIBATCHIUM_DEFAULT_HEADED instead of hardcoding
             # headless — `go` carries no posture, so resolve_headless({}) applies
             # the canonical precedence (defaults headless, honors the env opt-in).
             #
-            # 0.12.0 concurrency fix: `go` is a SESSION_AUTOSTART verb that the
-            # dispatcher runs WITHOUT the registry mutate_lock (server.py), and
-            # start()→registry.create() relies on that lock for create-atomicity
-            # (its `name in _entries` check is not atomic across the launch
-            # await). Take the lock here — exactly as the explore ephemeral lane
-            # does — so two concurrent `go`-first calls on the same session name
-            # can't both create() and collide on Chrome's user-data-dir
-            # SingletonLock. Double-checked under the lock: a racing caller may
-            # have started it while we awaited, so re-test before launching.
+            # The lock, so that of several `go` on a new session one starts it. `create` puts up
+            # its note before it gives the lock back, and the others wait for that above.
             async with d.registry.mutate_lock:
+                if d.registry.starting(name) is not None:
+                    continue
                 if d.registry.get(name) is None:
+                    log.info("auto-start session=%s (no existing session for `go`)", name)
                     await d._handlers["start"](d, {"headless": resolve_headless({})})
                     if for_check and (entry := d.registry.peek(name)) is not None:
                         entry.flags["started_by_check"] = True
+            break
         if not for_check:
             d.registry.used_by_a_job(name)
 

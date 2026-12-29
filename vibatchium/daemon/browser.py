@@ -21,6 +21,7 @@ from patchright.async_api import (
 from . import driver_guard as _driver_guard
 from . import file_chooser as _file_chooser
 from . import file_guard as _file_guard
+from . import starting as _starting
 from .noticed import Noticed, short
 from .settle import RequestWatch, bounded
 from .stuck import Pulse
@@ -104,7 +105,8 @@ _driver_guard.install()
 # Chrome's string would hand, say, a Chromium 148 a `Chrome/153` UA — a version
 # that contradicts its own client hints and JS feature surface.
 _HEADLESS_UA_CACHE: dict[str | None, str | None] = {}
-_HEADLESS_UA_LOCK = asyncio.Lock()
+_HEADLESS_UA_LOCKS: dict[str | None, asyncio.Lock] = {}     # a binary that hangs doesn't hold up others
+UA_PROBE_S = 60
 
 #: Per-session disk cache ceiling, MB. 0 = let Chrome size it itself: on
 #: Linux that is 1% of free disk up to 1.28 GB for the HTTP cache, plus up to
@@ -134,6 +136,9 @@ def disk_cache_mb() -> int:
         return DISK_CACHE_MB_DEFAULT
 
 
+_PROBE_FOR: contextvars.ContextVar[str] = contextvars.ContextVar("vibatchium_probe_for", default="")
+
+
 async def coherent_headless_ua(pw: Playwright,
                                executable_path: str | None = None) -> str | None:
     """Clean UA (HeadlessChrome→Chrome) for headless launches, or None if this
@@ -149,24 +154,28 @@ async def coherent_headless_ua(pw: Playwright,
     key = executable_path or None
     if key in _HEADLESS_UA_CACHE:
         return _HEADLESS_UA_CACHE[key]
-    async with _HEADLESS_UA_LOCK:
+    async with _HEADLESS_UA_LOCKS.setdefault(key, asyncio.Lock()):
         if key in _HEADLESS_UA_CACHE:  # filled while we waited on the lock
             return _HEADLESS_UA_CACHE[key]
         target = ({"executable_path": key} if key else {"channel": "chrome"})
-        try:
+        mark = _starting.PROBE_FOR + _PROBE_FOR.get()
+
+        async def ask():
             browser = await pw.chromium.launch(
-                **target, headless=True, args=["--disable-dev-shm-usage"],
+                **target, headless=True, args=["--disable-dev-shm-usage", mark],
             )
             try:
                 page = await browser.new_page()
-                # Generous: a failed probe launches with "HeadlessChrome" showing.
-                raw = await bounded(page.evaluate("navigator.userAgent"),
-                                    "user-agent probe", 60)
+                return await bounded(page.evaluate("navigator.userAgent"), "user-agent probe", UA_PROBE_S)
             finally:
                 await browser.close()
+        try:
+            # Generous: a failed probe launches with "HeadlessChrome" showing.
+            raw = await bounded(ask(), "user-agent probe", UA_PROBE_S)
         except Exception as e:  # noqa: BLE001 — never let a probe failure block a launch
             log.warning("headless UA probe failed (%s) — launching without UA "
                         "override; will retry on next headless launch", e)
+            _starting.end_launched(pw, mark)
             return None  # leave it uncached so the next launch retries
         if "HeadlessChrome" in raw:
             clean = raw.replace("HeadlessChrome", "Chrome")
@@ -703,6 +712,7 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     # already reports `Chrome`, so this is headless-only.
     clean_ua = None
     if headless:
+        _PROBE_FOR.set(str(profile_dir))
         clean_ua = (await coherent_headless_ua(pw, executable_path)
                     if executable_path else await coherent_headless_ua(pw))
         if clean_ua:

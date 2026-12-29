@@ -262,6 +262,9 @@ class SessionRegistryStub:
     _warm_tasks: dict = {}
     _warm_sessions: dict = {}
 
+    def refuse_if_starting(self, name):
+        pass
+
 
 # ─── the ephemeral close path deletes the twin too ───────────────────────
 #

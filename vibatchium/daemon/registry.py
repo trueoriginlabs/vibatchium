@@ -43,6 +43,7 @@ from patchright.async_api import Playwright, async_playwright
 
 from . import driver_guard as _driver_guard
 from . import lease as _lease
+from . import starting as _starting
 from ..proxy import site_of
 from .browser import BrowserSession, arm_downloads, attach_session
 from .paths import (
@@ -53,6 +54,7 @@ from .paths import (
     secure_write,
     session_dir,
 )
+from .settle import bounded
 
 log = logging.getLogger("vibatchium.registry")
 
@@ -529,12 +531,19 @@ class SessionRegistry:
     on DIFFERENT sessions don't block each other — `vb --session A click @e1`
     and `vb --session B fill @e2 hello` run truly in parallel.
 
-    The `mutate_lock` only serializes session create/close/delete events.
+    The `mutate_lock` only serializes session create/close/delete events. While a Chrome starts it
+    is free (starting.py).
     """
 
     def __init__(self) -> None:
         self._entries: dict[str, SessionEntry] = {}
-        self.mutate_lock = asyncio.Lock()
+        self.mutate_lock = _starting.OwnedLock()
+        # The sessions whose Chrome isn't there yet, in the order in which they came. The lock is
+        # free meanwhile. Each has its name, its profile and its place in the limits.
+        self._starting: dict[str, _starting.Starting] = {}
+        self._ending = False
+        # Launches that nobody waits for, until they are cleared away, and their profiles.
+        self._leftovers: dict[asyncio.Task, Path] = {}
         # Wave 5: one Playwright driver subprocess shared across all sessions.
         # Spawned lazily on the first create/attach OR eagerly at daemon init
         # if VIBATCHIUM_WARM in {eager,both}. Per-session driver subprocess would
@@ -546,6 +555,7 @@ class SessionRegistry:
         # in the background. start() pops from here if the warm session matches.
         self._warm_sessions: dict[str, BrowserSession] = {}
         self._warm_tasks: dict[str, asyncio.Task] = {}
+        self._warm_notes: dict[str, _starting.Starting] = {}
         # 0.7.0 ephemeral lane: monotonic counter for minting unique transient
         # session names (`_ex-<pid>-<seq>`). Single-process daemon → a plain
         # increment is race-free.
@@ -580,7 +590,8 @@ class SessionRegistry:
         an orphaned driver process is a far smaller problem than a daemon that
         cannot be shut down.
         """
-        if self._pw is not None and not self._entries and not self._warm_sessions:
+        if (self._pw is not None and not self._entries and not self._warm_sessions and not self._starting
+                and not self._leftovers):
             try:
                 await asyncio.wait_for(self._pw.stop(), timeout=10)
             except TimeoutError:
@@ -601,7 +612,7 @@ class SessionRegistry:
         # otherwise look idle and get reaped mid-launch. Never report idle then.
         if self.mutate_lock.locked():
             return False
-        if self._entries or self._warm_sessions:
+        if self._entries or self._warm_sessions or self._starting:
             return False
         return not any(not t.done() for t in self._warm_tasks.values())
 
@@ -631,7 +642,7 @@ class SessionRegistry:
             return  # already warm
         if name in self._warm_tasks and not self._warm_tasks[name].done():
             return  # already in-flight
-        if name in self._entries:
+        if name in self._entries or name in self._starting:
             return  # already running for real
         # Wave 7 fix: warm pre-spawns must count toward VIBATCHIUM_MAX_SESSIONS
         # (each one is a real Chrome holding ~200-400 MB). The cap is enforced
@@ -652,6 +663,8 @@ class SessionRegistry:
                       name)
             return
 
+        note = self._warm_notes[name] = _starting.Starting(name, False, profile_dir)
+
         async def _do_prewarm():
             try:
                 pw = await self._ensure_pw()
@@ -662,10 +675,11 @@ class SessionRegistry:
                 binary, _src = resolve_browser_binary(profile_dir, name=name)
                 bin_kw = {"executable_path": binary} if binary else {}
                 _keep_logins(profile_dir)
-                sess = await _backends.launch("patchright", profile_dir,
-                                              headless=headless, pw=pw, **bin_kw)
+                sess = await _starting.launch(
+                    _backends.launch("patchright", profile_dir, headless=headless, pw=pw, **bin_kw),
+                    note, pw, _backends.close)
                 # Only stash if still unclaimed (might race with real create)
-                if name not in self._entries and name not in self._warm_sessions:
+                if name not in self._entries and name not in self._warm_sessions and not note.closed:
                     self._warm_sessions[name] = sess
                     log.info("pre-warmed session name=%s profile=%s", name, profile_dir)
                 else:
@@ -674,6 +688,10 @@ class SessionRegistry:
                     await _b.close(sess)
             except Exception as exc:  # noqa: BLE001
                 log.debug("prewarm %s failed: %s", name, exc)
+                if note.leftover is not None:       # until then the profile isn't free
+                    await asyncio.wait({note.leftover})
+            finally:
+                self._warm_notes.pop(name, None)
 
         self._warm_tasks[name] = asyncio.create_task(_do_prewarm())
 
@@ -684,12 +702,10 @@ class SessionRegistry:
         cancelled = False
         task = self._warm_tasks.pop(name, None)
         if task is not None and not task.done():
-            # Let the launch finish and close that Chrome below. Cancelling it halfway
-            # leaves a Chrome that nobody knows, with the profile open.
-            await asyncio.wait({task}, timeout=15)
-            if not task.done():
-                task.cancel()
-                await asyncio.wait({task}, timeout=5)
+            # Let the launch finish and close that Chrome, or end it if it takes long. Cancelling it
+            # halfway leaves a Chrome that nobody knows, with the profile open.
+            self._warm_notes[name].close(grace_s=5)
+            await asyncio.wait({task}, timeout=20)
             cancelled = True
         sess = self._warm_sessions.pop(name, None)
         if sess is not None:
@@ -724,17 +740,25 @@ class SessionRegistry:
     def has(self, name: str) -> bool:
         return name in self._entries
 
+    def starting(self, name: str) -> _starting.Starting | None:
+        return self._starting.get(name)
+
+    def refuse_if_starting(self, name: str) -> None:
+        if name in self._starting:
+            raise RuntimeError(f"session {name!r} is just starting, for another command. Wait for that, or close it: "
+                               f"`vb session close {shlex.quote(name)}`")
+
     def list_running(self) -> list[str]:
         return sorted(self._entries.keys())
 
     # ─── 0.7.0 cap relief: two-budget accounting ─────────────────────────
     def count_persistent(self) -> int:
-        """Running sessions that count against VIBATCHIUM_MAX_SESSIONS."""
-        return sum(1 for e in self._entries.values() if not e.ephemeral)
+        """Sessions that count against VIBATCHIUM_MAX_SESSIONS: running, or just starting."""
+        return sum(1 for e in (*self._entries.values(), *self._starting.values()) if not e.ephemeral)
 
     def count_ephemeral(self) -> int:
-        """Running off-budget one-shot sessions (count against MAX_EPHEMERAL)."""
-        return sum(1 for e in self._entries.values() if e.ephemeral)
+        """Off-budget one-shot sessions, running or just starting (count against MAX_EPHEMERAL)."""
+        return sum(1 for e in (*self._entries.values(), *self._starting.values()) if e.ephemeral)
 
     def budgets(self) -> dict:
         """Both budgets + current usage — surfaced in status / session_list."""
@@ -771,11 +795,11 @@ class SessionRegistry:
                 self._explore_locks.pop(name, None)
 
     def warming_names(self) -> set[str]:
-        """Names with a parked or in-flight pre-warm Chrome. These are NOT in
-        `_entries` yet hold a live OS lock on their profile dir, so housekeeping
+        """Names with a parked or in-flight pre-warm Chrome, or one that is just starting. These are
+        NOT in `_entries` yet hold a live OS lock on their profile dir, so housekeeping
         (lock removal / profile pruning) must treat them as 'in use' alongside
         `list_running()`."""
-        names = set(self._warm_sessions.keys())
+        names = set(self._warm_sessions) | set(self._starting)
         names |= {n for n, t in self._warm_tasks.items() if not t.done()}
         return names
 
@@ -787,7 +811,7 @@ class SessionRegistry:
         """
         running = set(self._entries.keys())
         on_disk = set(list_session_names())
-        names = sorted(running | on_disk)
+        names = sorted(running | on_disk | set(self._starting))
         out = []
         for name in names:
             entry = self._entries.get(name)
@@ -796,6 +820,8 @@ class SessionRegistry:
                 "running": entry is not None,
                 "profile_dir": str(session_dir(name)) if name in on_disk else None,
             }
+            if name in self._starting:
+                row["starting"] = True
             if name in on_disk:
                 # Epoch of last on-disk activity — lets `session prune
                 # --older-than` skip recently-used profiles. None if unreadable.
@@ -830,7 +856,8 @@ class SessionRegistry:
         backend: str = "patchright",
         ephemeral: bool = False,
     ) -> SessionEntry:
-        """Launch Chrome for a new session.
+        """Launch Chrome for a new session. `mutate_lock` is taken for it, if the caller doesn't hold
+        it, and is free while Chrome starts.
 
         Args:
           name: session identifier (also used as profile dir basename when
@@ -853,8 +880,66 @@ class SessionRegistry:
 
         Raises:
           SessionLimitError if VIBATCHIUM_MAX_SESSIONS would be exceeded.
-          RuntimeError if a session with this name is already running.
+          RuntimeError if a session with this name is already running or starting, or if it was
+          closed while it started.
         """
+        async with self.mutate_lock.held():
+            pdir = profile_dir if profile_dir is not None else session_dir(name)
+            self._check_free(name, pdir, ephemeral)
+            note = self._starting[name] = _starting.Starting(name, ephemeral, pdir)
+            entry = None
+            try:
+                async with self.mutate_lock.given_back():
+                    await note.wait_for_a_place(self._starting)
+                    entry = await self._start(note, headless=headless, backend=backend)
+                note.stop_if_closed()
+                self._entries[name] = entry
+            except BaseException as exc:
+                note.error = str(exc) or type(exc).__name__
+                if entry is not None:
+                    note.leftover = asyncio.ensure_future(self._shut(name, entry))
+                raise
+            finally:
+                if note.leftover is None:
+                    self._over(note)
+                else:
+                    self._keep_leftover(note)
+                    note.leftover.add_done_callback(lambda _: self._over(note))
+        log.info("session created name=%s profile=%s mode=%s backend=%s",
+                 name, pdir, entry.session.mode, backend)
+        return entry
+
+    def _keep_leftover(self, note: _starting.Starting) -> None:
+        self._leftovers[note.leftover] = note.profile_dir
+        note.leftover.add_done_callback(lambda task: self._leftovers.pop(task, None))
+
+    def _over(self, note: _starting.Starting) -> None:
+        """The session is there, or nothing is left of it."""
+        if note.leftover is not None and note.ephemeral and (note.profile_dir / _THROWAWAY).exists():
+            # Whoever started it couldn't delete the profile: a Chrome was still writing to it.
+            with contextlib.suppress(OSError):
+                if _within_profiles_dir(note.profile_dir):
+                    _remove_profile(note.profile_dir)
+                    drop_cache_mirror(note.profile_dir)
+        self._starting.pop(note.name, None)
+        note.over.set()
+
+    async def end_starts(self) -> None:
+        """The daemon ends: no Chrome that is just starting may stay behind, and none starts any more."""
+        self._ending = True
+        for note in list(self._starting.values()):
+            note.close(grace_s=3)
+        waits = [asyncio.ensure_future(note.over.wait()) for note in self._starting.values()]
+        if waits or self._leftovers:
+            await asyncio.wait({*waits, *self._leftovers}, timeout=20)
+
+    def _check_free(self, name: str, pdir: Path, ephemeral: bool) -> None:
+        """Raise if there can't be another session of this name, on this profile, or at all."""
+        if self._ending:
+            raise RuntimeError("vb's daemon is shutting down")
+        self.refuse_if_starting(name)
+        if other := next((n for n in self._starting.values() if n.profile_dir.resolve() == pdir.resolve()), None):
+            self.refuse_if_starting(other.name)
         if name in self._entries:
             raise RuntimeError(
                 f"session {name!r} already running — "
@@ -892,7 +977,10 @@ class SessionRegistry:
                     f"`session_close` (`vb session close <name>`), raise the cap, or run one-shot "
                     f"work via `vb explore` (off-budget ephemeral lane)."
                 )
-        pdir = profile_dir if profile_dir is not None else session_dir(name)
+
+    async def _start(self, note: _starting.Starting, *, headless: bool, backend: str) -> SessionEntry:
+        """The part of `create` that takes long. Without `mutate_lock`: the note keeps others away."""
+        name, pdir, ephemeral = note.name, note.profile_dir, note.ephemeral
         pdir.mkdir(parents=True, exist_ok=True)
         _claim_profile(pdir, ephemeral=ephemeral)
         from . import backends as _backends
@@ -928,11 +1016,11 @@ class SessionRegistry:
         # first — both that task and a fresh launch would race for the
         # OS-level user-data-dir lock.
         task = self._warm_tasks.pop(name, None)
-        if task is not None and not task.done():
-            try:
-                await task
-            except Exception:  # noqa: BLE001
-                pass
+        while task is not None and not task.done():     # it has a limit of its own
+            if note.closed:
+                self._warm_notes[name].close()
+            await asyncio.wait({task}, timeout=0.25)
+        note.stop_if_closed()
         warm = self._warm_sessions.pop(name, None)
         if (warm is not None and backend == "patchright"
                 and warm.profile_dir == pdir and warm.headless == headless
@@ -946,10 +1034,8 @@ class SessionRegistry:
         else:
             if warm is not None:
                 # Pre-warm doesn't match request — close it to free RAM
-                try:
-                    await _backends.close(warm)
-                except Exception:  # noqa: BLE001
-                    pass
+                with contextlib.suppress(Exception):
+                    await bounded(_backends.close(warm), "closing the browser", 15)
             # 0.12.0: memory admission floor — gate a genuinely ADDITIVE cold
             # launch only (warm is None). A mismatched warm closed just above is
             # swapped for a fresh Chrome ⇒ net RAM-neutral, so don't refuse it on
@@ -982,9 +1068,6 @@ class SessionRegistry:
         # Stash backend choice on the entry so observability tools and the
         # status handler can report which stealth stack is in use per session.
         entry.flags["backend"] = backend
-        self._entries[entry.name] = entry
-        log.info("session created name=%s profile=%s mode=%s backend=%s",
-                 name, pdir, sess.mode, backend)
         return entry
 
     def _load_session_overrides(self, name: str, profile_dir: Path):
@@ -1093,13 +1176,23 @@ class SessionRegistry:
         extra = {"persona": persona_cfg} if persona_cfg else {}
         bin_kw.update(extra)
 
+        note = self._starting.get(name) or _starting.Starting(name, False, profile_dir)     # that is a relaunch
+
         async def _do_launch():
+            # A relaunch that took too long is still being cleared away, and that would end this one too.
+            if before := [t for t, p in self._leftovers.items() if p == profile_dir]:
+                await asyncio.wait(before, timeout=25)
+            note.stop_if_closed()
             _keep_logins(profile_dir)
-            return await _backends.launch(
-                backend, profile_dir, headless=headless, pw=pw, proxy=proxy_cfg,
-                timezone_id=(geo_cfg or {}).get("timezone_id"), gpu=bool(gpu_on),
-                gpu_node=gpu_node,
-                device_scale_factor=(display_cfg or {}).get("scale"), **bin_kw)
+            try:
+                return await _starting.launch(_backends.launch(
+                    backend, profile_dir, headless=headless, pw=pw, proxy=proxy_cfg,
+                    timezone_id=(geo_cfg or {}).get("timezone_id"), gpu=bool(gpu_on),
+                    gpu_node=gpu_node,
+                    device_scale_factor=(display_cfg or {}).get("scale"), **bin_kw), note, pw, _backends.close)
+            finally:
+                if note.leftover is not None:
+                    self._keep_leftover(note)
 
         try:
             return await _do_launch()
@@ -1118,6 +1211,7 @@ class SessionRegistry:
                     raise RuntimeError("Google Chrome is not installed. Run `vb install` "
                                        "in a terminal.") from exc
                 raise
+            note.began = time.monotonic()       # the installation can take minutes
             return await _do_launch()
 
     async def relaunch(self, name: str) -> SessionEntry:
@@ -1216,6 +1310,7 @@ class SessionRegistry:
         `--user-data-dir`. We don't try to sync — `attach` is for manual-login
         flows where the user already controls the profile location.
         """
+        self.refuse_if_starting(name)
         if name in self._entries:
             raise RuntimeError(f"session {name!r} already attached")
         cap = get_max_sessions()
@@ -1289,7 +1384,16 @@ class SessionRegistry:
         """
         entry = self._entries.pop(name, None)
         if entry is None:
-            return False
+            if (note := self._starting.get(name)) is None:
+                return False
+            log.info("session %s closed while its browser is starting", name)
+            note.close()        # whoever starts it sees to the rest
+            return True
+        await self._shut(name, entry)
+        return True
+
+    async def _shut(self, name: str, entry: SessionEntry) -> None:
+        """End the browser of a session that isn't registered any more."""
         profile_dir = entry.profile_dir
         # 0.16.0: thaw a frozen session before teardown — SIGKILL works on a
         # stopped process, but Chrome's graceful shutdown IPC would stall
@@ -1340,7 +1444,7 @@ class SessionRegistry:
                 # managed profile", never "rmtree an arbitrary directory".
                 log.warning("ephemeral session %s: profile %s is outside "
                             "PROFILES_DIR — not deleting", name, profile_dir)
-                return True
+                return
             # Cancel any in-flight/parked prewarm BEFORE deleting so it can't
             # race us and re-create the dir (delete_profile_dir awaits the same
             # cancel for the same reason).
@@ -1359,7 +1463,7 @@ class SessionRegistry:
             # where the profile churn is. Unconditional: the twin outlives a
             # failed rmtree above, and _within_profiles_dir already gated us.
             drop_cache_mirror(profile_dir)
-            return True
+            return
         # Wave 7.7.3 warm recycle
         recycle = os.environ.get("VIBATCHIUM_WARM_RECYCLE", "0").lower() in (
             "1", "true", "yes", "on"
@@ -1377,7 +1481,6 @@ class SessionRegistry:
             except Exception as exc:  # noqa: BLE001
                 log.warning("warm-recycle schedule failed for %s: %s",
                              name, exc)
-        return True
 
     async def close_all(self) -> int:
         """Stop every running session. Returns the count closed.
@@ -1385,7 +1488,7 @@ class SessionRegistry:
         Also discards any pre-warmed sessions and tears down the shared
         Playwright driver when nothing is left.
         """
-        names = list(self._entries.keys())
+        names = [*self._entries, *(n.name for n in self._starting.values() if not n.closed)]
         n = 0
         for name in names:
             if await self.close(name):
@@ -1404,6 +1507,7 @@ class SessionRegistry:
         don't leak a Chrome whose profile dir was just removed."""
         if name == DEFAULT_SESSION_NAME:
             raise ValueError("cannot delete the 'default' profile")
+        self.refuse_if_starting(name)
         if name in self._entries:
             raise RuntimeError(
                 f"session {name!r} is running — close it first"

@@ -1,0 +1,359 @@
+"""A Chrome that hangs while it starts blocks only itself. With a browser that only sleeps, and one
+that is slow. Real Chrome beside them, and a private daemon."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from vibatchium.client import DaemonError
+from vibatchium.sdk import IsolatedDaemon
+
+from .local_site import WORDS, Site
+
+pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="looks into /proc")
+CHROME = "google-chrome"
+
+
+class Rig:
+    """`rig(cmd, session, **args)`. The browsers `hangs` and `slow` note each of their starts."""
+
+    def __init__(self, tmp_path, site, **env) -> None:
+        self.site, self.log = site, tmp_path / "starts"
+        self.log.touch()
+        self.hangs = self._browser(tmp_path / "hangs", "sleep 7777 & wait")
+        self.slow = self._browser(tmp_path / "slow", f'sleep 4; echo "up $(date +%s.%N) $*" >> {self.log}; exec {CHROME} "$@"')
+        self.daemon = IsolatedDaemon(extra_env={"VIBATCHIUM_PLUGINS": "0", **env}, warm="VIBATCHIUM_WARM" in env).start()
+        self.pool = ThreadPoolExecutor(8)
+
+    def _browser(self, path, does):
+        path.write_text(f'#!/bin/bash\necho "start $(date +%s.%N) $*" >> {self.log}\n{does}\n')
+        path.chmod(0o755)
+        return str(path)
+
+    def __call__(self, cmd, session="default", **args):
+        return self.daemon.call(cmd, args, session=session, timeout=150)
+
+    def later(self, cmd, session="default", **args):
+        """The answer, or the text of the error, and how long it took."""
+        def run():
+            began = time.monotonic()
+            try:
+                out = self(cmd, session, **args)
+            except DaemonError as exc:
+                out = str(exc)
+            return out, time.monotonic() - began
+        return self.pool.submit(run)
+
+    def pin(self, session, binary):
+        folder = self.daemon.home / ".config/vibatchium/profiles" / session
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "browser.json").write_text(json.dumps({"path": binary}))
+
+    def starts(self, kind="start"):
+        return [line for line in self.log.read_text().splitlines() if line.startswith(kind)]
+
+    def launches(self, name, kind="start"):
+        """Those of this session, without the one that is only asked for its user agent."""
+        return [line for line in self.starts(kind) if f"--user-data-dir={self.daemon.home}/.config/vibatchium/profiles/{name}" in line]
+
+    def wait_for_a_start(self, n=1):
+        end = time.monotonic() + 20
+        while len(self.starts()) < n:
+            assert time.monotonic() < end
+            time.sleep(0.05)
+
+    def sleepers(self):
+        """What is left of browsers that hang."""
+        out = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            with contextlib.suppress(OSError):
+                args = open(f"/proc/{pid}/cmdline").read()
+                if self.hangs in args or "7777" in args and self._ours(pid):
+                    out.append(int(pid))
+        return out
+
+    def _ours(self, pid):
+        with contextlib.suppress(OSError):
+            return f"HOME={self.daemon.home}" in open(f"/proc/{pid}/environ").read()
+
+    def none_left(self, within_s):
+        end = time.monotonic() + within_s
+        while (left := self.sleepers()) and time.monotonic() < end:
+            time.sleep(0.2)
+        return not left
+
+    def session(self, name):
+        return next((s for s in self("session_list")["sessions"] if s["name"] == name), {})
+
+    def close(self):
+        self.daemon.stop()
+        self.pool.shutdown(wait=False)
+        for pid in self.sleepers():
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+
+
+@pytest.fixture(scope="module")
+def site():
+    site = Site({"/one": f"<title>one</title>{WORDS}"})
+    yield site
+    site.close()
+
+
+@pytest.fixture
+def rig(tmp_path, site, request):
+    rig = Rig(tmp_path, site, **getattr(request, "param", {}))
+    yield rig
+    rig.close()
+
+
+def _quick(rig, limit, cmd, session="default", **args):
+    began = time.monotonic()
+    out = rig(cmd, session, **args)
+    assert time.monotonic() - began < limit, (cmd, time.monotonic() - began)
+    return out
+
+
+def test_the_other_sessions_go_on(rig):
+    rig("start", "works", headless=True)
+    hanging = rig.later("start", "stuck", headless=True, browser_binary=rig.hangs)
+    rig.wait_for_a_start()
+    assert rig.session("stuck")["starting"] is True and "starting" not in rig.session("works")
+    _quick(rig, 1, "session_list")
+    assert _quick(rig, 20, "go", "other", url=rig.site.url + "/one")["title"] == "one"
+    assert "words" in _quick(rig, 20, "explore", url=rig.site.url + "/one")["text"]
+    _quick(rig, 5, "session_close", "works", name="works")
+    assert not hanging.done()
+    # Closing it is answered at once, and nothing is left of it.
+    out = _quick(rig, 1, "session_close", name="stuck")
+    assert out["closed"] is True
+    error, _ = hanging.result(30)
+    assert "'stuck' was closed while its browser was starting" in error
+    assert rig.none_left(5) and "starting" not in rig.session("stuck")
+
+
+def test_the_limit(rig):
+    hanging = rig.later("start", "stuck", headless=True, browser_binary=rig.hangs)
+    error, took = hanging.result(130)
+    assert "didn't start within" in error and 80 < took < 100, (error, took)
+    assert rig.none_left(5)
+    # And its name and profile are free again.
+    time.sleep(1.5)
+    rig.pin("stuck", rig.slow)
+    assert rig("start", "stuck", headless=True)["started"] is True
+
+
+def test_the_next_ones_wait_for_the_first_and_use_its_browser(rig):
+    rig.pin("shared", rig.slow)
+    goes = [rig.later("go", "shared", url=rig.site.url + "/one") for _ in range(4)]
+    for go in goes:
+        out, _ = go.result(60)
+        assert out["title"] == "one", out
+    assert len(rig.launches("shared")) == 1
+
+
+def test_when_the_first_fails_the_next_say_so(rig):
+    rig.pin("stuck", rig.hangs)
+    goes = [rig.later("go", "stuck", url=rig.site.url + "/one") for _ in range(2)]
+    rig.wait_for_a_start()
+    time.sleep(0.5)
+    rig("session_close", name="stuck")
+    for go in goes:
+        error, _ = go.result(40)
+        assert "was closed while its browser was starting" in error
+
+
+def test_a_start_and_a_delete_of_one_that_is_starting_are_errors(rig):
+    first = rig.later("start", "slow", headless=True, browser_binary=rig.slow)
+    rig.wait_for_a_start()
+    for cmd, args in (("start", {"headless": True}), ("session_delete", {"name": "slow"}),
+                      ("attach", {"cdp_url": "http://127.0.0.1:9"})):
+        error, took = rig.later(cmd, "slow", **args).result(10)
+        assert "is just starting" in error and took < 2, (cmd, error)
+    # Nor may another session have its profile.
+    error, took = rig.later("start", "other", headless=True, profile="slow").result(10)
+    assert "is just starting" in error and took < 2, error
+    assert first.result(60)[0]["started"] is True
+
+
+def test_a_session_closed_while_a_slow_browser_starts(rig):
+    slow = rig.later("start", "slow", headless=True, browser_binary=rig.slow)
+    rig.wait_for_a_start()
+    rig("session_close", name="slow")
+    # A `go` that comes after that wants a new one.
+    out, _ = rig.later("go", "slow", url=rig.site.url + "/one").result(60)
+    assert out["title"] == "one"
+    assert "was closed while" in slow.result(5)[0]
+    assert rig("status", "slow")["running_sessions"] == ["slow"]
+
+
+def test_close_all(rig):
+    rig("start", "works", headless=True)
+    hanging = [rig.later("start", f"stuck{n}", headless=True, browser_binary=rig.hangs) for n in range(2)]
+    rig.wait_for_a_start()
+    time.sleep(0.5)
+    assert _quick(rig, 5, "session_close_all")["closed"] == 3
+    for h in hanging:
+        assert "was closed while" in h.result(30)[0]
+    assert rig.none_left(5)
+    assert _quick(rig, 20, "go", "new", url=rig.site.url + "/one")["title"] == "one"
+
+
+def test_the_daemon_ends_meanwhile(rig):
+    hanging = rig.later("start", "stuck", headless=True, browser_binary=rig.hangs)
+    slow = rig.later("start", "slow", headless=True, browser_binary=rig.slow)
+    rig.wait_for_a_start(2)
+    rig("shutdown")
+    for start in (hanging, slow):
+        error, took = start.result(40)
+        assert "was closed while" in error, error
+    rig.daemon._proc.wait(30)
+    assert rig.none_left(3)
+    left = subprocess.run(["pgrep", "-f", f"user-data-dir={rig.daemon.home}"], capture_output=True, text=True).stdout
+    assert not left
+
+
+def test_the_caller_goes_away(rig):
+    from .local_site import Vb
+    line = Vb.request(rig, "start", headless=True, browser_binary=rig.slow, _session="slow")
+    rig.wait_for_a_start()
+    line.close()
+    # The session comes all the same, as it always did, and the retry uses it.
+    out, _ = rig.later("go", "slow", url=rig.site.url + "/one").result(60)
+    assert out["title"] == "one" and len(rig.launches("slow")) == 1
+
+
+def test_two_at_a_time(rig):
+    for n in range(4):
+        rig.later("start", f"s{n}", headless=True, browser_binary=rig.slow)
+    end = time.monotonic() + 90
+    while len(rig("status")["running_sessions"]) < 4:
+        assert time.monotonic() < end
+        time.sleep(0.2)
+    begun = [float(line.split()[1]) for line in rig.launches("s")]
+    up = [float(line.split()[1]) for line in rig.launches("s", "up")]
+    assert len(begun) == 4
+    assert all(sum(b <= t for b in begun) - sum(u <= t for u in up) <= 2 for t in begun), (begun, up)
+
+
+@pytest.mark.parametrize("rig", [{"VIBATCHIUM_MAX_SESSIONS": "1", "VIBATCHIUM_MAX_EPHEMERAL": "1"}], indirect=True)
+def test_those_that_start_count(rig):
+    slow = rig.later("start", "slow", headless=True, browser_binary=rig.slow)
+    rig.wait_for_a_start()
+    error, took = rig.later("start", "more", headless=True).result(10)
+    assert "VIBATCHIUM_MAX_SESSIONS=1" in error and took < 2, error
+    assert rig("session_list")["budgets"]["persistent"]["used"] == 1
+    assert slow.result(60)[0]["started"] is True
+
+
+@pytest.mark.parametrize("rig", [{"VIBATCHIUM_WARM": "both"}], indirect=True)
+def test_a_browser_that_is_started_in_advance_and_hangs(rig):
+    rig.pin("stuck", rig.hangs)
+    rig("session_new", name="stuck")
+    rig.wait_for_a_start()
+    _quick(rig, 1, "session_list")
+    _quick(rig, 20, "session_delete", name="stuck")
+    assert rig.none_left(3)
+
+
+# ─── without a browser ──────────────────────────────────────────────────
+
+
+def test_the_lock_is_taken_again_whatever_happens():
+    from vibatchium.daemon import starting
+
+    async def run():
+        lock, order = starting.OwnedLock(), []
+
+        async def starts():
+            async with lock:
+                async with lock.given_back():
+                    assert not lock.mine()
+                    await asyncio.sleep(0.05)
+                order.append("never")
+
+        async def other():
+            await asyncio.sleep(0.01)
+            async with lock:
+                await asyncio.sleep(0.1)
+                assert lock.mine()      # nobody released it under us
+                order.append("other")
+        first, second = asyncio.ensure_future(starts()), asyncio.ensure_future(other())
+        await asyncio.sleep(0.07)       # it waits for the lock now
+        first.cancel()
+        await asyncio.sleep(0.01)
+        first.cancel()
+        await asyncio.wait({first, second})
+        assert first.cancelled() and second.exception() is None and order == ["other"]
+        assert not lock.locked()
+        async with lock.held(), lock.held():
+            assert lock.mine()
+        assert not lock.locked()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("comes", [True, False])
+def test_a_launch_whose_caller_is_cancelled_leaves_no_browser(comes):
+    from vibatchium.daemon import starting
+
+    async def run():
+        closed, over = [], asyncio.Event()
+
+        async def call():
+            await over.wait()
+            if not comes:
+                raise RuntimeError("no browser")
+            return "a session"
+
+        async def close(session):
+            closed.append(session)
+        note = starting.Starting("s", False, "/nowhere")
+        task = asyncio.ensure_future(starting.launch(call(), note, None, close))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        await asyncio.wait({task})
+        assert task.cancelled() and note.leftover is not None
+        over.set()
+        await note.leftover
+        assert closed == (["a session"] if comes else [])
+    asyncio.run(run())
+
+
+def test_a_relaunch_waits_until_the_one_before_is_cleared_away(tmp_path, monkeypatch):
+    """Clearing away ends every browser on that profile."""
+    from vibatchium.daemon import backends, registry, starting
+
+    async def run():
+        reg, order, first_ends = registry.SessionRegistry(), [], asyncio.Event()
+
+        async def no_driver():
+            return None
+
+        async def launch(*_a, **_k):
+            order.append("launch")
+            if len(order) == 1:
+                await first_ends.wait()
+                order.append("cleared away")
+                raise RuntimeError("ended")
+            return "a session"
+        monkeypatch.setattr(reg, "_ensure_pw", no_driver)
+        monkeypatch.setattr(backends, "launch", launch)
+        monkeypatch.setattr(starting, "end_launched", lambda *_: asyncio.get_running_loop().call_later(0.3, first_ends.set))
+
+        def relaunch(limit):
+            return asyncio.wait_for(reg._launch_for("s", profile_dir=tmp_path, headless=True, backend="patchright",
+                                                    allow_install=False), limit)
+        with pytest.raises(TimeoutError):
+            await relaunch(0.1)
+        assert await relaunch(10) == "a session"
+        assert order == ["launch", "cleared away", "launch"] and not reg._leftovers
+    asyncio.run(run())
