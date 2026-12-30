@@ -28,6 +28,7 @@ fields to scan.
 """
 from __future__ import annotations
 
+import bisect
 import json
 import os
 import re
@@ -951,6 +952,7 @@ def extract_hidden_text(html: str) -> dict:
         def __init__(self):
             super().__init__(convert_charrefs=True)
             self._stack: list[bool] = []  # truthy = inside-hidden block
+            self._hidden_open = 0         # how many of them are truthy
             self._hidden_reasons: list[str] = []
 
         def _is_hidden(self, attrs: dict) -> tuple[bool, str | None]:
@@ -996,6 +998,7 @@ def extract_hidden_text(html: str) -> dict:
             # the push for them; their attr-derived text is already recorded.
             if tag.lower() not in _VOID_ELEMENTS:
                 self._stack.append(hidden)
+                self._hidden_open += hidden
 
         def handle_startendtag(self, tag, attrs_list):
             # Explicit XHTML self-closing tag (<br/>, <img/>, <span …/>).
@@ -1007,10 +1010,10 @@ def extract_hidden_text(html: str) -> dict:
 
         def handle_endtag(self, tag):
             if self._stack:
-                self._stack.pop()
+                self._hidden_open -= self._stack.pop()
 
         def handle_data(self, data):
-            if any(self._stack):
+            if self._hidden_open:
                 stripped = data.strip()
                 if stripped:
                     chunks.append(stripped)
@@ -1030,9 +1033,11 @@ def extract_hidden_text(html: str) -> dict:
     # Regex fallback for things the parser may have missed (always run
     # so a parser failure doesn't silently lose comments / zero-widths)
     # Only as far as the last end: a beginning without one would look through the rest of the page, each time.
+    seen = set(chunks)
     for m in re.finditer(r"<!--([\s\S]*?)-->", html[:html.rfind("-->") + 3]):
         c = m.group(1).strip()
-        if c and c not in chunks:
+        if c and c not in seen:
+            seen.add(c)
             chunks.append(c)
             vectors["comments"] += 1
 
@@ -1137,6 +1142,15 @@ def _finditer_starting_in(pattern: re.Pattern, view: str, lo: int, hi: int):
             yield m
 
 
+def _free_place(prior: list[tuple[int, int]], a: int, b: int) -> int | None:
+    """Where (a, b) belongs in `prior`, or None if it overlaps one of them. `prior` is sorted and has no
+    overlaps, so only the two neighbours can: a page can repeat a phrase thousands of times."""
+    at = bisect.bisect_left(prior, (a, b))
+    if (at and prior[at - 1][1] > a) or (at < len(prior) and prior[at][0] < b):
+        return None
+    return at
+
+
 def _classify_spans(text: str, depth: int = 0) -> list[tuple[int, int, str, str]]:
     """Every (start, end, signal, severity) in `text`, offsets into `text`.
 
@@ -1187,12 +1201,12 @@ def _classify_spans(text: str, depth: int = 0) -> list[tuple[int, int, str, str]
                 else:
                     a, b = mapping[m.start()], mapping[m.end() - 1] + 1
                 prior = by_signal.setdefault(signal, [])
-                if any(not (b <= x or a >= y) for x, y in prior):
+                if (at := _free_place(prior, a, b)) is None:
                     continue
                 gate = CONTEXT_GATES.get(signal)
                 if gate and not gate[0].search(text, max(0, a - gate[1]), min(len(text), b + gate[1])):
                     continue
-                prior.append((a, b))
+                prior.insert(at, (a, b))
                 found.append((a, b, signal, severity))
     found.extend(_unicode_signals(text, depth))
     found.extend(_encoded_payloads(text, depth))

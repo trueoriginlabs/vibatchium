@@ -968,7 +968,7 @@ class Daemon:
                 return {"id": req_id, "ok": False, "error": _said(str(exc), exc)}
             reason = str(exc) if isinstance(exc, MayHaveActed) else explain_action_timeout(exc)
             error = f"TimeoutError: {reason}" if reason else f"{type(exc).__name__}: {exc}"
-            return {"id": req_id, "ok": False, "error": _scanned(_said(error, exc), pre_mode)}
+            return {"id": req_id, "ok": False, "error": await self._scan_error(_said(error, exc), pre_mode)}
         finally:
             if hooked:
                 self._ambient.verb_end(session_name, cmd, args)
@@ -979,6 +979,17 @@ class Daemon:
                 _fspolicy.pop_scope(fs_tok)
             session_explicit_ctx.reset(explicit_tok)
             current_session_ctx.reset(tok)
+
+    async def _scan_error(self, error: str, mode: str | None) -> str:
+        """`_scanned`, off the event loop like the scan of an answer. The caller gets the error in any case."""
+        try:
+            return await asyncio.get_running_loop().run_in_executor(self._scan_pool, _scanned, error, mode)
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():     # this command, and not only its scan
+                raise
+        except Exception as exc:  # noqa: BLE001 — also from a pool that is shut down
+            log.warning("the scan of an error failed: %s", _one_line(exc))
+        return f"{error} (vb couldn't check this text for instructions to an agent)"
 
     async def _run_session_verb_with_recovery(self, cmd, args, entry, name):
         """Run a session-scoped verb under ``entry.lock`` and keep the session usable when

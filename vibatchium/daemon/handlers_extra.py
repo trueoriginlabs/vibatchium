@@ -2301,7 +2301,7 @@ def register_extra(daemon) -> None:
         mutating any content. Useful for testing patterns."""
         from .. import safety as _safety
         text = args.get("text", "")
-        return _safety.classify(text)
+        return await asyncio.get_running_loop().run_in_executor(d._scan_pool, _safety.classify, text)
 
     @daemon.handler("safety_scan_html")
     async def _safety_scan_html(d, args):
@@ -2333,7 +2333,7 @@ def register_extra(daemon) -> None:
             html = await bounded(loc.evaluate("el => el.outerHTML"), "element HTML", 35)
         if not isinstance(html, str):
             raise ValueError("safety_scan_html requires `html` or `target`")
-        return _safety.classify_html(html)
+        return await asyncio.get_running_loop().run_in_executor(d._scan_pool, _safety.classify_html, html)
 
     # ─── Wave 5.4b: fingerprint scorer ───────────────────────────────────
 
