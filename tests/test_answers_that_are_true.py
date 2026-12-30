@@ -261,6 +261,14 @@ def test_what_the_web_does_is_one_line_in_the_log(vb, cmd, args):
         assert "http://no-such-host.invalid" in line
 
 
+@pytest.mark.parametrize("cmd", ["go", "explore"])
+@pytest.mark.parametrize("url", ["//me:S3CRET@127.0.0.1:1/x", " //me:S3CRET@127.0.0.1:1/x", "/\\\\me:S3CRET@127.0.0.1:1/x"])
+def test_an_address_that_begins_with_two_slashes_is_refused(vb, cmd, url):
+    vb.go("/one")
+    error, log = _new_lines(vb, lambda: vb.error(cmd, url=url, **({"skip_verify": True} if cmd == "explore" else {})))
+    assert "http://" in error and "S3CRET" not in error + log, (error, log)
+
+
 def test_an_unexpected_error_keeps_its_traceback(vb):
     error, log = _new_lines(vb, lambda: vb.error("click"))       # without a target
     assert "KeyError" in error and "Traceback" in log and "ERROR" in log

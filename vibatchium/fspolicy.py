@@ -676,10 +676,13 @@ def check_nav_url(url, *, verb: str = "go") -> None:
     same way. Everything else that names a scheme (``view-source:``,
     ``chrome:``, ``devtools:``, ``filesystem:``, ``chrome-extension:`` …) is
     refused. ``javascript:`` is allowed: it does what ``eval`` does. A string with no scheme is left to the browser, which rejects
-    it."""
+    it, except ``//site/…``: its error would repeat the login in it."""
     if not isinstance(url, str):
         return
     norm = _normalize_url(url)
+    if norm.replace("\\", "/").startswith("//"):       # it can hold a login, so it isn't repeated
+        raise FileAccessDenied(f"navigation refused: {verb} to an address that begins with two slashes. Write http:// or "
+                               f"https:// before the site")
     m = _SCHEME_RE.match(norm)
     if not m:
         return

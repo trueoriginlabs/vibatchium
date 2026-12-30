@@ -261,10 +261,13 @@ CLOSED = "http://joe:S3CRET@127.0.0.1:9/x?key=S3CRET#S3CRET"
     (("wait", "url", "http://a.test/cb?code=S3CRET", "--timeout", "300"), "navigation to \"http://a.test/cb?…\" until"),
     (("frame", "--url", "http://a.test/f?code=S3CRET"), "url='http://a.test/f?…'"),
     (("shop.test/?key=S3CRET",), "unknown command: shop.test/?…"),
+    (("me:S3CRET@shop.test/x",), "unknown command: shop.test/x"),
+    (("go", "//me:S3CRET@127.0.0.1:9/x"), "http://"),
+    (("wait", "url", "//me:S3CRET@a.test/x", "--timeout", "300"), 'navigation to "//a.test/x" until'),
     (("localhost/?key=S3CRET",), "No such command 'localhost/?…'"),
     (("go", "http://a.test/", "http://a.test/?key=S3CRET"), "Got unexpected extra argument. "),
     (("fill", "#pw", "my", "S3CRET", "S3CRET"), "Got unexpected extra arguments. "),
-], ids=["go", "go-without-scheme", "go-plain", "explore", "wait-url", "wait-url-address", "frame", "unknown", "no-such", "extra",
+], ids=["go", "go-without-scheme", "go-plain", "explore", "wait-url", "wait-url-address", "frame", "unknown", "unknown-login", "go-two-slashes", "wait-two-slashes", "no-such", "extra",
         "extra-words"])
 def test_no_error_line_has_a_login_or_a_key(real, argv, words):
     done = subprocess.run([sys.executable, "-m", "vibatchium.cli", *argv], env=real.env, capture_output=True, text=True,

@@ -49,7 +49,7 @@ def _no_line_of_its_own(error: str) -> str:
 def _place(url: str) -> str:
     """An address for stderr, which often ends up in a log file: a login in it and what follows ? or #
     can be secrets."""
-    url = re.sub(r"^([\w+.-]+://)[^/?#]*@", r"\1", url)
+    url = re.sub(r"^((?:[\w+.-]+:)?//)?[^/?#]*@", r"\1", url)
     place = re.split(r"(?<=[?#])", url, maxsplit=1)[0]
     return place[:200] + ("…" if place[:200] != url else "")
 
@@ -66,7 +66,7 @@ def _without_secrets(advice: str) -> str:
 # In an error: a command, what the driver tried (it can hold spaces), a name that isn't a command, any address.
 _IN_ERROR_RE = re.compile(
     r"""(?P<command>`[^`\n]*`)|(?P<lead>net::ERR_\w+ at |navigat(?:ing|ion) to "|unknown command: |No such command ')"""
-    r"""(?P<place>[^\n]*?)(?=$|\n|", waiting until|" until|'\.)|(?P<address>[a-z][\w+.-]*://\S+)""", re.I)
+    r"""(?P<place>[^\n]*?)(?=$|\n|", waiting until|" until|'\.)|(?P<address>[a-z][\w+.-]*://\S+|(?<![\w:])//[^\s/]*@\S+)""", re.I)
 
 
 def _error_without_secrets(error: str) -> str:
