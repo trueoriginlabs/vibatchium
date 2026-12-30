@@ -167,6 +167,7 @@ async def test_used_again_between_the_look_and_the_clearing(held, monkeypatch):
 async def test_a_throwaway_folder_that_another_start_has_taken_stays(held, monkeypatch):
     """The old session is out of the list while its browser ends."""
     from vibatchium.daemon import backends
+    from vibatchium.daemon.starting import Starting
     closing = asyncio.Event()
 
     async def close(_session):
@@ -180,11 +181,12 @@ async def test_a_throwaway_folder_that_another_start_has_taken_stays(held, monke
     monkeypatch.setattr("vibatchium.daemon.freeze.lift", lambda _e: asyncio.sleep(0))
     ending = asyncio.create_task(held.registry.close("old"))
     await asyncio.sleep(0.05)
-    await held.start("new", profile="scratch")
+    with pytest.raises(AssertionError, match="session 'old' is still ending"):
+        await held.start("new", profile="scratch")
+    held.registry._starting["new"] = Starting("new", False, folder)
     closing.set()
     await ending
     assert folder.exists()
-    await held.end()
 
 
 @pytest.mark.parametrize("where", ["elsewhere", "link", "all-profiles"])

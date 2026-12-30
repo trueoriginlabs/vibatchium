@@ -329,7 +329,7 @@ async def test_a_chrome_that_is_still_starting_is_closed_and_not_forgotten(reg, 
         events.append("starts")
         await asyncio.sleep(0.2)
         events.append("started")
-        return types.SimpleNamespace(profile_dir=a[1], headless=True)
+        return types.SimpleNamespace(profile_dir=a[1], headless=True, mode="launch")
 
     async def close(sess):
         events.append("closed")
@@ -344,3 +344,54 @@ async def test_a_chrome_that_is_still_starting_is_closed_and_not_forgotten(reg, 
     await asyncio.sleep(0.05)
     assert await reg.cancel_prewarm("brief") is True
     assert events == ["starts", "started", "closed"] and not reg._warm_sessions
+
+
+@pytest.fixture
+def stands_still(monkeypatch):
+    """No browser answers any more. Gives the profiles whose browser was ended by force."""
+    ended = []
+
+    async def driver(self):
+        return None
+
+    async def launch(*a, **kw):
+        await asyncio.sleep(0.2)
+        return types.SimpleNamespace(profile_dir=a[1], headless=True, mode="launch")
+
+    async def close(sess):
+        await asyncio.Event().wait()
+    monkeypatch.setenv("VIBATCHIUM_WARM", "both")
+    monkeypatch.setattr(R.SessionRegistry, "_ensure_pw", driver)
+    monkeypatch.setattr("vibatchium.daemon.backends.launch", launch)
+    monkeypatch.setattr("vibatchium.daemon.backends.close", close)
+    monkeypatch.setattr("vibatchium.login._kill_singleton_owner", lambda folder: ended.append(folder.name))
+    monkeypatch.setattr(R, "CLOSE_S", 0.2, raising=False)
+    return ended
+
+
+@pytest.mark.parametrize("ready", [False, True])
+async def test_a_wedged_browser_that_was_started_ahead_is_ended(reg, stands_still, ready):
+    reg.schedule_prewarm("brief", R.PROFILES_DIR / "brief", headless=True)
+    task = reg._warm_tasks["brief"]
+    await asyncio.sleep(0.4 if ready else 0.05)
+    assert task.done() is ready
+    canceling = asyncio.ensure_future(reg.cancel_prewarm("brief"))
+    await asyncio.sleep(0.05)
+    assert reg.user_of(R.PROFILES_DIR / "brief") == "brief"        # until it has gone
+    await asyncio.wait_for(canceling, 3)
+    assert stands_still == ["brief"] and reg.user_of(R.PROFILES_DIR / "brief") is None
+
+
+async def test_a_wedged_browser_with_handles_is_ended(reg, stands_still):
+    entry = R.SessionEntry(name="s", profile_dir=R.PROFILES_DIR / "s", session=types.SimpleNamespace(mode="launch"))
+    entry.handles["@h1"] = types.SimpleNamespace(dispose=asyncio.Event().wait)
+    reg._entries["s"] = entry
+    await asyncio.wait_for(reg.close("s"), 5)
+    assert stands_still == ["s"]
+
+
+async def test_a_driver_that_does_not_start_is_given_up(reg, monkeypatch):
+    monkeypatch.setattr(R, "DRIVER_S", 0.2, raising=False)
+    monkeypatch.setattr(R, "async_playwright", lambda: types.SimpleNamespace(start=asyncio.Event().wait))
+    with pytest.raises(TimeoutError, match="driver didn't start within"):
+        await asyncio.wait_for(reg._ensure_pw(), 3)

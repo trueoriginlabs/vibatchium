@@ -62,6 +62,8 @@ log = logging.getLogger("vibatchium.registry")
 # Sentinel so _launch_for can tell "caller passed proxy/geo (even None)" from
 # "caller wants a fresh disk read" (the relaunch path) — None is a valid value.
 _UNSET = object()
+DRIVER_S = 60.0         # for the driver itself, which every start waits for
+CLOSE_S = 10.0          # for a browser, to close in order
 
 # 0.8.0 (Vibium lesson): one-time, opt-out Chrome auto-install on the first
 # cold launch that fails because the browser binary is missing. Module-level so
@@ -583,7 +585,11 @@ class SessionRegistry:
                 self._pw = None
             if self._pw is None:
                 _no_core_dumps()
-                self._pw = await async_playwright().start()
+                try:
+                    self._pw = await asyncio.wait_for(async_playwright().start(), DRIVER_S)
+                except TimeoutError:
+                    raise TimeoutError(f"the browser driver didn't start within {DRIVER_S:g}s. Try again; if it goes on, "
+                                       f"the computer may be overloaded") from None
                 _end_with_its_pipe(self._pw)
                 _driver_guard.check()
                 log.info("started shared Playwright driver")
@@ -693,8 +699,7 @@ class SessionRegistry:
                     log.info("pre-warmed session name=%s profile=%s", name, profile_dir)
                 else:
                     # Lost the race; discard
-                    from . import backends as _b
-                    await _b.close(sess)
+                    await self._end_browser(name, profile_dir, sess)
             except Exception as exc:  # noqa: BLE001
                 log.debug("prewarm %s failed: %s", name, exc)
                 if note.leftover is not None:       # until then the profile isn't free
@@ -718,11 +723,7 @@ class SessionRegistry:
             cancelled = True
         sess = self._warm_sessions.pop(name, None)
         if sess is not None:
-            from . import backends as _backends
-            try:
-                await _backends.close(sess)
-            except Exception:  # noqa: BLE001
-                pass
+            await self._end_browser(name, sess.profile_dir, sess)
             cancelled = True
         return cancelled
 
@@ -870,9 +871,9 @@ class SessionRegistry:
         if user is None or user == but:
             return
         note = self._starting.get(user)
-        if note is not None and note.leftover is not None:
-            raise RuntimeError(f"the profile {folder.name!r} is in use: the browser of session {user!r}, which didn't get to "
-                               f"start, is still ending. Try again in some seconds")
+        if user not in self._entries and (note is None or note.leftover is not None):
+            raise RuntimeError(f"the profile {folder.name!r} is in use: the browser of session {user!r} is still ending. "
+                               f"Try again in some seconds")
         raise RuntimeError(f"the profile {folder.name!r} is in use by session {user!r}{', which is just starting' if note else ''}. "
                            f"Close that first: `vb session close {shlex.quote(user)}`")
 
@@ -1130,7 +1131,6 @@ class SessionRegistry:
         name, pdir, ephemeral = note.name, note.profile_dir, note.ephemeral
         pdir.mkdir(parents=True, exist_ok=True)
         _claim_profile(pdir, ephemeral=ephemeral)
-        from . import backends as _backends
         # Per-session proxy (proxy.json) + geo (geo.json). Loaded here so the
         # warm-claim guard can refuse a pre-warm that was launched WITHOUT these
         # overrides; passed through to _launch_for on the cold path to avoid a
@@ -1182,8 +1182,7 @@ class SessionRegistry:
         else:
             if warm is not None:
                 # Pre-warm doesn't match request — close it to free RAM
-                with contextlib.suppress(Exception):
-                    await bounded(_backends.close(warm), "closing the browser", 15)
+                await self._end_browser(name, warm.profile_dir, warm)
             # Gate a genuinely ADDITIVE cold launch only (warm is None), and again: it may
             # have waited for its place. A mismatched warm closed just above is
             # swapped for a fresh Chrome ⇒ net RAM-neutral, so don't refuse it on
@@ -1371,7 +1370,6 @@ class SessionRegistry:
             raise RuntimeError(
                 f"attach session {name!r} lost its browser — re-attach with "
                 f"`vb attach` (auto-relaunch only applies to launched sessions)")
-        from . import backends as _backends
         from . import file_chooser as _file_chooser
         # A pending `upload --next` arm can't survive the browser it was bound
         # to: settle it with the reason now (before teardown reports a plain
@@ -1381,10 +1379,7 @@ class SessionRegistry:
                                    "before a chooser opened; re-arm")
         # Best-effort teardown; bound it so a hung close on a zombie-locked
         # profile dir can't wedge the session worse than the original crash.
-        try:
-            await asyncio.wait_for(_backends.close(old), timeout=10)
-        except Exception:  # noqa: BLE001 — already dead / hung
-            pass
+        await self._end_browser(name, entry.profile_dir, old)
         sess = await asyncio.wait_for(
             self._launch_for(name, profile_dir=entry.profile_dir,
                              headless=old.headless,
@@ -1400,8 +1395,7 @@ class SessionRegistry:
         # error rather than orphan it. (No cross-lock acquisition — invariant
         # preserved.)
         if self._entries.get(name) is not entry:
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(_backends.close(sess), timeout=10)
+            await self._end_browser(name, entry.profile_dir, sess)
             raise RuntimeError(
                 f"session {name!r} was closed during self-heal relaunch; "
                 f"re-start it")
@@ -1422,12 +1416,7 @@ class SessionRegistry:
         entry.frozen = False
         # Drop stale handles/snapshot — their execution contexts died with the
         # old renderer.
-        for h in list(entry.handles.values()):
-            try:
-                await h.dispose()
-            except Exception:  # noqa: BLE001
-                pass
-        entry.handles.clear()
+        await self._drop_handles(entry)
         entry.handle_counter = 0
         entry.snapshot = None
         entry.prev_snapshot = None
@@ -1526,28 +1515,20 @@ class SessionRegistry:
         await self._shut(name, entry)
         return True
 
-    async def _shut(self, name: str, entry: SessionEntry) -> None:
-        """End the browser of a session that isn't registered any more."""
-        profile_dir = entry.profile_dir
-        # 0.16.0: thaw a frozen session before teardown — SIGKILL works on a
-        # stopped process, but Chrome's graceful shutdown IPC would stall
-        # waiting on a SIGSTOPped renderer until the force-kill timeout.
-        from . import freeze as _freeze
-        await _freeze.lift(entry)
-        # Best-effort dispose handles before closing the browser
-        for h in list(entry.handles.values()):
-            try:
-                await h.dispose()
-            except Exception:  # noqa: BLE001
-                pass
-        entry.handles.clear()
+    async def _end_browser(self, name: str, folder: Path, sess: BrowserSession) -> None:
+        """Close a browser that no session has any more. One that stands still never answers that, so after
+        `CLOSE_S` it is ended. Until it is gone its folder is in use."""
+        note = _starting.Starting(name, False, folder, attaches=sess.mode == "attach")
+        note.leftover = asyncio.ensure_future(self._close_or_kill(name, folder, sess))
+        self._keep_leftover(note)
+        await asyncio.wait({note.leftover})
+
+    @staticmethod
+    async def _close_or_kill(name: str, folder: Path, sess: BrowserSession) -> None:
+        from .. import login
         from . import backends as _backends
         try:
-            # Bound the teardown so a hung close on a zombie/SIGKILLed Chrome
-            # (whose profile lock is wedged) can't park the caller's connection
-            # coroutine indefinitely — the ephemeral-explore lane awaits this in
-            # its finally, and handle_conn has no server-side timeout.
-            await asyncio.wait_for(_backends.close(entry.session), timeout=10)
+            await bounded(_backends.close(sess), "closing the browser", CLOSE_S)
         except Exception as exc:  # noqa: BLE001
             log.warning("close_session(%s) failed: %s", name, exc)
             # A timed-out close leaves Chrome ALIVE holding the profile's
@@ -1558,14 +1539,32 @@ class SessionRegistry:
             # Chrome from /proc, so a recycled pid is never at risk.
             # After `attach` the browser is the user's, and whoever holds the profile of
             # this name is another one, such as an open `vb login` window.
-            if entry.profile_dir is not None and entry.session.mode == "launch":
-                try:
-                    from ..login import _kill_singleton_owner
-                    if _kill_singleton_owner(entry.profile_dir):
-                        log.warning("close_session(%s): killed the Chrome still "
-                                    "holding %s", name, entry.profile_dir)
-                except Exception:  # noqa: BLE001 — best-effort backstop only
-                    pass
+            if sess.mode == "launch":
+                with contextlib.suppress(Exception):    # best-effort backstop only
+                    # In a thread: it waits up to 3 s for the browser to go by itself.
+                    if await asyncio.to_thread(login._kill_singleton_owner, folder):
+                        log.warning("close_session(%s): killed the Chrome still holding %s", name, folder)
+
+    @staticmethod
+    async def _drop_handles(entry: SessionEntry) -> None:
+        """Best-effort, and a browser that stands still answers none of them."""
+        handles = [asyncio.ensure_future(h.dispose()) for h in entry.handles.values()]
+        entry.handles.clear()
+        for h in handles:
+            h.add_done_callback(lambda t: t.cancelled() or t.exception())
+        if handles:
+            await asyncio.wait(handles, timeout=2)
+
+    async def _shut(self, name: str, entry: SessionEntry) -> None:
+        """End the browser of a session that isn't registered any more."""
+        profile_dir = entry.profile_dir
+        # 0.16.0: thaw a frozen session before teardown — SIGKILL works on a
+        # stopped process, but Chrome's graceful shutdown IPC would stall
+        # waiting on a SIGSTOPped renderer until the force-kill timeout.
+        from . import freeze as _freeze
+        await _freeze.lift(entry)
+        await self._drop_handles(entry)
+        await self._end_browser(name, profile_dir, entry.session)
         log.info("session closed name=%s", name)
         # Wave 7.8: ephemeral session — remove the profile dir now that Chrome
         # is down so one-shot work leaves nothing on disk. The 'default'

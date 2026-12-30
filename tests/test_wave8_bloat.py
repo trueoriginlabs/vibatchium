@@ -20,6 +20,7 @@ import os
 import subprocess
 import sys
 import time
+import types
 
 import pytest
 
@@ -93,7 +94,7 @@ async def _make_registry_with_entry(tmp_path, monkeypatch, *, name, ephemeral,
     pdir.mkdir(parents=True, exist_ok=True)
     (pdir / "Cookies").write_text("secret-login-state")
     reg = SessionRegistry()
-    entry = SessionEntry(name=name, profile_dir=pdir, session=object(),
+    entry = SessionEntry(name=name, profile_dir=pdir, session=types.SimpleNamespace(mode="launch"),
                          ephemeral=ephemeral)
     reg._entries[name] = entry
     return reg, pdir

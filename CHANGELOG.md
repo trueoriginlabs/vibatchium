@@ -126,6 +126,9 @@ other sessions, `go` gets away from a page whose script never ends, and `reload`
   others wait for their turn. `session list` has `starting`, and closing such a session ends its start.
 - If a Chrome ended at the wrong moment of its start, `start` waited for up to 180 s. **Now** it is an error about 2 s
   later, and the next one can start.
+- If a Chrome that vb had started ahead stood still, deleting its session, starting another one on its profile and
+  ending the daemon had to wait for it without a limit, and with the first all sessions. **Now** vb ends such a Chrome
+  after 10 s, as it does with that of an open session.
 - Limits: if the driver is killed just while a Chrome hangs at its start, that Chrome stays. On systems without `/proc`
   vb doesn't see that a Chrome has ended.
 

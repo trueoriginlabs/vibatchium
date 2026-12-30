@@ -278,7 +278,7 @@ async def _clear_away(task: asyncio.Task, note: Starting, this: Launch, close) -
                 rest.add_done_callback(_REST.discard)
                 return
         await asyncio.wait({task}, timeout=0.5)
-    await _close_after_all(task, close)
+    await _close_after_all(task, this, close)
 
 
 _REST: set[asyncio.Task] = set()        # asyncio itself holds only weak references
@@ -290,10 +290,11 @@ async def _see_out(task: asyncio.Task, this: Launch, close) -> None:
     while not task.done():
         this.end()
         await asyncio.wait({task}, timeout=2)
-    await _close_after_all(task, close)
+    await _close_after_all(task, this, close)
 
 
-async def _close_after_all(task: asyncio.Task, close) -> None:
+async def _close_after_all(task: asyncio.Task, this: Launch, close) -> None:
     if not task.cancelled() and task.exception() is None:
         with contextlib.suppress(Exception):
             await bounded(close(task.result()), "closing the browser", 15)
+        this.end()      # one that stands still

@@ -352,6 +352,67 @@ def test_a_browser_that_is_started_in_advance_and_hangs(rig):
     assert rig.none_left(3)
 
 
+# ─── a browser that stands still ────────────────────────────────────────
+
+
+def _browsers(rig, profile):
+    """The main processes on this profile, a script that has yet to start its Chrome included."""
+    folder, found = f"--user-data-dir={rig.daemon.home}/.config/vibatchium/profiles/{profile}", []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        with contextlib.suppress(OSError):
+            args = open(f"/proc/{pid}/cmdline").read().split("\0")
+            if folder in args and not any(a.startswith("--type=") for a in args):
+                found.append(int(pid))
+    return found
+
+
+@pytest.fixture
+def wedged(tmp_path, site):
+    """A daemon with a browser that was started ahead for `acct` and doesn't move any more."""
+    rig = Rig(tmp_path, site, VIBATCHIUM_WARM="both")
+    rig("session_new", name="acct")
+    end = time.monotonic() + 30
+    while not rig.session("acct").get("prewarmed") or not _browsers(rig, "acct"):
+        assert time.monotonic() < end
+        time.sleep(0.1)
+    time.sleep(2)       # until the driver has it too
+    pids = _browsers(rig, "acct")
+    for pid in pids:
+        os.kill(pid, signal.SIGSTOP)
+    yield rig
+    for pid in pids:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+    rig.close()
+
+
+def test_a_wedged_browser_does_not_keep_a_profile_from_being_deleted(wedged):
+    delete = wedged.later("session_delete", name="acct")
+    time.sleep(0.3)
+    others = wedged.later("session_list"), wedged.later("start", "new", headless=True)
+    assert delete.result(40)[0]["deleted"] is True
+    for other in others:
+        assert not isinstance(other.result(40)[0], str), other.result()
+    assert not _browsers(wedged, "acct")
+
+
+def test_a_wedged_browser_makes_room_for_a_session(wedged):
+    start = wedged.later("start", "job", headless=True, profile="acct")
+    time.sleep(0.3)
+    # It costs nobody else anything, not even while it is being ended.
+    assert wedged.later("start", "new", headless=True).result(5)[0]["started"]
+    longest = max(wedged.later("status").result(5)[1] for _ in range(100) if time.sleep(0.1) is None)
+    assert start.result(40)[0]["started"], start.result()
+    assert longest < 1, longest
+    assert wedged("go", "job", url=wedged.site.url + "/one")["title"] == "one"
+
+
+def test_the_daemon_ends_beside_a_wedged_browser(wedged):
+    wedged("shutdown")
+    wedged.daemon._proc.wait(40)
+    assert not _browsers(wedged, "acct")
+
+
 # ─── without a browser ──────────────────────────────────────────────────
 
 
