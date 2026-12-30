@@ -2128,7 +2128,7 @@ def register_all(daemon) -> None:
 
         # Last, because the registry's lock is free meanwhile: sessions start, and `in_use` gets old.
         if args.get("profile_caches", True):
-            async with d.registry.mutate_lock.given_back():
+            async with d.registry.mutate_lock.held(), d.registry.mutate_lock.given_back():
                 cleared = await _caches.clear(d.registry, PROFILES_DIR, idle_s=older_than, apply=apply,
                                               keep=keep | set(cats.get("profiles", {}).get("names", ())))
             cats["profile_caches"] = {"count": len(cleared), "bytes": sum(cleared.values()), "names": sorted(cleared)}
