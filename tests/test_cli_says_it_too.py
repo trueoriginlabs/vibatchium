@@ -1,6 +1,7 @@
 """0.25.0: a command that prints one value says on stderr what else matters."""
 from __future__ import annotations
 
+import inspect
 import json
 import shlex
 import subprocess
@@ -8,10 +9,11 @@ import sys
 import time
 from pathlib import Path
 
+import click
 import pytest
 from click.testing import CliRunner
 
-from vibatchium import cli
+from vibatchium import cli, login
 
 from .local_site import WORDS, Site, Vb
 
@@ -273,6 +275,46 @@ def test_no_error_line_has_a_login_or_a_key(real, argv, words):
     done = subprocess.run([sys.executable, "-m", "vibatchium.cli", *argv], env=real.env, capture_output=True, text=True,
                           timeout=60)
     assert done.returncode and words in done.stderr and "S3CRET" not in done.stderr + done.stdout, done.stderr
+
+
+def _on_stderr(monkeypatch, capsys, *argv):
+    monkeypatch.setattr("sys.argv", ["vb", *argv])
+    with pytest.raises(SystemExit) as end:
+        cli.main()
+    assert end.value.code
+    return capsys.readouterr().err
+
+
+@pytest.mark.parametrize("verb", ["show", "login"])
+def test_nor_has_that_of_a_window_whose_page_does_not_load(monkeypatch, capsys, tmp_path, verb):
+    def call_on(_sock, cmd, *_a, **_k):
+        if cmd == "go":
+            raise cli.DaemonError(f"Error: Page.goto: net::ERR_UNSAFE_PORT at {CLOSED}\nCall log:\n"
+                                  f"  - navigating to \"{CLOSED}\", waiting until \"domcontentloaded\"\n")
+        return {}
+    monkeypatch.setattr(login, "PROFILES_DIR", tmp_path)
+    monkeypatch.setattr(login, "_sock_alive", lambda *_a, **_k: True)
+    monkeypatch.setattr(login._client, "call_on", call_on)
+    err = _on_stderr(monkeypatch, capsys, verb, "shop", "--url", CLOSED)
+    assert "ERR_UNSAFE_PORT at http://127.0.0.1:9/x?…\n" in err and "S3CRET" not in err
+
+
+def _all_below(kind):
+    return [kind, *(x for sub in kind.__subclasses__() for x in _all_below(sub))]
+
+
+@pytest.mark.parametrize("kind", _all_below(click.ClickException), ids=lambda kind: kind.__name__)
+def test_no_error_of_click_has_a_login_or_a_key(monkeypatch, capsys, kind):
+    """Whatever a command raises, and whichever of its fields has the address."""
+    @click.command(help=CLOSED)
+    @click.pass_context
+    def fails(ctx):
+        fields = inspect.signature(kind).parameters.values()
+        raise kind(**{f.name: ctx if f.name == "ctx" else f"no {CLOSED}" for f in fields
+                      if f.default is f.empty or f.name in ("message", "hint")})
+    monkeypatch.setitem(cli.cli.commands, "fails", fails)
+    err = _on_stderr(monkeypatch, capsys, "fails")
+    assert "http://127.0.0.1:9/x?…" in err and "S3CRET" not in err
 
 
 def test_a_command_in_an_error_can_be_copied_or_says_url(monkeypatch, capsys):

@@ -340,11 +340,12 @@ class VibatchiumGroup(click.Group):
     def invoke(self, ctx):
         try:
             rv = super().invoke(ctx)
-        except click.UsageError as exc:
+        except click.ClickException as exc:
             # One word too many can be a part of a password or an address with a key.
             said = re.sub(r"^(Got unexpected extra arguments?) \(.*\)$", r"\1. A value with spaces needs quotes.",
-                          exc.message, flags=re.S)
-            exc.message = _error_without_secrets(said)
+                          exc.format_message(), flags=re.S)
+            said = _error_without_secrets(said)
+            exc.format_message = lambda: said       # the whole text: not each kind has all of it in `message`
             raise
         if not (ctx.obj or {}).get("json") and _stderr_is_read() and (update := _due_update()):
             click.echo(update["note"], err=True)
