@@ -160,7 +160,7 @@ async def coherent_headless_ua(pw: Playwright,
 
         async def ask():
             browser = await _starting.unless_it_ends(pw.chromium.launch(
-                **target, headless=True, args=["--disable-dev-shm-usage", probe.arg],
+                **target, headless=True, args=["--disable-dev-shm-usage", probe.asked()],
             ), probe)
             try:
                 page = await browser.new_page()
@@ -810,7 +810,7 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     try:
         if this := _starting.THIS.get():
             this.stop_if_unwanted()
-            launch_kwargs["args"] = [*launch_kwargs.get("args", ()), this.browser.arg]
+            launch_kwargs["args"] = [*launch_kwargs.get("args", ()), this.browser.asked()]
         context = await pw.chromium.launch_persistent_context(**launch_kwargs)
     except Exception as exc:
         # The #1 way a caller-chosen binary fails on a modern Ubuntu: AppArmor

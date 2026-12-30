@@ -26,6 +26,7 @@ LAUNCH_S = 90.0         # the driver's own limit is 180 s, but clients leave aft
 PLACE_S = 70.0          # for the wait for a place; what is left of 100 s is for the launch
 GRACE_S = 10.0          # for a Chrome that isn't wanted any more, to come up and be closed in order
 ENDED_S = 2.0           # the driver mostly says at once that a browser has ended, and why
+UNSEEN_S = 20.0         # a browser that hasn't shown up by then has come and gone between two looks
 
 
 class Marked:
@@ -37,13 +38,21 @@ class Marked:
         self._seen = False
         self._pids: set[int] = set()        # each leads a process group of its own, with its helpers
         self._gone_since: float | None = None
+        self._asked: float | None = None
+
+    def asked(self) -> str:
+        """The driver is about to start it. Gives the argument."""
+        self._asked = time.monotonic()
+        return self.arg
 
     def gone_for(self) -> float:
-        """The seconds since it was seen to be gone. 0 while it runs, and if it was never there."""
+        """The seconds since it was seen to be gone. 0 while it runs, and while it may still come."""
         if any(self.arg in _args(pid) for pid in self._pids):
             self._gone_since = None
             return 0.0
         self._look()
+        if not self._seen and self._asked is not None and sys.platform.startswith("linux"):
+            return max(0.0, time.monotonic() - self._asked - UNSEEN_S)
         if self._gone_since is None:
             return 0.0
         return time.monotonic() - self._gone_since

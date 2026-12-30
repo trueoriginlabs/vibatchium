@@ -33,7 +33,8 @@ class Rig:
         self.hangs = self._browser(tmp_path / "hangs", "sleep 7777 & wait")
         self.slow = self._browser(tmp_path / "slow", f'sleep 4; echo "up $(date +%s.%N) $*" >> {self.log}; exec {CHROME} "$@"')
         # Its helper holds the lines to the driver open, so the driver doesn't notice the end.
-        self.dies = self._browser(tmp_path / "dies", "sleep 7777 & sleep 0.7; exit 1")
+        self.dies = self._browser(tmp_path / "dies", "sleep 7777 & sleep 1.5; exit 1")
+        self.dies_unseen = self._browser(tmp_path / "dies-unseen", "sleep 7777 & exit 1")
         self.daemon = IsolatedDaemon(extra_env={"VIBATCHIUM_PLUGINS": "0", **env}, warm="VIBATCHIUM_WARM" in env).start()
         self.pool = ThreadPoolExecutor(8)
 
@@ -219,6 +220,12 @@ def test_a_browser_that_ends_while_it_starts(rig):
     assert rig("start", "one", headless=True, browser_binary="")["started"]
     time.sleep(5)
     assert rig("go", "one", url=rig.site.url + "/one")["title"] == "one"
+
+
+def test_a_browser_that_ends_before_anybody_has_seen_it(rig):
+    error, took = rig.later("start", "one", headless=True, browser_binary=rig.dies_unseen).result(80)
+    assert "ended while it was starting" in error and took < 70, (error, took)
+    assert rig.free("one", 5)
 
 
 def test_the_limit(rig):
