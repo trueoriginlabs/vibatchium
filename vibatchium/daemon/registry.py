@@ -762,6 +762,13 @@ class SessionRegistry:
             raise RuntimeError(f"session {name!r} is just starting, for another command. Wait for that, or close it: "
                                f"`vb session close {shlex.quote(name)}`")
 
+    def no_session(self, name: str) -> str:
+        """The error for a command that needs one."""
+        if name in self._starting:
+            return f"session {name!r} is just starting, for another command. Try again when that has its answer"
+        suffix = f" --session {name}" if name != DEFAULT_SESSION_NAME else ""
+        return f"no session {name!r} — start one with `go` and a URL, or `vb start{suffix}`"
+
     def list_running(self) -> list[str]:
         return sorted(self._entries.keys())
 

@@ -859,12 +859,7 @@ class Daemon:
                         _ambient_begin()
                         result = await self._handlers[cmd](self, args)
                     else:
-                        return {
-                            "id": req_id, "ok": False,
-                            "error": f"no session {session_name!r} — "
-                                     f"start one with `go` and a URL, or `vb start"
-                                     f"{' --session ' + session_name if session_name != DEFAULT_SESSION_NAME else ''}`",
-                        }
+                        return {"id": req_id, "ok": False, "error": self.registry.no_session(session_name)}
                 else:
                     # 0.7.0 exclusive-lease gate — a PURE read with no await
                     # before the early return, placed BEFORE `async with

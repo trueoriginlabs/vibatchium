@@ -153,6 +153,9 @@ def test_an_iframe_that_hangs_costs_the_map_five_seconds(vb):
         out, took = _timed(vb, cmd)
         assert out["iframe_missing"] is True and took < 7, took
         assert 'button "Main"' in out["text"] and 'button "Inside"' in out["text"], out
+    # Chrome gives no picture of such a page. The error says why.
+    error = vb.error("screenshot")
+    assert "no picture within 30s" in error and "an iframe in it may hang" in error, error
     _go(vb, "/one")
     out, took = _timed(vb, "map_compact")
     assert "iframe_missing" not in out and took < 1

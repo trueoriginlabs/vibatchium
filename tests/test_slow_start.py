@@ -138,6 +138,8 @@ def test_the_other_sessions_go_on(rig):
     hanging = rig.later("start", "stuck", headless=True, browser_binary=rig.hangs)
     rig.wait_for_a_start()
     assert rig.session("stuck")["starting"] is True and "starting" not in rig.session("works")
+    for cmd, args in (("text", {}), ("click", {"target": "#a"}), ("wait_selector", {"selector": "#a"})):
+        assert "'stuck' is just starting" in rig.later(cmd, "stuck", **args).result(5)[0]
     _quick(rig, 1, "session_list")
     assert _quick(rig, 20, "go", "other", url=rig.site.url + "/one")["title"] == "one"
     assert "words" in _quick(rig, 20, "explore", url=rig.site.url + "/one")["text"]

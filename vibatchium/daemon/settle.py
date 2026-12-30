@@ -16,6 +16,8 @@ import logging
 import math
 import time
 
+from patchright.async_api import TimeoutError as PlaywrightTimeoutError
+
 log = logging.getLogger("vibatchium.settle")
 
 QUIET_MS_LONG = 800      # page already has plenty of text
@@ -124,13 +126,18 @@ PICTURE_S = 30.0
 async def picture(page, **options) -> bytes:
     """`page.screenshot()`, after a wait for the page's fonts that ends if one never loads. The driver
     would wait for them until its limit, and then give no picture (driver_guard.install stops that)."""
-    end = time.monotonic() + PICTURE_S
+    end, answers = time.monotonic() + PICTURE_S, False
     with contextlib.suppress(Exception):        # the picture itself says what is wrong
         await bounded(page.evaluate(
             "ms => Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, ms))]).then(() => 0)",
             FONTS_S * 1000), "fonts", FONTS_S + 0.5)
+        answers = True
     left = end - time.monotonic()
-    return await bounded(page.screenshot(timeout=left * 1000, **options), "screenshot", left + 1)
+    try:
+        return await bounded(page.screenshot(timeout=left * 1000, **options), "screenshot", left + 1)
+    except (TimeoutError, PlaywrightTimeoutError) as exc:
+        raise TimeoutError(f"no picture within {PICTURE_S:g}s" + (
+            ": the page itself answers, so an iframe in it may hang, such as an ad" if answers else "")) from exc
 
 
 class RequestWatch:

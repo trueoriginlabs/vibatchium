@@ -197,9 +197,7 @@ def _need_session(daemon):
             name = current_session_ctx.get()
         except LookupError:
             name = DEFAULT_SESSION_NAME
-        suffix = (f" --session {name}" if name != DEFAULT_SESSION_NAME else "")
-        raise SessionNotStarted(f"no session {name!r} — start one with `go` and a URL, "
-                                f"or `vb start{suffix}`")
+        raise SessionNotStarted(daemon.registry.no_session(name))
     # Repair a stale session.page if the previously-active page has detached
     # (popup-then-close, navigation-cancelled, target-crashed). Pick the
     # newest live page from the context as the fallback. NOTE (0.7.0): a true
