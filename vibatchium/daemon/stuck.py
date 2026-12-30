@@ -11,6 +11,7 @@ import logging
 import math
 from urllib.parse import urldefrag
 
+from .history import Stayed
 from .settle import bounded
 
 log = logging.getLogger("vibatchium.stuck")
@@ -148,7 +149,7 @@ class Pulse:
         self.did = None
         if _stays(old.url, url):
             if await self.silence(old, BUSY_S):
-                raise RuntimeError(STAYS)
+                raise Stayed(STAYS)
             return False
         if await self.leave(old):
             return False
