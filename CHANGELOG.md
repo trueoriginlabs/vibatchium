@@ -162,6 +162,8 @@ that has loaded very much no longer slows down the others.
 - **A font that never loads** cost a picture: an error after 30 s. **Now** vb waits at most 3 s for fonts.
 - **`wait url`** was an error after 30 s if the address was right but something on the page never loaded.
 - **A picture of a page with an iframe that hangs** still is an error after 30 s, but the error says what is wrong.
+- **Very long names or odd text on a page** could hold up the other sessions for seconds, in two places: the error of a
+  command such as `click` that ran into its time limit, and the scan of what `html` gives. **Now** neither does.
 - **`map` and `map_compact`** waited 30 s for an iframe of another site whose script hangs, such as an ad, and left
   it out without a word. **Now** it is 5 s, and the answer has `iframe_missing`.
 
@@ -171,8 +173,8 @@ that has loaded very much no longer slows down the others.
   `walled: "kasada"`. vb doesn't get past it, and the advice says so.
 - If a click opened a list that doesn't have the option, `select` says so at its time limit.
 - A command for a session that is just starting said that there is no such session. It says that it is starting.
-- `explore` with the name of a session said nothing of a dialog, a new tab or a download. **Now** it has `page_events`,
-  like the other commands. Without a name it still has none.
+- `explore` with the name of a session other than `default` said nothing of a dialog, a new tab or a download. **Now**
+  it has `page_events`, like the other commands. Otherwise it still has none.
 
 ### fix: no login or key in errors on the command line
 
