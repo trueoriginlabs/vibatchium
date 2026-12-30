@@ -462,6 +462,21 @@ def test_a_change_is_made_as_a_whole_or_not_at_all(tmp_path, caplog, forms):
     assert "without vibatchium's changes" not in said
 
 
+def test_only_the_main_frame_of_a_tab_can_come_with_a_request(tmp_path, caplog):
+    """In the driver as it is installed. The mistake itself is a race, which nobody can bring about at will."""
+    _, driver = _driver.compute_driver_executable()
+    place = "requestWillBeSentEvent.frameId && !this._page.frameManager.mainFrame()) {"
+    [line] = [x for x in (Path(driver).parent / "lib/coreBundle.js").read_text().splitlines() if place in x]
+    bundle = tmp_path / "coreBundle.js"
+    bundle.write_text(f"console.log((function () {{/* _proxyCredentials\n{line} */}}).toString())")
+    made = _driver_node(transport.get_driver_env(), "require(process.argv[1])", str(bundle)).stdout
+    assert place not in made
+    assert line.replace(place, "requestWillBeSentEvent.frameId === this._page.delegate._targetId "
+                               "&& !this._page.frameManager.mainFrame()) {") in made
+    driver_guard.check()
+    assert driver_guard.MISSING["tabs"] + ": found" not in "".join(x.getMessage() for x in caplog.records)
+
+
 def test_each_change_has_its_text_for_the_log():
     names = re.findall(r"^CHANGES\.(\w+) = ", driver_guard._SCRIPT.read_text(), re.M)
     assert sorted(names) == sorted(driver_guard.MISSING)

@@ -29,6 +29,7 @@ MISSING = {
     "iframe": "the crash of an iframe, such as an ad, ends the page for vb",
     "refs": "after `attach`, the refs of a page that Chrome has kept don't work",
     "inert": "an open dialog can't be used if it is in a part of the page that is `inert`",
+    "tabs": "in a tab that an extension or another program has opened, commands can wait until their limit",
 }
 
 

@@ -68,6 +68,13 @@ CHANGES.refs = [["if (!ariaRef || ariaRef.role !== ariaNode.role ",
 const INERT = String.raw`if (e.hasAttribute("inert"))\n      return true;\n`;
 CHANGES.inert = [[INERT, INERT + String.raw`    if (e.matches("dialog:modal"))\n      return false;\n`]];
 
+// In a tab that something else has opened, such as an extension or another program, a request of an
+// iframe can come before the driver knows the tab's frames. It then takes the iframe for the main
+// frame, and every action in that tab waits until its limit (playwright#44977). The main frame has
+// the number of the tab.
+CHANGES.tabs = [["requestWillBeSentEvent.frameId && !this._page.frameManager.mainFrame()) {",
+  "requestWillBeSentEvent.frameId === this._page.delegate._targetId && !this._page.frameManager.mainFrame()) {"]];
+
 // A daemon of 0.25 or older that goes on after an update has the old Python side of the driver,
 // which gives the time limit of a call in another place. Without a limit the first click on
 // something that isn't there would never end, and the session would be blocked.
