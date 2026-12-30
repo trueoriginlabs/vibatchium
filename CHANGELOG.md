@@ -37,7 +37,7 @@ that has loaded very much no longer slows down the others.
   So it is faster if a picture is slow or never comes, and slower on light pages: about 1.6 s on one that is already
   there.
 - `go`, `back`, `forward` and `reload` end a script of the page if the page hasn't answered for 3 s, also one that would
-  have come to its end by itself. `page_events` says so. The other commands end none.
+  have come to its end by itself. So does `explore` with `--session`. `page_events` says so. The other commands end none.
 - `reload` is an error on a page that was the answer to a form.
 - `press` is an error on a field that can't be used, because it is in an `inert` part or behind an open modal dialog.
   `select` keeps `timeout_ms`: it used to wait 30 s whatever that said.
@@ -118,8 +118,9 @@ that has loaded very much no longer slows down the others.
   that page is silent, and so is `back` without a page to go to. After a download, an empty answer or a refused `reload`
   the tab stays too, but nobody can know that before. Then the error says that a script was ended, or that the tab's
   loading was stopped, and so does `page_events` in the next answer (`script_ended`, `load_stopped`).
-- Other commands never end a script, because it can be a check of the site at work. They end about at their time
-  limit, and the error says that a script keeps the page busy, and that `go` gets away from it.
+- `explore` with `--session` does the same as `go`. Other commands never end a script, because it can be a check of the
+  site at work. They end about at their time limit, and the error says that a script keeps the page busy, and that `go`
+  gets away from it.
 - Limits: `go` can take some seconds longer than its time limit if it has to get away from such a page first. A page that
   hangs while it is being left, or that shows one dialog after another without end, can still hold `go` up.
 

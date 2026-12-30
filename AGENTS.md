@@ -83,7 +83,7 @@ that says so. They don't end the script: it can be a check of the site at work.
 `vb go` does if the page hasn't answered for 3 s, and gets away; so do `back`, `forward`
 and `reload`. `page_events` says so (`script_ended`). If the page hangs again at once,
 `go` takes a new tab (`tab_replaced`). `go` to another `#part` of the same page doesn't
-get away: that is an error.
+get away: that is an error. `explore` with `--session` does what `go` does.
 
 `eval` has a limit of its own, `--timeout-ms` (30 s). A loop in your expression
 hangs the page in the same way, so prefer the readers:
