@@ -989,7 +989,8 @@ class Daemon:
                 pulse.did = None
             if cmd == "go":
                 _fspolicy.check_nav_url(args.get("url"), verb="go")     # a refused one ends no script
-                await self.get_away(entry, args["url"])
+                if args.get("url"):     # else it is an error
+                    await self.get_away(entry, args["url"])
             page = entry.session.page
             try:
                 if _self_heal():
