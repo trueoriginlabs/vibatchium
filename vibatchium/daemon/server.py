@@ -186,7 +186,9 @@ def _self_heal() -> bool:
     return os.environ.get("VIBATCHIUM_SELF_HEAL", "1").lower() not in ("0", "false", "no", "off")
 
 
-_ADDRESS = re.compile(r"\b[a-z][\w+.-]*://\S+|(?<![\w:])//\S*@\S+", re.I)
+# These go over words that a page can choose, of any length: none may look through the rest again and again.
+_WITH_SCHEME = re.compile(r"[a-z][\w+.-]{0,30}://\S+", re.I)
+_ADDRESS = re.compile(rf"{_WITH_SCHEME.pattern}|(?<![\w:])//\S+", re.I)
 # What a driver's error says if the site or the network is the reason.
 _NOT_REACHED = re.compile(r"net::ERR_|Download is starting")
 
@@ -219,12 +221,18 @@ def _from_outside(exc: BaseException) -> bool:
         isinstance(exc, PlaywrightError) and _NOT_REACHED.search(exc.message) is not None)
 
 
+def _shortened(m: re.Match) -> str:
+    if m[0].startswith("//") and "@" not in m[0]:       # no login, but another address can follow in it
+        return _WITH_SCHEME.sub(_shortened, m[0])
+    return short_address(m[0])
+
+
 def _one_line(exc: BaseException) -> str:
     """For the log: the page may have chosen some of the words, and an address can hold a key."""
     text = str(exc) or ("the time limit was over" if isinstance(exc, TimeoutError) else "")
     if isinstance(exc, PlaywrightError):        # its other lines repeat what was asked, whole
         text = text.partition("\n")[0]
-    text = _ADDRESS.sub(lambda m: short_address(m[0]), " ".join(f"{type(exc).__name__}: {text}".split()))
+    text = _ADDRESS.sub(_shortened, " ".join(f"{type(exc).__name__}: {text}".split()))
     return text if len(text) <= 500 else text[:500] + "…"
 
 

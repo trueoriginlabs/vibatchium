@@ -187,11 +187,34 @@ def test_what_may_be_a_login_is_hidden_everywhere(address, log, error, site):
     assert "S3CRET" not in proxy.short_address(address) + "".join(_place(address))
 
 
-def test_a_long_line_is_masked_quickly():
+@pytest.mark.parametrize("text", ['//cdn.test/"https://b.test/?key=S3CRET', "a" * 40 + "://bob:S3CRET@b.test/", "a" * 40 + "://bob:S3CRET/x@b.test/"])
+def test_an_address_that_begins_late_in_a_word_is_shortened_too(text):
+    assert "b.test" in _one_line(ValueError(text)) and "S3CRET" not in _one_line(ValueError(text))
+    assert "b.test" in cli._error_without_secrets(text) and "S3CRET" not in cli._error_without_secrets(text)
+    assert "S3CRET" not in cli._without_secrets(text)
+
+
+def test_an_address_without_a_scheme_and_a_login_stays():
+    for text in ("no //cdn.test/a.js?v=1 here", "no //cdn.test/" + "a" * 300, "// a comment"):
+        assert _one_line(ValueError(text)) == f"ValueError: {text}" and cli._error_without_secrets(text) == text
+
+
+# A page can choose the words of an error, and while one of these runs, every session waits.
+LONG = [("", "//-", ""), ("", "//", ""), ("x://", "[1%", ":@"), ("", "://a:", ""), ("", "//a/", "@"), ("", "'a:", ""), ("", "`", ""),
+        ("", 'navigating to "', ""), ("", "[", ""), ("", "[1", ""), ("", "a", ""), ("", "a.", ""), ("", "'//", ""), ("x://a?", ")", "a"),
+        ("http://a/", "@/?", ""), ("", " ", "x")]
+
+
+@pytest.mark.parametrize("function", [
+    lambda t: _one_line(ValueError(t)), _place, cli._error_without_secrets, cli._without_secrets, cli._place, proxy.mask_logins,
+    mask_userinfo, proxy.site_of, proxy.short_address], ids=["_one_line", "_place", "_error_without_secrets", "_without_secrets",
+                                                             "cli._place", "mask_logins", "mask_userinfo", "site_of", "short_address"])
+def test_a_long_line_is_masked_quickly(function):
+    """All of them together take about 0.3 s. One that looks through the rest again and again takes 6 s and more."""
     t0 = time.monotonic()
-    proxy.mask_logins("://a:" * 200_000)
-    proxy.mask_logins("//a/" * 200_000 + "@")
-    assert time.monotonic() - t0 < 3
+    for before, again, after in LONG:
+        function(before + again * 40_000 + after)
+        assert time.monotonic() - t0 < 4, again
 
 
 def test_list_providers_includes_built_ins():

@@ -44,7 +44,7 @@ class ProxyParseError(ValueError):
 _BAD_HOST = ("missing or invalid host or port in proxy URL. In a login, write / as %2F, "
              "? as %3F, # as %23 and % as %25")
 _AUTHORITY = re.compile(r"[^/?#]*")
-_HOST6 = re.compile(r"\[[0-9a-f:.]+(?:%[^\]]*)?\]", re.I)
+_HOST6 = re.compile(r"\[[0-9a-f:.]+(?:%[^\[\]]*)?\]", re.I)
 _BEGINS = re.compile(r"(?<=:)//|(?<![\w:/])//")
 _HEAD = re.compile(r"\s*(?:[a-z][\w+.-]*:)?//", re.I)
 

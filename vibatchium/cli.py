@@ -56,7 +56,7 @@ def _place(url: str) -> str:
 
 
 # An address in a command: as `shlex.quote` writes it, with '"'"' for a ' in it, or bare.
-_ADDRESS_RE = re.compile(r"""'(?:[a-z][\w+.-]*:|//)[^']*'(?:"'"'[^']*')*|(?:[a-z][\w+.-]*:|(?<![\w:]))//[^\s`'"]*""", re.I)
+_ADDRESS_RE = re.compile(r"""'(?:[a-z][\w+.-]*:|//)[^']*'(?:"'"'[^']*')*|(?:[a-z][\w+.-]{0,30}:|(?<![\w:]))//[^\s`'"]*""", re.I)
 
 
 def _without_secrets(advice: str) -> str:
@@ -70,7 +70,8 @@ def _without_secrets(advice: str) -> str:
 # In an error: a command, what the driver tried (it can hold spaces), a name that isn't a command, any address.
 _IN_ERROR_RE = re.compile(
     r"""(?P<command>`[^`\n]*`)|(?P<lead>net::ERR_\w+ at |navigat(?:ing|ion) to "|unknown command: |No such command ')"""
-    r"""(?P<place>[^\n]*?)(?=$|\n|", waiting until|" until|'\.)|(?P<address>[a-z][\w+.-]*://\S+|(?<![\w:])//\S*@\S+)""", re.I)
+    r"""(?P<place>[^\n]*?)(?=$|\n|", waiting until|" until|'\.)|(?P<address>[a-z][\w+.-]{0,30}://\S+|(?<![\w:])//\S+)""", re.I)
+_WITH_SCHEME = re.compile(r"[a-z][\w+.-]{0,30}://\S+", re.I)
 
 
 def _error_without_secrets(error: str) -> str:
@@ -80,8 +81,13 @@ def _error_without_secrets(error: str) -> str:
             return _without_secrets(m[0])
         if m["lead"]:
             return m["lead"] + _place(m["place"])
+        if m[0].startswith("//") and "@" not in m[0]:       # no login, but another address can follow in it
+            return _WITH_SCHEME.sub(address, m[0])
+        return address(m)
+
+    def address(m):
         place = _place(m[0])
-        return m[0] if place == m[0] else place + re.search(r"[\"')\],.;:]*$", m[0])[0]
+        return m[0] if place == m[0] else place + m[0][len(m[0].rstrip("\"')],.;:")):]
     return _IN_ERROR_RE.sub(short, error)
 
 
