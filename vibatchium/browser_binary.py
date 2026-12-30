@@ -60,6 +60,7 @@ import os
 from pathlib import Path
 
 log = logging.getLogger("vibatchium.browser_binary")
+_SAVED = object()
 
 ENV_BROWSER_BINARY = "VIBATCHIUM_BROWSER_BINARY"
 
@@ -144,7 +145,7 @@ def warn_untrusted_in_profile(profile_dir: Path, file_name: str, what: str, *,
 
 def resolve_browser_binary(profile_dir: Path, *, name: str = "?",
                            managed_root: Path | None = None,
-                           pins_root: Path | None = None
+                           pins_root: Path | None = None, pinned=_SAVED,
                            ) -> tuple[str | None, str | None]:
     """Effective executable for this profile → ``(path, source)``.
 
@@ -152,12 +153,14 @@ def resolve_browser_binary(profile_dir: Path, *, name: str = "?",
     (VIBATCHIUM_BROWSER_BINARY) or ``None`` (channel Chrome, path None).
     Raises ValueError for a configured binary that is not a runnable file. A
     browser.json inside a caller-chosen profile dir is ignored (logged).
+    ``pinned``: the pin as it is about to be saved, None for none.
     """
     from . import fspolicy
     warn_untrusted_in_profile(profile_dir, FILE_NAME, "a browser pin", name=name,
                               managed_root=managed_root)
-    pinned = load_session_browser(profile_dir, managed_root=managed_root,
-                                  pins_root=pins_root)
+    if pinned is _SAVED:
+        pinned = load_session_browser(profile_dir, managed_root=managed_root,
+                                      pins_root=pins_root)
     if pinned is not None:
         try:
             fspolicy.validate_executable(pinned, verb="browser.json")

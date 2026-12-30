@@ -162,6 +162,17 @@ def _nodriver_cdp_url(browser, requested_port: int) -> str:
     return f"http://{host}:{port}"
 
 
+def nodriver_library():
+    try:
+        import nodriver
+    except ImportError as exc:
+        raise RuntimeError(
+            "nodriver backend requires `pip install vibatchium[nodriver]`. "
+            f"(import error: {exc})"
+        ) from exc
+    return nodriver
+
+
 async def launch_nodriver_session(
     profile_dir: Path,
     *,
@@ -182,14 +193,7 @@ async def launch_nodriver_session(
 
     Requires `pip install vibatchium[nodriver]` (which pulls the `nodriver` lib).
     """
-    try:
-        import nodriver as uc  # noqa: F401
-    except ImportError as exc:
-        raise RuntimeError(
-            "nodriver backend requires `pip install vibatchium[nodriver]`. "
-            f"(import error: {exc})"
-        ) from exc
-
+    uc = nodriver_library()
     profile_dir.mkdir(parents=True, exist_ok=True)
     log.info("nodriver launch persistent context profile=%s headless=%s",
              profile_dir, headless)
@@ -323,6 +327,15 @@ def check_backend(backend: str) -> None:
         )
 
 
+def check_binary(backend: str, executable_path: str | None, executable_source: str | None) -> None:
+    """Raise if this backend can't start with this binary."""
+    if backend == "nodriver" and executable_path and executable_source == "session":
+        raise ValueError(
+            "--browser-binary is patchright-only: the nodriver backend "
+            "spawns Chrome itself. Start with --backend patchright, or "
+            "clear the pin with `start --browser-binary ''`.")
+
+
 async def launch(
     backend: str,
     profile_dir: Path,
@@ -360,11 +373,7 @@ async def launch(
                                                 device_scale_factor=device_scale_factor,
                                                 viewport=viewport, **kw)
     if backend == "nodriver":
-        if executable_path and executable_source == "session":
-            raise ValueError(
-                "--browser-binary is patchright-only: the nodriver backend "
-                "spawns Chrome itself. Start with --backend patchright, or "
-                "clear the pin with `start --browser-binary ''`.")
+        check_binary(backend, executable_path, executable_source)
         if executable_path:
             log.warning("ignoring VIBATCHIUM_BROWSER_BINARY=%s for a nodriver "
                         "launch (patchright-only)", executable_path)

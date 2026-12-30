@@ -3,6 +3,7 @@ account`. Nothing deletes or writes in it meanwhile, and a start that is refused
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from vibatchium.browser_binary import load_session_browser
 from vibatchium.daemon import caches
 
 from .test_slow_start import Rig, site  # noqa: F401 — a fixture
@@ -311,14 +313,31 @@ REFUSED = {
     "backend": ("other", {"backend": "netscape"}, "netscape"),
     "cap": ("other", {}, "VIBATCHIUM_MAX_SESSIONS"),
     "memory": ("other", {}, "memory admission floor"),
+    "nodriver-given-binary": ("other", {"backend": "nodriver"}, "patchright-only"),
+    "nodriver-saved-binary": ("other", {"profile": "pinned", "backend": "nodriver", "browser_binary": None}, "patchright-only"),
+    "nodriver-missing": ("other", {"backend": "nodriver", "browser_binary": ""}, "vibatchium[nodriver]"),
+    "proxy": ("other", {"profile": "proxied"}, "saved proxy that can't be used"),
+    "saved-binary-gone": ("other", {"profile": "gone", "browser_binary": None}, "'/nowhere/at/all' does not exist"),
+    "default-binary-gone": ("other", {"browser_binary": ""}, "VIBATCHIUM_BROWSER_BINARY is unusable"),
+    "no-folder": ("other", {"profile": "ELSEWHERE/a-file"}, "a-file"),
+    "in-no-folder": ("other", {"profile": "ELSEWHERE/a-file/account"}, "a-file"),
 }
 
 
+def _pin(profile, binary):
+    (profile / "browser.json").write_text(json.dumps({"path": binary}))
+
+
 @pytest.mark.parametrize("why", REFUSED)
-async def test_a_refused_start_writes_nothing(held, monkeypatch, why):
+async def test_a_refused_start_writes_nothing(held, monkeypatch, tmp_path, why):
     session, args, words = REFUSED[why]
-    for name in ("account", "open", "saved"):
+    for name in ("account", "open", "saved", "pinned", "proxied", "gone"):
         _profile(held.profiles, name)
+    _pin(held.profiles / "pinned", sys.executable)
+    _pin(held.profiles / "gone", "/nowhere/at/all")
+    (held.profiles / "proxied/proxy.json").write_text("{")
+    (tmp_path / "a-file").write_text("")
+    monkeypatch.setattr("vibatchium.daemon.paths.PINS_DIR", tmp_path / "pins")
     await held.start("job", profile="account")
     held.registry._entries["reader"] = _entry(held.profiles / "open")
     if why == "headed":
@@ -328,14 +347,35 @@ async def test_a_refused_start_writes_nothing(held, monkeypatch, why):
         monkeypatch.setenv("VIBATCHIUM_MAX_SESSIONS", "2")
     if why == "memory":
         monkeypatch.setattr("vibatchium.daemon.registry._ram_floor_blocked", lambda: 5)
+    if why == "nodriver-missing":
+        monkeypatch.setitem(sys.modules, "nodriver", None)
+    if why == "default-binary-gone":
+        monkeypatch.setenv("VIBATCHIUM_BROWSER_BINARY", "/nowhere/at/all")
     if args.get("profile") == "PATH":
         args = {**args, "profile": str(held.profiles / "account")}
-    before = _tree(held.profiles)
-    out = await held.call("start", session, **{"headless": True, **POSTURE, **args})
+    if "ELSEWHERE" in args.get("profile", ""):
+        args = {**args, "profile": args["profile"].replace("ELSEWHERE", str(tmp_path))}
+    args = {k: v for k, v in {"headless": True, **POSTURE, **args}.items() if v is not None}
+    before = _tree(tmp_path)
+    out = await held.call("start", session, **args)
     assert not out["ok"] and words in out["error"], out
-    assert _tree(held.profiles) == before
+    assert _tree(tmp_path) == before
     held.registry._entries.clear()
     await held.end()
+
+
+@pytest.mark.parametrize("saved, args", [
+    (sys.executable, {"backend": "nodriver", "browser_binary": ""}), ("/nowhere/at/all", {"browser_binary": ""}),
+    ("/nowhere/at/all", {"browser_binary": sys.executable})], ids=["nodriver", "clear", "another"])
+async def test_what_the_error_about_a_saved_binary_names_repairs_it(held, monkeypatch, saved, args):
+    """What counts is the browser as it will be, not the one that is still saved."""
+    monkeypatch.setitem(sys.modules, "nodriver", SimpleNamespace())
+    account = _profile(held.profiles, "account")
+    _pin(account, saved)
+    held.go_on.set()
+    out = await held.call("start", "account", headless=True, **args)
+    assert "no browser in this test" in out["error"], out       # so far it came
+    assert load_session_browser(account, managed_root=held.profiles) == (args["browser_binary"] or None)
 
 
 async def test_the_settings_of_a_running_session_go_to_its_own_folder(held):

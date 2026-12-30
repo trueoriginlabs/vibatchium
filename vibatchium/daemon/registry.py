@@ -1079,6 +1079,20 @@ class SessionRegistry:
         if name not in self._warm_sessions and name not in self._warm_tasks:       # see _start
             self._check_memory(name)
 
+    def check_launch(self, name: str, pdir: Path, backend: str, binary: str | None) -> None:
+        """Raise if it is certain that the launch would: the launch asks the same again. Writes nothing.
+        ``binary``: what the start saves first, "" if it takes the saved one away, None if that stays."""
+        there = next(p for p in (pdir, *pdir.parents) if os.path.lexists(p))
+        if not there.is_dir() or not os.access(there, os.W_OK | os.X_OK):
+            raise RuntimeError(f"{pdir} can't be a profile: {there} is no folder, or vb can't write there")
+        self._saved_proxy(name, pdir)
+        from . import backends as _backends
+        from ..browser_binary import resolve_browser_binary
+        path, source = resolve_browser_binary(pdir, name=name, **({} if binary is None else {"pinned": binary or None}))
+        _backends.check_binary(backend, path, source)
+        if backend == "nodriver":
+            _backends.nodriver_library()
+
     def _check_memory(self, name: str) -> None:
         """0.12.0: the memory admission floor. Opt-in; default 0 = no-op. Raised as SessionLimitError so
         callers that degrade on a full cap (e.g. `vb research`) treat it the same way."""
@@ -1216,6 +1230,18 @@ class SessionRegistry:
         entry.flags["backend"] = backend
         return entry
 
+    @staticmethod
+    def _saved_proxy(name: str, profile_dir: Path) -> tuple[str | None, dict | None]:
+        """Its address, and what the browser gets."""
+        from ..proxy import load_session_proxy, parse
+        try:
+            url = load_session_proxy(profile_dir)
+            return url, parse(url) if url else None
+        except ValueError as exc:    # going on would show the real address
+            raise RuntimeError(
+                f"session {name!r} has a saved proxy that can't be used ({exc}). Set it "
+                f"again with `vb proxy set`, or remove it with `vb proxy clear`") from None
+
     def _load_session_overrides(self, name: str, profile_dir: Path):
         """Resolve the persisted per-session proxy (proxy.json) + geo (geo.json) +
         gpu (gpu.json/env, host-gated) for a profile dir. Returns
@@ -1228,15 +1254,7 @@ class SessionRegistry:
         relaunch RE-READS gpu.json (incl the de-twin node), carrying the GPU posture
         forward on crash recovery (persist-never-re-derive).
         """
-        from ..proxy import load_session_proxy, parse as _parse_proxy
-        proxy_cfg = None
-        try:
-            if proxy_url := load_session_proxy(profile_dir):
-                proxy_cfg = _parse_proxy(proxy_url)
-        except ValueError as exc:    # going on would show the real address
-            raise RuntimeError(
-                f"session {name!r} has a saved proxy that can't be used ({exc}). Set it "
-                f"again with `vb proxy set`, or remove it with `vb proxy clear`") from None
+        proxy_url, proxy_cfg = self._saved_proxy(name, profile_dir)
         from ..geo import country_from_proxy_url, load_session_geo, resolve_geo
         geo_cfg = load_session_geo(profile_dir)
         if proxy_cfg is not None and geo_cfg is None:

@@ -1049,6 +1049,7 @@ def register_all(daemon) -> None:
             if _no_display:
                 raise HeadedNoDisplayError(_no_display)
             d.registry.check_start(name, profile_dir, want_ephemeral)
+            d.registry.check_launch(name, profile_dir, backend, binary)
 
         # `--browser-binary PATH` persists to browser.json, the same pattern as
         # --gpu/--scale below: before the already-running return, resolved from disk
