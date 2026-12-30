@@ -552,6 +552,9 @@ class SessionRegistry:
         # The sessions whose Chrome isn't there yet, in the order in which they came. The lock is
         # free meanwhile. Each has its name, its profile and its place in the limits.
         self._starting: dict[str, _starting.Starting] = {}
+        # Those whose Chrome is being started again after a crash. The session has its name and its
+        # profile until somebody closes it: then its note goes to the others.
+        self._relaunches: dict[str, _starting.Starting] = {}
         self._ending = False
         # Launches that nobody waits for, until they are cleared away.
         self._leftovers: dict[asyncio.Task, _starting.Starting] = {}
@@ -871,7 +874,7 @@ class SessionRegistry:
         if user is None or user == but:
             return
         note = self._starting.get(user)
-        if user not in self._entries and (note is None or note.leftover is not None):
+        if user not in self._entries and (note is None or note.closed or note.leftover is not None):
             raise RuntimeError(f"the profile {folder.name!r} is in use: the browser of session {user!r} is still ending. "
                                f"Try again in some seconds")
         raise RuntimeError(f"the profile {folder.name!r} is in use by session {user!r}{', which is just starting' if note else ''}. "
@@ -1007,13 +1010,16 @@ class SessionRegistry:
                 note.leftover = asyncio.ensure_future(self._shut(note.name, entry))
             raise
         finally:
-            if note.leftover is not None:
-                self._keep_leftover(note)
-            if note.leftover is None or note.attaches:      # a late connection holds no profile
-                self._over(note)
-            else:
-                note.leftover.add_done_callback(lambda _: self._over(note))
+            self._over_when_gone(note)
         return entry
+
+    def _over_when_gone(self, note: _starting.Starting) -> None:
+        if note.leftover is not None:
+            self._keep_leftover(note)
+        if note.leftover is None or note.attaches:      # a late connection holds no profile
+            self._over(note)
+        else:
+            note.leftover.add_done_callback(lambda _: self._over(note))
 
     def _keep_leftover(self, note: _starting.Starting) -> None:
         self._leftovers[note.leftover] = note
@@ -1021,12 +1027,15 @@ class SessionRegistry:
 
     def _over(self, note: _starting.Starting) -> None:
         """The session is there, or nothing is left of it."""
-        self._starting.pop(note.name, None)
+        for notes in (self._starting, self._relaunches):
+            if notes.get(note.name) is note:
+                del notes[note.name]
         if note.leftover is not None and note.leftover.done():
             self._leftovers.pop(note.leftover, None)
         note.over.set()
-        if note.leftover is not None and note.ephemeral and (note.profile_dir / _THROWAWAY).exists():
-            # Whoever started it couldn't delete the profile: a Chrome was still writing to it.
+        if (note.leftover is not None or note.closed) and note.ephemeral and note.name not in self._entries and (
+                note.profile_dir / _THROWAWAY).exists():
+            # Whoever started or closed it couldn't delete the profile: a Chrome was still writing to it.
             self._remove_throwaway(note.name, note.profile_dir)
 
     def _remove_throwaway(self, name: str, folder: Path) -> None:
@@ -1052,9 +1061,10 @@ class SessionRegistry:
     async def end_starts(self) -> None:
         """The daemon ends: no Chrome that is just starting may stay behind, and none starts any more."""
         self._ending = True
-        for note in list(self._starting.values()):
+        notes = [*self._starting.values(), *self._relaunches.values()]
+        for note in notes:
             note.close(grace_s=3)
-        waits = [asyncio.ensure_future(note.over.wait()) for note in self._starting.values()]
+        waits = [asyncio.ensure_future(note.over.wait()) for note in notes]
         waits += [task for task, note in self._leftovers.items() if not note.attaches]
         if waits:
             await asyncio.wait(waits, timeout=20)
@@ -1312,7 +1322,7 @@ class SessionRegistry:
         extra = {"persona": persona_cfg} if persona_cfg else {}
         bin_kw.update(extra)
 
-        note = self._starting.get(name) or _starting.Starting(name, False, profile_dir)     # that is a relaunch
+        note = self._starting.get(name) or self._relaunches.get(name) or _starting.Starting(name, False, profile_dir)
 
         async def _do_launch():
             # A relaunch that took too long is still being cleared away, and that would end this one too.
@@ -1363,6 +1373,8 @@ class SessionRegistry:
         entry = self._entries.get(name)
         if entry is None:
             raise RuntimeError(f"cannot relaunch unknown session {name!r}")
+        if self._ending:
+            raise RuntimeError("vb's daemon is shutting down")
         old = entry.session
         if old.mode == "attach":
             # We don't own a foreign Chrome — tearing it down would kill the
@@ -1370,6 +1382,18 @@ class SessionRegistry:
             raise RuntimeError(
                 f"attach session {name!r} lost its browser — re-attach with "
                 f"`vb attach` (auto-relaunch only applies to launched sessions)")
+        note = self._relaunches[name] = _starting.Starting(name, entry.ephemeral, entry.profile_dir)
+        note.placed = True
+        try:
+            return await self._relaunch(name, entry, note)
+        except BaseException as exc:
+            note.error = str(exc) or type(exc).__name__
+            raise
+        finally:
+            self._over_when_gone(note)
+
+    async def _relaunch(self, name: str, entry: SessionEntry, note: _starting.Starting) -> SessionEntry:
+        old = entry.session
         from . import file_chooser as _file_chooser
         # A pending `upload --next` arm can't survive the browser it was bound
         # to: settle it with the reason now (before teardown reports a plain
@@ -1390,11 +1414,12 @@ class SessionRegistry:
         # the entry.lock we hold) may have popped this entry during the
         # multi-second launch above. Adopting sess into an orphaned entry would
         # leak an untracked Chrome that keeps the profile SingletonLock for the
-        # daemon's lifetime (close_all/shutdown only iterate _entries). Re-check
+        # daemon's lifetime (close_all/shutdown only iterate _entries). `close`
+        # tells our note, which ends a launch that takes long. Re-check
         # ownership; if lost, tear the fresh Chrome down and surface a clean
         # error rather than orphan it. (No cross-lock acquisition — invariant
         # preserved.)
-        if self._entries.get(name) is not entry:
+        if self._entries.get(name) is not entry or note.closed:
             await self._end_browser(name, entry.profile_dir, sess)
             raise RuntimeError(
                 f"session {name!r} was closed during self-heal relaunch; "
@@ -1512,6 +1537,9 @@ class SessionRegistry:
             log.info("session %s closed while its browser is starting", name)
             note.close()        # whoever starts it sees to the rest
             return True
+        if (note := self._relaunches.get(name)) is not None:
+            note.close()
+            self._starting[name] = note
         await self._shut(name, entry)
         return True
 

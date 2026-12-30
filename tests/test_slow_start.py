@@ -413,6 +413,85 @@ def test_the_daemon_ends_beside_a_wedged_browser(wedged):
     assert not _browsers(wedged, "acct")
 
 
+# ─── a browser that is started again after a crash ──────────────────────
+
+
+def _relaunching(rig, **start):
+    """The Chrome of `acct` has died, a `go` starts it again, slowly, and somebody closes the session."""
+    rig("start", "acct", headless=True, **start)
+    rig("go", "acct", url=rig.site.url + "/one")
+    rig("eval", "acct", expr="(document.cookie = 'login=yes; max-age=9999999', localStorage.k = 'v')")
+    if not start.get("ephemeral"):      # closed once, so that Chrome has written it down
+        rig("session_close", name="acct")
+        rig("go", "acct", url=rig.site.url + "/one")
+    if "browser_binary" not in start:
+        rig.pin("acct", rig.slow)
+    before = len(rig.launches("acct"))
+    for pid in _browsers(rig, "acct"):
+        os.kill(pid, signal.SIGKILL)
+    time.sleep(0.5)
+    go = rig.later("go", "acct", url=rig.site.url + "/one")
+    end = time.monotonic() + 20
+    while len(rig.launches("acct")) == before:
+        assert time.monotonic() < end and not go.done()
+        time.sleep(0.05)
+    rig("session_close", name="acct")
+    return go
+
+
+def test_a_profile_is_in_use_until_its_relaunch_has_ended(rig):
+    go = _relaunching(rig)
+    assert rig.session("acct").get("starting") is True
+    for cmd, args in (("session_delete", {"name": "acct"}), ("start", {"headless": True, "profile": "acct"})):
+        error, took = rig.later(cmd, "other", **args).result(5)
+        assert "still ending" in error and took < 2, (cmd, error)
+    assert len(_browsers(rig, "acct")) == 1
+    assert "closed" in go.result(30)[0]
+    assert rig.free("acct", 10) and not _browsers(rig, "acct")
+    # Nobody has it now, and the login is there.
+    assert rig("start", "other", headless=True, profile="acct", browser_binary="")["started"]
+    rig("go", "other", url=rig.site.url + "/one")
+    assert rig("eval", "other", expr="document.cookie + '|' + localStorage.k")["value"] == "login=yes|v"
+
+
+def test_a_go_after_that_close_waits_and_starts_anew(rig):
+    _relaunching(rig)
+    out, _ = rig.later("go", "acct", url=rig.site.url + "/one").result(60)
+    assert out["title"] == "one", out
+    assert len(_browsers(rig, "acct")) == 1
+
+
+def test_a_throwaway_profile_does_not_come_back_with_a_relaunch(rig):
+    go = _relaunching(rig, ephemeral=True, browser_binary=rig.slow)
+    go.result(30)
+    assert rig.free("acct", 10) and not _browsers(rig, "acct")
+    assert not (rig.daemon.home / ".config/vibatchium/profiles/acct").exists()
+
+
+def test_a_relaunch_that_works_leaves_nothing_behind(rig):
+    rig("go", "acct", url=rig.site.url + "/one")
+    for pid in _browsers(rig, "acct"):
+        os.kill(pid, signal.SIGKILL)
+    time.sleep(0.5)
+    assert rig("go", "acct", url=rig.site.url + "/one")["title"] == "one"
+    rig("session_close", name="acct")
+    assert rig.free("acct", 0) and rig("session_delete", name="acct")["deleted"] is True
+
+
+def test_the_daemon_ends_while_a_relaunch_hangs(rig):
+    rig("go", "acct", url=rig.site.url + "/one")
+    rig.pin("acct", rig.hangs)
+    for pid in _browsers(rig, "acct"):
+        os.kill(pid, signal.SIGKILL)
+    time.sleep(0.5)
+    rig.later("go", "acct", url=rig.site.url + "/one")
+    rig.wait_for_a_start()
+    time.sleep(0.5)
+    rig("shutdown")
+    rig.daemon._proc.wait(40)
+    assert rig.none_left(3) and not _browsers(rig, "acct")
+
+
 # ─── without a browser ──────────────────────────────────────────────────
 
 

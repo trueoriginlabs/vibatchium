@@ -45,6 +45,7 @@ def _chrome_has_it_open(profile):
 
 
 _RUNNING: list = []
+_LAUNCH_FOR = R.SessionRegistry._launch_for
 
 
 @pytest.fixture(autouse=True)
@@ -388,6 +389,53 @@ async def test_a_wedged_browser_with_handles_is_ended(reg, stands_still):
     reg._entries["s"] = entry
     await asyncio.wait_for(reg.close("s"), 5)
     assert stands_still == ["s"]
+
+
+@pytest.mark.parametrize("ephemeral", [False, True])
+@pytest.mark.parametrize("ends", ["works", "fails", "is cancelled", "is closed", "is closed and fails", "is closed late"])
+async def test_a_relaunch_leaves_no_note_behind(reg, monkeypatch, ends, ephemeral):
+    """Only the open session has the profile afterwards, or nobody."""
+    from vibatchium.daemon import starting
+    folder = R.PROFILES_DIR / "s"
+    folder.mkdir(parents=True)
+    R.mark_throwaway(folder)
+
+    async def driver(self):
+        return None
+
+    async def launch(*a, **kw):
+        await asyncio.sleep(0.6 if ends == "is closed late" else 0.2)
+        if ends.endswith("fails"):
+            raise RuntimeError("no such browser")
+        return types.SimpleNamespace(profile_dir=a[1], headless=True, mode="launch", noticed=None)
+
+    async def close(sess):
+        closed.append(sess)
+    closed, old = [], types.SimpleNamespace(mode="launch", headless=True, file_chooser=None, noticed=None)
+    monkeypatch.setattr(R.SessionRegistry, "_ensure_pw", driver)
+    monkeypatch.setattr("vibatchium.daemon.backends.launch", launch)
+    monkeypatch.setattr("vibatchium.daemon.backends.close", close)
+    monkeypatch.setattr("vibatchium.daemon.file_chooser.abandon", lambda *_: None)
+    monkeypatch.setattr(R.SessionRegistry, "_launch_for", _LAUNCH_FOR)
+    monkeypatch.setattr(starting.Starting.close, "__defaults__", (0.1 if ends == "is closed late" else 5,))
+    entry = reg._entries["s"] = R.SessionEntry(name="s", profile_dir=folder, session=old, ephemeral=ephemeral)
+    task = asyncio.ensure_future(reg.relaunch("s"))
+    await asyncio.sleep(0.05)
+    assert reg.user_of(folder) == "s"
+    if ends == "is cancelled":
+        task.cancel()
+    if gone := ends.startswith("is closed"):
+        await reg.close("s")
+        assert reg.user_of(folder) == "s" and folder.exists()       # until that browser has gone
+        with pytest.raises(RuntimeError, match="still ending"):
+            reg.refuse_if_starting("s")
+    [out] = await asyncio.gather(task, return_exceptions=True)
+    assert (out is entry) is (ends == "works"), out
+    await asyncio.sleep(1.2)
+    assert not (reg._relaunches or reg._starting or reg._leftovers)
+    assert reg.user_of(folder) == (None if gone else "s")
+    assert folder.exists() is not (gone and ephemeral)
+    assert len(closed) == 1 + (gone and "fails" not in ends) + gone + (ends == "is cancelled")
 
 
 async def test_a_driver_that_does_not_start_is_given_up(reg, monkeypatch):
