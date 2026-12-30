@@ -34,6 +34,7 @@ class Rig:
         self.slow = self._browser(tmp_path / "slow", f'sleep 4; echo "up $(date +%s.%N) $*" >> {self.log}; exec {CHROME} "$@"')
         # Its helper holds the lines to the driver open, so the driver doesn't notice the end.
         self.dies = self._browser(tmp_path / "dies", "sleep 7777 & sleep 1.5; exit 1")
+        self.ends = self._browser(tmp_path / "ends", "exit 1")
         self.dies_unseen = self._browser(tmp_path / "dies-unseen", "sleep 7777 & exit 1")
         self.daemon = IsolatedDaemon(extra_env={"VIBATCHIUM_PLUGINS": "0", **env}, warm="VIBATCHIUM_WARM" in env).start()
         self.pool = ThreadPoolExecutor(8)
@@ -226,6 +227,25 @@ def test_a_browser_that_ends_before_anybody_has_seen_it(rig):
     error, took = rig.later("start", "one", headless=True, browser_binary=rig.dies_unseen).result(80)
     assert "ended while it was starting" in error and took < 70, (error, took)
     assert rig.free("one", 5)
+
+
+@pytest.mark.parametrize("binary", ["dies", "ends"])
+def test_a_throwaway_start_that_fails_leaves_no_folder(rig, binary):
+    folder = rig.daemon.home / ".config/vibatchium/profiles/tmp"
+    error, _ = rig.later("start", "tmp", headless=True, ephemeral=True, browser_binary=getattr(rig, binary)).result(60)
+    assert isinstance(error, str) and rig.free("tmp", 5)
+    end = time.monotonic() + 3
+    while folder.exists() and time.monotonic() < end:
+        time.sleep(0.1)
+    assert not folder.exists()
+
+
+def test_a_throwaway_start_that_fails_keeps_its_proxy(rig):
+    """Or the next try would show the real address."""
+    rig("proxy_set", "tmp", url="http://127.0.0.1:9")
+    error, _ = rig.later("start", "tmp", headless=True, ephemeral=True, browser_binary=rig.ends).result(60)
+    assert isinstance(error, str) and rig.free("tmp", 5)
+    assert (rig.daemon.home / ".config/vibatchium/profiles/tmp/proxy.json").exists()
 
 
 def test_the_limit(rig):

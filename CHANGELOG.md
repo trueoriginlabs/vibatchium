@@ -132,6 +132,8 @@ other sessions, `go` gets away from a page whose script never ends, and `reload`
 - If a session was closed while `go` started its crashed Chrome again, its profile counted as free: another session
   could open it, and deleting it didn't last. If the daemon ended just then, that Chrome could stay. **Now** the profile
   is in use until that Chrome has gone, and it goes with the daemon.
+- `start --ephemeral` left its profile folder if its Chrome ended at once. **Now** it doesn't, unless a proxy is set
+  there: without it the next try would show the real address.
 - Limits: if the driver is killed just while a Chrome hangs at its start, that Chrome stays. On systems without `/proc`
   vb doesn't see that a Chrome has ended.
 

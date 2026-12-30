@@ -1033,9 +1033,9 @@ class SessionRegistry:
         if note.leftover is not None and note.leftover.done():
             self._leftovers.pop(note.leftover, None)
         note.over.set()
-        if (note.leftover is not None or note.closed) and note.ephemeral and note.name not in self._entries and (
-                note.profile_dir / _THROWAWAY).exists():
-            # Whoever started or closed it couldn't delete the profile: a Chrome was still writing to it.
+        if note.error is not None and note.ephemeral and note.name not in self._entries and (
+                note.profile_dir / _THROWAWAY).exists() and not (note.profile_dir / "proxy.json").exists():
+            # Not with a proxy: the next try would go out without it, and show the real address.
             self._remove_throwaway(note.name, note.profile_dir)
 
     def _remove_throwaway(self, name: str, folder: Path) -> None:
