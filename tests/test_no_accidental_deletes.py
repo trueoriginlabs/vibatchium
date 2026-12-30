@@ -391,6 +391,24 @@ async def test_a_wedged_browser_with_handles_is_ended(reg, stands_still):
     assert stands_still == ["s"]
 
 
+async def test_the_profile_of_a_browser_ahead_that_took_too_long_is_in_use_until_it_has_gone(reg, stands_still, monkeypatch):
+    from vibatchium.daemon import starting
+    gone, folder = asyncio.Event(), R.PROFILES_DIR / "brief"
+
+    async def launch(*a, **kw):
+        await gone.wait()
+        raise RuntimeError("the browser has gone")
+    monkeypatch.setattr("vibatchium.daemon.backends.launch", launch)
+    monkeypatch.setattr(starting.Starting, "limit_s", 0.1)
+    reg.schedule_prewarm("brief", folder, headless=True)
+    note, task = reg._warm_notes["brief"], reg._warm_tasks["brief"]
+    await asyncio.sleep(0.4)
+    assert note.leftover is not None and reg.user_of(folder) == "brief"
+    gone.set()
+    await asyncio.wait_for(task, 3)
+    assert reg.user_of(folder) is None
+
+
 @pytest.mark.parametrize("ephemeral", [False, True])
 @pytest.mark.parametrize("ends", ["works", "fails", "is cancelled", "is closed", "is closed and fails", "is closed late"])
 async def test_a_relaunch_leaves_no_note_behind(reg, monkeypatch, ends, ephemeral):

@@ -152,6 +152,8 @@ def test_the_other_sessions_go_on(rig):
     error, _ = hanging.result(30)
     assert "'stuck' was closed while its browser was starting" in error
     assert rig.none_left(5) and rig.free("stuck", 5)
+    time.sleep(1)
+    assert len(rig.starts()) == 1       # it was asked for its user agent, and then nobody wanted it any more
 
 
 def test_the_command_line_says_that_it_starts(rig):
@@ -589,6 +591,67 @@ def test_a_browser_that_nobody_has_seen(tmp_path, monkeypatch, why):
             for pid in having(helper):
                 os.kill(pid, signal.SIGKILL)
             await reg.close_all()
+    asyncio.run(run())
+
+
+def test_whatever_comes_of_a_launch_after_its_end_goes(monkeypatch):
+    """The driver can go on with a launch that vb has given up."""
+    from vibatchium.daemon import starting
+    monkeypatch.setattr(starting, "ENDED_S", 0.2)
+
+    async def run():
+        over, begun = asyncio.Event(), []
+
+        def begin(marked):
+            begun.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", marked.arg], start_new_session=True))
+
+        async def call():
+            this = starting.THIS.get()
+            this.browser.asked()
+            begun.append(this.browser)
+            begin(this.browser)
+            await over.wait()
+            raise RuntimeError("the driver has given up too")
+        note = starting.Starting("s", False, "/nowhere")
+        task = asyncio.ensure_future(starting.launch(call(), note, None))
+        await asyncio.sleep(1)
+        begun[1].kill()
+        begun[1].wait()
+        with pytest.raises(RuntimeError, match="ended while it was starting"):
+            await task
+        await note.leftover         # name and profile are free
+        begin(begun[0])
+        try:
+            assert await asyncio.to_thread(begun[2].wait, 5) == -signal.SIGKILL
+        finally:
+            begun[2].kill()
+            over.set()
+            await asyncio.wait(set(starting._REST))
+    asyncio.run(run())
+
+
+def test_a_browser_that_comes_too_late_and_stands_still_goes(monkeypatch):
+    from vibatchium.daemon import settle, starting
+    monkeypatch.setattr(starting, "bounded", lambda call, what, _limit: settle.bounded(call, what, 0.2))
+
+    async def run():
+        async def call():
+            marked = starting.THIS.get().browser
+            await asyncio.sleep(0.3)
+            return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", marked.asked()], start_new_session=True)
+
+        async def close(browser):
+            closing.append(browser)
+            await asyncio.Event().wait()
+        note, closing = starting.Starting("s", False, "/nowhere"), []
+        note.close(grace_s=0.1)
+        with pytest.raises(RuntimeError, match="was closed while"):
+            await starting.launch(call(), note, close)
+        await asyncio.wait_for(note.leftover, 5)
+        try:
+            assert await asyncio.to_thread(closing[0].wait, 3) == -signal.SIGKILL
+        finally:
+            closing[0].kill()
     asyncio.run(run())
 
 
