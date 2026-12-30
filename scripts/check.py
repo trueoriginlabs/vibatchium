@@ -27,7 +27,7 @@ RISKY = (
     ".github/workflows/publish.yml", ".github/workflows/publish-mcp.yml",
     ".github/workflows/test.yml", "scripts/check.py", "pyproject.toml",
     *(f"vibatchium/{name}.py" for name in (
-        "old_vault", "login", "proxy", "fetch", "fspolicy", "client", "updates", "caps", "rest",
+        "old_vault", "secrets", "login", "proxy", "fetch", "fspolicy", "client", "updates", "caps", "rest",
         "mcp_server", "setup_cmd", "browser_binary")),
     *(f"vibatchium/daemon/{name}.py" for name in (
         "driver_guard", "file_guard", "server", "paths", "backends", "browser")),
