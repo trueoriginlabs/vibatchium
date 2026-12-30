@@ -1029,7 +1029,8 @@ def extract_hidden_text(html: str) -> dict:
 
     # Regex fallback for things the parser may have missed (always run
     # so a parser failure doesn't silently lose comments / zero-widths)
-    for m in re.finditer(r"<!--([\s\S]*?)-->", html):
+    # Only as far as the last end: a beginning without one would look through the rest of the page, each time.
+    for m in re.finditer(r"<!--([\s\S]*?)-->", html[:html.rfind("-->") + 3]):
         c = m.group(1).strip()
         if c and c not in chunks:
             chunks.append(c)
@@ -1062,8 +1063,11 @@ def classify_html(html: str) -> dict:
     hidden_doc = extract_hidden_text(html)
     hidden_class = classify(hidden_doc["hidden_text"])
     # Best-effort visible: strip tags + comments + extract text
-    visible = re.sub(r"<!--[\s\S]*?-->", "", html)
-    visible = re.sub(r"<[^>]+>", " ", visible)
+    # Only as far as the last end, as in `extract_hidden_text`.
+    end = html.rfind("-->") + 3
+    visible = re.sub(r"<!--[\s\S]*?-->", "", html[:end]) + html[end:]
+    end = visible.rfind(">") + 1
+    visible = re.sub(r"<[^>]+>", " ", visible[:end]) + visible[end:]
     visible_class = classify(visible)
     # Combined risk = max of the two
     ranks = {"none": 0, "low": 1, "high": 2}

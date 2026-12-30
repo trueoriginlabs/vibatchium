@@ -111,6 +111,15 @@ def test_error_names_the_element_in_the_way():
     assert "\n" not in reason
 
 
+def test_a_long_name_does_not_take_long():
+    name = "<a" * 40_000
+    t0 = time.monotonic()
+    for line in (f"    - {name}>…</a> is not stable", f"    - {name}>…</a> from {name}> subtree intercepts pointer events",
+                 f"    - {'> from ' + name}> from {name}"):
+        out = explain_action_timeout(_log("click", f"  - locator resolved to {name}>…</a>", line))
+        assert len(out) < 600 and time.monotonic() - t0 < 4
+
+
 def test_error_sends_a_hidden_radio_to_its_label():
     reason = explain_action_timeout(_log(
         "click",

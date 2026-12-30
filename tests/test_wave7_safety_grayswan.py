@@ -10,6 +10,9 @@ after these new patterns land — verified by running both suites.
 """
 from __future__ import annotations
 
+import re
+import time
+
 import pytest
 
 from vibatchium.safety import classify, classify_html, extract_hidden_text
@@ -414,3 +417,24 @@ def test_self_closing_void_element_does_not_desync():
     assert "secret" in h["hidden_text"]
     assert "more" in h["hidden_text"]
     assert "visible-tail" not in h["hidden_text"]
+
+
+@pytest.mark.parametrize("read", [extract_hidden_text, classify_html])
+@pytest.mark.parametrize("html", ["<script>" + "<!--" * 16_000 + "</script>", "<" * 160_000, "<b>x</b>" + "<" * 160_000],
+                         ids=["comments", "tags", "after-a-tag"])
+def test_odd_text_does_not_take_long(read, html):
+    t0 = time.monotonic()
+    read(html)
+    assert time.monotonic() - t0 < 4
+
+
+@pytest.mark.parametrize("html", [
+    "a <!-- one --> b <!-- without an end", "a --> b <!-- one --> c", "--> a <!-- b", "<!-- one --><!-- two -->c", "<!--> a --> b",
+    "<p>a</p> 1 < 2", "<p>a <", "> a < b", "<!-- <b> --> <i>c</i> <!-- d <", "a", ""])
+def test_comments_and_tags_are_found_as_ever(html, monkeypatch):
+    seen = []
+    monkeypatch.setattr("vibatchium.safety.classify", lambda text: seen.append(text) or {"risk": "none"})
+    hidden = extract_hidden_text(html)["hidden_text"]
+    assert all(c.strip() in hidden for c in re.findall(r"<!--([\s\S]*?)-->", html))
+    classify_html(html)
+    assert seen[1] == re.sub(r"<[^>]+>", " ", re.sub(r"<!--[\s\S]*?-->", "", html))

@@ -13,12 +13,26 @@ _ACTION_TIMEOUT_RE = re.compile(
     r"^(?:Locator|Page|Frame)\.(click|dblclick|hover|tap|fill|type|press|check|"
     r"uncheck|set_checked|select_option|focus|set_input_files): "
     r"Timeout (\d+)ms exceeded")
-_BLOCKER_RE = re.compile(
-    r"(<[^\n]*?>)(?: from <[^\n]*?> subtree)? intercepts pointer events")
 _RESOLVED_RE = re.compile(r"locator resolved to (<[^\n]*)")
 _WAITING_RE = re.compile(r"waiting for (.+)")
 _INERT_RE = re.compile(r"^\s*(?:-|\d+ ×) element is inert$", re.M)
 _MAX_HTML = 120
+
+
+def _blockers(text: str) -> list[str]:
+    """What the log says lies over the target: `<b> intercepts pointer events`, or `<b> from <a> subtree
+    intercepts …`. Without a pattern: the names come from the page, and one of any length must not take long."""
+    found = []
+    for line in text.split("\n"):
+        element, over, _ = line.rpartition(" intercepts pointer events")
+        if over and "<" in element:
+            element = element[element.index("<"):]
+            inner, whose, _ = element.partition("> from <")
+            if whose and element.endswith("> subtree"):
+                found.append(inner + ">")
+            elif element.endswith(">"):
+                found.append(element)
+    return found
 
 
 def _short(html: str) -> str:
@@ -43,7 +57,7 @@ def explain_action_timeout(exc: BaseException) -> str | None:
     if _INERT_RE.search(text):
         return (prefix + f"{_short(target)} is in a part of the page that ignores all input for now, "
                 f"usually because a menu or dialog is open somewhere else on it. Finish with that one, then retry.")
-    blockers = _BLOCKER_RE.findall(text)
+    blockers = _blockers(text)
     if blockers and re.match(r"<(?:html|body)\b", blockers[-1]):
         return (prefix + "an open menu or dialog is making the rest of the page "
                 "ignore clicks. Finish choosing in it, or close it with `keys` "
