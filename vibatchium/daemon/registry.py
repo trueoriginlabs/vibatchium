@@ -1021,8 +1021,13 @@ class SessionRegistry:
             self._remove_throwaway(note.name, note.profile_dir)
 
     def _remove_throwaway(self, name: str, folder: Path) -> None:
-        """The profile of an ephemeral session that has ended. Without an `await` between the question
+        """The profile of an ephemeral session that has ended. Without an `await` between the questions
         and the deed."""
+        if not _within_profiles_dir(folder):
+            # Ephemeral means "throw away the managed profile", never "rmtree an arbitrary directory":
+            # `--profile` can be any folder.
+            log.warning("ephemeral session %s: profile %s is outside PROFILES_DIR — not deleting", name, folder)
+            return
         if (user := self.user_of(folder)) is not None:
             log.warning("ephemeral session %s: its profile stays, session %s has it now", name, user)
             return
@@ -1559,13 +1564,6 @@ class SessionRegistry:
         # profile is never deleted. We return early so an ephemeral session is
         # never warm-recycled (there'd be no dir left to reopen).
         if entry.ephemeral and name != DEFAULT_SESSION_NAME:
-            if not _within_profiles_dir(profile_dir):
-                # Safety guard: refuse to delete a dir outside PROFILES_DIR (e.g.
-                # an absolute `--profile` path). Ephemeral means "throw away the
-                # managed profile", never "rmtree an arbitrary directory".
-                log.warning("ephemeral session %s: profile %s is outside "
-                            "PROFILES_DIR — not deleting", name, profile_dir)
-                return
             # Cancel any in-flight/parked prewarm BEFORE deleting so it can't
             # race us and re-create the dir (delete_profile_dir awaits the same
             # cancel for the same reason).

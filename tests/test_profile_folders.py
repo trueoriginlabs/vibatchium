@@ -187,6 +187,19 @@ async def test_a_throwaway_folder_that_another_start_has_taken_stays(held, monke
     await held.end()
 
 
+@pytest.mark.parametrize("where", ["elsewhere", "link", "all-profiles"])
+async def test_only_a_profile_of_vb_is_ever_deleted_as_a_throwaway(held, tmp_path, where):
+    """Whatever stands in the folder: it may be the user's own, and `.vb-throwaway` a copy."""
+    folder = held.profiles if where == "all-profiles" else tmp_path / "elsewhere"
+    folder.mkdir(exist_ok=True)
+    for name in (".vb-throwaway", "precious.txt"):
+        (folder / name).write_text("")
+    if where == "link":
+        (held.profiles / "link").symlink_to(folder)
+    held.registry._remove_throwaway("tmp", held.profiles / "link" if where == "link" else folder)
+    assert (folder / "precious.txt").exists()
+
+
 async def test_no_browser_is_warmed_up_in_a_folder_in_use(held, monkeypatch):
     """It would delete the list of the open tabs, and its Chrome couldn't start anyway."""
     monkeypatch.setenv("VIBATCHIUM_WARM", "both")
@@ -296,6 +309,18 @@ def rig(tmp_path, site):  # noqa: F811
     rig = Rig(tmp_path, site)
     yield rig
     rig.close()
+
+
+def test_a_folder_elsewhere_survives_a_close_during_the_start(rig, tmp_path):
+    folder = tmp_path / "elsewhere"
+    folder.mkdir()
+    for name in (".vb-throwaway", "precious.txt"):
+        (folder / name).write_text("")
+    start = rig.later("start", "tmp", headless=True, ephemeral=True, profile=str(folder), browser_binary=rig.hangs)
+    rig.wait_for_a_start()
+    rig("session_close", name="tmp")
+    assert "was closed while" in start.result(40)[0] and rig.free("tmp", 15)
+    assert (folder / "precious.txt").exists()
 
 
 @pytest.mark.parametrize("form", FORMS)
