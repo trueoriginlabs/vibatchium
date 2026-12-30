@@ -210,6 +210,54 @@ async def test_no_browser_is_warmed_up_in_a_folder_in_use(held, monkeypatch):
     held.registry._entries.clear()
 
 
+def _warm(held, session, folder, monkeypatch):
+    """A browser started ahead, for this session, on this profile. Gives the list of those that were closed."""
+    from vibatchium.daemon import backends
+    closed = []
+
+    async def close(browser):
+        closed.append(browser)
+    monkeypatch.setattr(backends, "close", close)
+    held.registry._warm_sessions[session] = SimpleNamespace(profile_dir=folder, headless=True, mode="launch")
+    return closed
+
+
+async def test_a_browser_started_ahead_makes_room(held, monkeypatch):
+    """`session new account` starts one, and nobody has a session open there."""
+    account = _profile(held.profiles, "account")
+    closed = _warm(held, "account", account, monkeypatch)
+    [row] = [r for r in (await held.call("session_list"))["result"]["sessions"] if r["name"] == "account"]
+    assert row["prewarmed"] is True and "in_use_by" not in row
+    # Its settings can be changed: it is not taken then.
+    assert (await held.call("gpu_set", "account", on=False))["ok"]
+    assert (await held.call("persona_set", "job", profile="account"))["ok"]
+    await held.start("job", profile="account")
+    await asyncio.sleep(0.05)
+    assert len(closed) == 1 and not held.registry._warm_sessions and _files(account)
+    # From now on the profile is that of `job`, for everybody.
+    assert held.registry.user_of(account) == "job" and not (await held.call("gpu_set", "account", on=True))["ok"]
+    await held.end()
+
+
+async def test_the_profile_of_a_browser_started_ahead_can_be_deleted(held, monkeypatch):
+    account = _profile(held.profiles, "account")
+    closed = _warm(held, "job", account, monkeypatch)
+    assert (await held.call("session_delete", name="account"))["result"]["deleted"] is True
+    assert len(closed) == 1 and not account.exists()
+
+
+async def test_a_browser_started_ahead_that_does_not_go_keeps_the_profile(held, monkeypatch):
+    account = _profile(held.profiles, "account")
+    _warm(held, "job", account, monkeypatch)
+
+    async def stays(_name):
+        return False
+    monkeypatch.setattr(held.registry, "cancel_prewarm", stays)
+    out = await held.call("session_delete", name="account")
+    assert not out["ok"] and "started ahead" in out["error"] and account.exists(), out
+    assert (await held.call("clean", apply=True, older_than=0))["result"]["categories"]["profiles"]["count"] == 0
+
+
 # ─── what writes ────────────────────────────────────────────────────────
 
 SETTINGS = [("gpu_set", {"on": True}), ("gpu_clear", {}), ("proxy_set", {"url": "http://host.test:1"}), ("proxy_clear", {}),
@@ -321,6 +369,22 @@ def test_a_folder_elsewhere_survives_a_close_during_the_start(rig, tmp_path):
     rig("session_close", name="tmp")
     assert "was closed while" in start.result(40)[0] and rig.free("tmp", 15)
     assert (folder / "precious.txt").exists()
+
+
+def test_prune_and_start_with_a_browser_started_ahead(tmp_path, site):  # noqa: F811
+    rig = Rig(tmp_path, site, VIBATCHIUM_WARM="both")
+    try:
+        for name in ("account", "second"):
+            rig("session_new", name=name)
+        env = {**os.environ, "HOME": str(rig.daemon.home), "XDG_RUNTIME_DIR": str(rig.daemon.runtime_dir)}
+        time.sleep(3)
+        assert rig("start", "job", headless=True, profile="account")["started"]
+        assert rig("go", "job", url=site.url + "/one")["title"] == "one"
+        out = subprocess.run([sys.executable, "-m", "vibatchium.cli", "session", "prune", "-y"], env=env, capture_output=True,
+                             text=True, timeout=60)
+        assert "deleted: second" in out.stderr and "skip account: in use by session 'job'" in out.stderr, out
+    finally:
+        rig.close()
 
 
 @pytest.mark.parametrize("form", FORMS)

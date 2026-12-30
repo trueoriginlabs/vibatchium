@@ -845,23 +845,28 @@ class SessionRegistry:
         def same(other: Path) -> bool:      # or one is in the other
             there = f"{other}/"
             return here.startswith(there) or there.startswith(here)
-        return next((name for name, other in (among or self._folders()) if same(other)), None)
+        return next((name for name, other in (self._folders() if among is None else among) if same(other)), None)
 
-    def _folders(self):
-        """Each session with its folder, those first that can't be sent away. After `attach` the browser
-        has a folder of its own, somewhere else."""
+    def _folders(self, ahead: bool = True):
+        """Each session with its folder. After `attach` the browser has a folder of its own, somewhere else.
+        ``ahead``: also the browsers that were started ahead, for sessions that nobody has opened yet."""
         for name, entry in self._entries.items():
             if entry.session.mode != "attach":
                 yield name, entry.profile_dir.resolve()
-        for note in (*self._starting.values(), *self._leftovers.values(), *self._warm_notes.values()):
+        for note in (*self._starting.values(), *self._leftovers.values()):
             if not note.attaches:
                 yield note.name, note.folder
+        if not ahead:
+            return
+        for note in self._warm_notes.values():
+            yield note.name, note.folder
         for name, warm in self._warm_sessions.items():
             if folder := getattr(warm, "profile_dir", None):
                 yield name, Path(folder).resolve()
 
     def _refuse_if_used(self, folder: Path, but: str | None = None) -> None:
-        user = self.user_of(folder)
+        """By a session. A browser started ahead is none: `_send_away_warm` makes room."""
+        user = self.user_of(folder, self._folders(ahead=False))
         if user is None or user == but:
             return
         note = self._starting.get(user)
@@ -894,7 +899,7 @@ class SessionRegistry:
         running = set(self._entries.keys())
         on_disk = set(list_session_names())
         names = sorted(running | on_disk | set(self._starting))
-        folders = list(self._folders())
+        folders, ahead = list(self._folders(ahead=False)), self._warm_notes or self._warm_sessions
         out = []
         for name in names:
             entry = self._entries.get(name)
@@ -910,8 +915,11 @@ class SessionRegistry:
                 # --older-than` skip recently-used profiles. None if unreadable.
                 row["last_active"] = _profile_last_active(PROFILES_DIR / name)
                 # Under another name. `session prune` leaves it out.
-                if folders and (user := self.user_of(PROFILES_DIR / name, folders)) not in (None, name):
+                user = self.user_of(PROFILES_DIR / name, folders) if folders else None
+                if user not in (None, name):
                     row["in_use_by"] = user
+                elif user is None and ahead and self.user_of(PROFILES_DIR / name) is not None:
+                    row["prewarmed"] = True
             if entry is not None:
                 row["mode"] = entry.session.mode
                 try:
@@ -1633,6 +1641,9 @@ class SessionRegistry:
         """Without an `await` between the questions and the deed."""
         from ..login import chrome_running
         self._refuse_if_used(pdir)
+        if self.user_of(pdir) is not None:
+            raise RuntimeError(f"the browser that was started ahead on the profile {name!r} is still ending. Try again in "
+                               f"some seconds")
         if chrome_running(pdir):    # a `vb show` window, or another daemon
             raise RuntimeError(
                 f"the profile {name!r} is open in a Chrome that this daemon didn't start, "

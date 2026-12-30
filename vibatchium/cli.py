@@ -914,7 +914,8 @@ def session_prune(ctx, pattern, older_than, keep_list, dry_run, assume_yes):
         if entry.get("in_use_by"):
             click.echo(f"skip {name}: in use by session {entry['in_use_by']!r}", err=True)
             continue
-        if chrome_running(PROFILES_DIR / name):
+        # One that vb has started ahead goes away with the profile.
+        if not entry.get("prewarmed") and chrome_running(PROFILES_DIR / name):
             click.echo(f"skip {name}: open in another window", err=True)
             continue
         if pattern and pattern not in name:
