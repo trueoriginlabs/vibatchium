@@ -142,8 +142,8 @@ that has loaded very much no longer slows down the others.
   could open it, and deleting it didn't last. If the daemon ended just then, that Chrome could stay. **Now** the profile
   is in use until that Chrome has gone, and it goes with the daemon.
 - `start --ephemeral` left its profile folder if its Chrome ended at once. **Now** it doesn't, unless a proxy is set
-  there: without it the next try would show the real address. With the folder go the `geo` and `gpu` settings that were
-  made for this name before.
+  there: without it the next try would show the real address. With the folder go the settings that were made for this
+  name before: `geo`, `gpu`, `persona`, `--scale` and `--browser-binary`.
 - Limits: if the driver is killed just while a Chrome hangs at its start, that Chrome stays. With `--backend nodriver`
   and on systems without `/proc` vb doesn't see that a Chrome has ended. One of `nodriver` can stay if its start fails.
 
@@ -200,8 +200,8 @@ that has loaded very much no longer slows down the others.
 
 ### fix: a shorter list of MCP tools
 
-- What holds for `session` and `lease` at every tool stands once in the server's instructions. The list is 29% shorter,
-  by default and with all tools.
+- What holds for `session` and `lease` at every tool stands once in the server's instructions. The list is about 28%
+  shorter, by default and with all tools.
 
 **Limits**
 
