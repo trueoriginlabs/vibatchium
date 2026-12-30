@@ -43,20 +43,64 @@ class ProxyParseError(ValueError):
 
 _BAD_HOST = ("missing or invalid host or port in proxy URL. In a login, write / as %2F, "
              "? as %3F, # as %23 and % as %25")
-_LOGIN_IN_ADDRESS = re.compile(r"://[^\s/?#]*@")
+_AUTHORITY = re.compile(r"[^/?#]*")
+_HOST6 = re.compile(r"\[[0-9a-f:.]+(?:%[^\]]*)?\]", re.I)
+_BEGINS = re.compile(r"(?<=:)//|(?<![\w:/])//")
+_HEAD = re.compile(r"\s*(?:[a-z][\w+.-]*:)?//", re.I)
+
+
+def _login_end(text: str, at: int = 0) -> int:
+    """Where the login ends in an address whose `//` ends at ``at``: behind its @, or ``at`` if there is none.
+
+    The one rule for all that hides logins. With a ":" before the first / ? or #, up to the last @: the password
+    can have these signs in it, and nobody can tell `bob:123/x@shop.test` from a page `/x@shop.test` on port 123.
+    Hiding too much is the better mistake. Without one, only an @ before them belongs to a login."""
+    authority = _AUTHORITY.match(text, at)[0]
+    if ":" in _HOST6.sub("", authority):
+        return max(at, text.rfind("@", at) + 1)
+    return at + authority.rfind("@") + 1
+
+
+def _split_login(url: str) -> tuple[str, str, str]:
+    """What is before the login, the login with its @, and the rest. ``url`` is nothing but an address, and may
+    lack the scheme."""
+    head = _HEAD.match(url)
+    at = head.end() if head else 0
+    end = _login_end(url, at)
+    return url[:at], url[at:end], url[end:]
+
+
+def _mark(login: str, sure: str) -> str:
+    """In place of it. One that may be a part of the address is always marked, or the rest would look like
+    another address."""
+    return "***@" if re.search(r"[/?#]", login) else sure if login else ""
+
+
+def cut_login(url: str, sure: str = "") -> str:
+    """An address without its login. ``sure``: what stands for one that is surely a login."""
+    head, login, rest = _split_login(url)
+    return head + _mark(login, sure) + rest
 
 
 def mask_logins(text: str) -> str:
-    """`text` with the login of every address in it replaced by ``***``."""
-    return _LOGIN_IN_ADDRESS.sub("://***@", text)
+    """`text` with the login of every address in it replaced by ``***``. An address ends at white space."""
+    def masked(word: re.Match) -> str:
+        word = word[0]
+        out, at, last = "", 0, word.rfind("@")
+        for begin in _BEGINS.finditer(word, 0, max(last, 0)):
+            if begin.end() >= at and (end := _login_end(word, begin.end())) > begin.end():
+                out, at = out + word[at:begin.end()] + "***@", end
+        return out + word[at:]
+    return re.sub(r"\S+", masked, text)
 
 
 def site_of(url: str) -> str:
     """Scheme and host only: a path or query can hold a login code or a key."""
     if "://" not in url:
         return "an address without a scheme"
+    head, login, rest = _split_login(url)
     try:
-        return f"{url.partition(':')[0]}://{(urlparse(url).hostname or '').lower()}"
+        return f"{url.partition(':')[0]}://{_mark(login, '')}{(urlparse(head + rest).hostname or '').lower()}"
     except ValueError:
         return "an unreadable address"
 
@@ -72,37 +116,20 @@ def mask_userinfo(url: object) -> str:
     Credential hygiene: proxy URLs may embed inline credentials
     (``scheme://user:pass@host:port``). Those must never reach an exception
     message, an RPC error response, or a log line (README: "Credentials never
-    appear in logs ... grep-tested in CI"). This helper is the single choke
-    point used wherever a proxy URL could enter such a string.
+    appear in logs ... grep-tested in CI"). For text with addresses in it there is
+    ``mask_logins``. The result is for people and logs, not an address to open:
+    see ``_login_end`` for when it hides a part of the path too.
 
     Robust to: a missing scheme, no userinfo, an IPv6 literal host, trailing
-    path/query/fragment, an ``@`` inside the query, and malformed/non-string
-    input. It is purely string-based so it never raises (even on input that
-    ``urlparse`` chokes on) and always returns a string.
+    path/query/fragment, and malformed/non-string input. It is purely
+    string-based so it never raises (even on input that ``urlparse`` chokes on)
+    and always returns a string.
     """
     if not isinstance(url, str) or not url:
         # Non-string / empty: surface a repr so the message is still useful,
         # without exposing anything (there are no credentials to leak).
         return repr(url)
-    # Split off the scheme (``scheme://``) if present, masking what follows.
-    prefix = ""
-    rest = url
-    sep = "://"
-    i = url.find(sep)
-    if i != -1:
-        prefix = url[: i + len(sep)]
-        rest = url[i + len(sep) :]
-    # The authority ends at the first '/', '?' or '#' delimiter.
-    end = len(rest)
-    for ch in "/?#":
-        j = rest.find(ch)
-        if j != -1 and j < end:
-            end = j
-    authority, tail = rest[:end], rest[end:]
-    at = authority.rfind("@")  # rfind: tolerate '@' inside the password
-    if at != -1:
-        authority = "***@" + authority[at + 1 :]
-    return prefix + authority + tail
+    return cut_login(url, "***@")
 
 
 # ─── adapter registry ──────────────────────────────────────────────────

@@ -20,6 +20,7 @@ from . import __version__, updates
 from .gone import GONE, USE_SECRET
 from .client import call, daemon_is_running, DaemonError, DaemonNotRunning
 from .daemon.paths import PROFILES_DIR
+from .proxy import cut_login
 
 
 def _emit(result, json_mode: bool, fallback_key: str | None = None):
@@ -49,24 +50,27 @@ def _no_line_of_its_own(error: str) -> str:
 def _place(url: str) -> str:
     """An address for stderr, which often ends up in a log file: a login in it and what follows ? or #
     can be secrets."""
-    url = re.sub(r"^((?:[\w+.-]+:)?//)?[^/?#]*@", r"\1", url)
+    url = cut_login(url)
     place = re.split(r"(?<=[?#])", url, maxsplit=1)[0]
     return place[:200] + ("…" if place[:200] != url else "")
 
 
 # An address in a command: as `shlex.quote` writes it, with '"'"' for a ' in it, or bare.
-_ADDRESS_RE = re.compile(r"""'[a-z][\w+.-]*:[^']*'(?:"'"'[^']*')*|[a-z][\w+.-]*://[^\s`'"]*""", re.I)
+_ADDRESS_RE = re.compile(r"""'(?:[a-z][\w+.-]*:|//)[^']*'(?:"'"'[^']*')*|(?:[a-z][\w+.-]*:|(?<![\w:]))//[^\s`'"]*""", re.I)
 
 
 def _without_secrets(advice: str) -> str:
     """The same for the commands in an advice. A plain address stays, so that they can be copied."""
-    return _ADDRESS_RE.sub(lambda m: "URL" if re.search(r"[?#]|://[^/]*@", m[0]) else m[0], advice)
+    def short(m):
+        address = m[0].strip("'")
+        return "URL" if re.search(r"[?#]", address) or "//" in address and cut_login(address) != address else m[0]
+    return _ADDRESS_RE.sub(short, advice)
 
 
 # In an error: a command, what the driver tried (it can hold spaces), a name that isn't a command, any address.
 _IN_ERROR_RE = re.compile(
     r"""(?P<command>`[^`\n]*`)|(?P<lead>net::ERR_\w+ at |navigat(?:ing|ion) to "|unknown command: |No such command ')"""
-    r"""(?P<place>[^\n]*?)(?=$|\n|", waiting until|" until|'\.)|(?P<address>[a-z][\w+.-]*://\S+|(?<![\w:])//[^\s/]*@\S+)""", re.I)
+    r"""(?P<place>[^\n]*?)(?=$|\n|", waiting until|" until|'\.)|(?P<address>[a-z][\w+.-]*://\S+|(?<![\w:])//\S*@\S+)""", re.I)
 
 
 def _error_without_secrets(error: str) -> str:

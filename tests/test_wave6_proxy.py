@@ -18,11 +18,14 @@ import os
 import shutil
 import stat
 import tempfile
+import time
 
 import pytest
 
+from vibatchium import cli, proxy
 from vibatchium.client import call, DaemonError
 from vibatchium.daemon.paths import PROFILES_DIR
+from vibatchium.daemon.server import _one_line, _place
 from vibatchium.proxy import (
     ProxyParseError, parse, list_providers, load_proxy_file, save_session_proxy,
     load_session_proxy, mask_userinfo,
@@ -139,12 +142,56 @@ def test_mask_userinfo_edge_cases():
     assert mask_userinfo("http://host:8080") == "http://host:8080"
     # IPv6 literal host preserved, creds masked
     assert mask_userinfo("socks5://u:p@[2001:db8::1]:1080") == "socks5://***@[2001:db8::1]:1080"
-    # path / query / fragment preserved; '@' inside query does not confuse it
-    assert mask_userinfo("http://u:p@host/x?q=a@b#f") == "http://***@host/x?q=a@b#f"
+    # nobody can tell where the password ends: it could be `p@host/x?q=a`
+    assert mask_userinfo("http://u:p@host/x?q=a@b#f") == "http://***@b#f"
     # malformed / non-string input never raises, never leaks
     assert "secret" not in mask_userinfo("notaurl")
     assert mask_userinfo("") == "''"
     assert mask_userinfo(None) == "None"
+
+
+# The address, what the log has, what an error on the command line has, what is said of the site.
+HIDDEN = [
+    ("https://bob:S3CRET/x@shop.test/a", "https://***@shop.test/a", "https://***@shop.test/a", "https://***@shop.test"),
+    ("https://bob:S3CRET?x@shop.test/a", "https://***@shop.test/a", "https://***@shop.test/a", "https://***@shop.test"),
+    ("https://bob:S3CRET#x@shop.test/a", "https://***@shop.test/a", "https://***@shop.test/a", "https://***@shop.test"),
+    ("https://bob:S3@CRET/x@shop.test/a", "https://***@shop.test/a", "https://***@shop.test/a", "https://***@shop.test"),
+    ("https://bob:S3@CRET@shop.test/a", "https://***@shop.test/a", "https://shop.test/a", "https://shop.test"),
+    ("//bob:S3CRET/x@shop.test/a", "//***@shop.test/a", "//***@shop.test/a", None),
+    ("bob:S3CRET/x@shop.test/a", None, "***@shop.test/a", None),
+    ("http://localhost:3000/@vite/client", "http://***@vite/client", "http://***@vite/client", "http://***@vite"),
+    ("http://[::1]:3000/@me", "http://***@me", "http://***@me", "http://***@me"),
+    ("http://[::1]/@me", "http://[::1]/@me", "http://[::1]/@me", "http://::1"),
+    ("https://S3CRET@host.test/@me", "https://***@host.test/@me", "https://host.test/@me", "https://host.test"),
+    ("https://medium.com/@me/post", "https://medium.com/@me/post", "https://medium.com/@me/post", "https://medium.com"),
+    ("http://host.test:80/a", "http://host.test:80/a", "http://host.test:80/a", "http://host.test"),
+    ("https://a.test/?next=https://bob:S3CRET/x@b.test/", "https://a.test/?next=https://***@b.test/", "https://a.test/?…", "https://a.test"),
+]
+
+
+@pytest.mark.parametrize("address, log, error, site", HIDDEN, ids=[x[0] for x in HIDDEN])
+def test_what_may_be_a_login_is_hidden_everywhere(address, log, error, site):
+    if log:
+        assert proxy.mask_logins(f"at {address} twice ({address} me@x.test") == f"at {log} twice ({log} me@x.test"
+        assert cli._error_without_secrets(f"no {address} here") == f"no {error} here"
+    if "next=" not in address:
+        assert mask_userinfo(address) == (log or error)
+    assert cli._place(address) == error
+    if site:
+        assert proxy.site_of(address) == site
+    if "//" in address:
+        same = error == address
+        assert cli._without_secrets(f"run `vb go '{address}'` or `vb go {address}`") == (
+            f"run `vb go '{address}'` or `vb go {address}`" if same else "run `vb go URL` or `vb go URL`")
+        assert "S3CRET" not in _one_line(ValueError(f"no {address}"))
+    assert "S3CRET" not in proxy.short_address(address) + "".join(_place(address))
+
+
+def test_a_long_line_is_masked_quickly():
+    t0 = time.monotonic()
+    proxy.mask_logins("://a:" * 200_000)
+    proxy.mask_logins("//a/" * 200_000 + "@")
+    assert time.monotonic() - t0 < 3
 
 
 def test_list_providers_includes_built_ins():

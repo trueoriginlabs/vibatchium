@@ -71,9 +71,10 @@ def moved(asked: str, now: str) -> bool:
 
 
 def message(profile: str, conf: dict, status: str, *, running: str | None) -> str:
-    """The one line for the person, with a command that works as it stands. `running`: the
-    session that has the profile open now, so that no window could."""
-    login = f"vb login {shlex.quote(profile)} --url {shlex.quote(mask_userinfo(conf['url']))}"
+    """The one line for the person, with a command that works as it stands, unless its address may
+    hold a login. `running`: the session that has the profile open now, so that no window could."""
+    url = conf["url"]
+    login = f"vb login {shlex.quote(profile)} --url {shlex.quote(url) if mask_userinfo(url) == url else 'URL'}"
     if running:
         login = f"vb session close {shlex.quote(running)} && {login}"
     what = ("sign in again" if status == "needs_login"

@@ -257,6 +257,11 @@ CLOSED = "http://joe:S3CRET@127.0.0.1:9/x?key=S3CRET#S3CRET"
 @pytest.mark.parametrize("argv, words", [
     (("go", CLOSED), "ERR_UNSAFE_PORT at http://127.0.0.1:9/x?…\n"),
     (("go", "127.0.0.1:9/x?key=S3CRET 'S3CRET' \"S3CRET\""), "navigating to \"127.0.0.1:9/x?…\", waiting until"),
+    (("go", "https://bob:S3CRET/x@shop.test/"), "https://***@shop.test/"),
+    (("go", "https://bob:S3CRET?x@shop.test/"), "https://***@shop.test/"),
+    (("go", "https://bob:S3CRET#x@shop.test/"), "https://***@shop.test/"),
+    (("go", "http://bob:9/S3@CRET/x@shop.test/"), "http://***@shop.test/"),
+    (("go", "bob:S3CRET/x@shop.test/"), "navigation refused"),
     (("go", "http://127.0.0.1:9/plain"), "ERR_UNSAFE_PORT at http://127.0.0.1:9/plain\n"),
     (("explore", CLOSED, "--no-screenshot"), "ERR_UNSAFE_PORT at http://127.0.0.1:9/x?…\n"),
     (("wait", "url", "**/cb?code=S3CRET", "--timeout", "300"), "navigation to \"**/cb?…\" until"),
@@ -269,12 +274,17 @@ CLOSED = "http://joe:S3CRET@127.0.0.1:9/x?key=S3CRET#S3CRET"
     (("localhost/?key=S3CRET",), "No such command 'localhost/?…'"),
     (("go", "http://a.test/", "http://a.test/?key=S3CRET"), "Got unexpected extra argument. "),
     (("fill", "#pw", "my", "S3CRET", "S3CRET"), "Got unexpected extra arguments. "),
-], ids=["go", "go-without-scheme", "go-plain", "explore", "wait-url", "wait-url-address", "frame", "unknown", "unknown-login", "go-two-slashes", "wait-two-slashes", "no-such", "extra",
+], ids=["go", "go-without-scheme", "go-login-slash", "go-login-question", "go-login-hash", "go-login-at", "go-login-without-scheme", "go-plain", "explore", "wait-url", "wait-url-address", "frame", "unknown", "unknown-login", "go-two-slashes", "wait-two-slashes", "no-such", "extra",
         "extra-words"])
 def test_no_error_line_has_a_login_or_a_key(real, argv, words):
+    log = Path(real.env["XDG_RUNTIME_DIR"], "daemon.log")
+    before = log.stat().st_size
     done = subprocess.run([sys.executable, "-m", "vibatchium.cli", *argv], env=real.env, capture_output=True, text=True,
                           timeout=60)
     assert done.returncode and words in done.stderr and "S3CRET" not in done.stderr + done.stdout, done.stderr
+    if "@shop.test" in argv[-1] and argv[0] == "go":
+        new = log.read_bytes()[before:].decode()
+        assert " go " in new and "S3CRET" not in new, new
 
 
 def _on_stderr(monkeypatch, capsys, *argv):

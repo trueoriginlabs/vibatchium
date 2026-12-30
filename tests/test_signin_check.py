@@ -296,6 +296,14 @@ async def test_a_message_that_did_not_arrive_is_sent_again(shop, monkeypatch, tm
     assert (await check("needs_login"))["notified"] == "now"
 
 
+@pytest.mark.parametrize("url, said", [
+    ("https://shop.test:8443/@me", "URL"), ("https://bob:S3CRET/x@shop.test/", "URL"), ("https://me@shop.test/", "URL"),
+    ("https://shop.test:8443/me", "https://shop.test:8443/me"), ("https://medium.com/@me", "https://medium.com/@me")])
+def test_the_command_in_the_message_works_or_says_url(url, said):
+    assert signin.message("shop", {"url": url}, "needs_login", running=None) == (
+        f"shop: sign in again with `vb login shop --url {said}`")
+
+
 async def test_the_message_names_the_profile_and_quotes_every_name(shop):
     shop.says("needs_login")
     odd = "work; touch x"

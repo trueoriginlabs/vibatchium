@@ -186,7 +186,7 @@ def _self_heal() -> bool:
     return os.environ.get("VIBATCHIUM_SELF_HEAL", "1").lower() not in ("0", "false", "no", "off")
 
 
-_ADDRESS = re.compile(r"\b[a-z][\w+.-]*://\S+|(?<![\w:])//[^\s/]*@\S+", re.I)
+_ADDRESS = re.compile(r"\b[a-z][\w+.-]*://\S+|(?<![\w:])//\S*@\S+", re.I)
 # What a driver's error says if the site or the network is the reason.
 _NOT_REACHED = re.compile(r"net::ERR_|Download is starting")
 
