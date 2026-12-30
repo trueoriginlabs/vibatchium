@@ -26,7 +26,7 @@ LAUNCH_S = 90.0         # the driver's own limit is 180 s, but clients leave aft
 PLACE_S = 70.0          # for the wait for a place; what is left of 100 s is for the launch
 GRACE_S = 10.0          # for a Chrome that isn't wanted any more, to come up and be closed in order
 ENDED_S = 2.0           # the driver mostly says at once that a browser has ended, and why
-UNSEEN_S = 20.0         # a browser that hasn't shown up by then has come and gone between two looks
+UNSEEN_S = 20.0         # a browser that hasn't shown up by then came and went between two looks, or never began
 
 
 class Marked:
@@ -35,7 +35,7 @@ class Marked:
 
     def __init__(self, kind: str) -> None:
         self.arg = f"--vb-{kind}={secrets.token_hex(8)}"
-        self._seen = False
+        self.seen = False
         self._pids: set[int] = set()        # each leads a process group of its own, with its helpers
         self._gone_since: float | None = None
         self._asked: float | None = None
@@ -53,7 +53,7 @@ class Marked:
             self._gone_since = None
             return 0.0
         self._look()
-        if not self._seen and sys.platform.startswith("linux"):
+        if not self.seen and sys.platform.startswith("linux"):
             return max(0.0, time.monotonic() - self._asked - UNSEEN_S)
         if self._gone_since is None:
             return 0.0
@@ -78,8 +78,8 @@ class Marked:
         # Without its helpers a number is free again, and the system may give it to another program.
         self._pids = pids | {group for _, group in found}
         if pids:
-            self._seen, self._gone_since = True, None
-        elif self._seen and self._gone_since is None:
+            self.seen, self._gone_since = True, None
+        elif self.seen and self._gone_since is None:
             self._gone_since = time.monotonic()
         return found
 
@@ -127,7 +127,8 @@ async def unless_it_ends(call, marked: Marked):
     try:
         while not task.done():
             if marked.gone_for() > ENDED_S:
-                raise RuntimeError("the browser ended while it was starting")
+                raise RuntimeError("the browser ended while it was starting" if marked.seen
+                                   else f"the browser hasn't appeared within {UNSEEN_S:g}s")
             await asyncio.wait({task}, timeout=0.25)
         return task.result()
     finally:
@@ -256,6 +257,10 @@ async def launch(call, note: Starting, close):
     note.stop_if_closed()
     if note.attaches:
         raise TimeoutError(f"the browser that {note.name!r} should attach to hasn't answered within {limit_s:g}s")
+    if ended and not this.browser.seen:
+        raise RuntimeError(f"the browser for session {note.name!r} hasn't appeared within {UNSEEN_S:g}s. Either it ended at "
+                           f"once, or the browser driver stands still. Try again; if it goes on, `vb shutdown` ends the "
+                           f"daemon with its driver and all sessions")
     if ended:
         raise RuntimeError(f"the browser for session {note.name!r} ended while it was starting. Other sessions aren't "
                            f"affected. Try again; if it goes on, the browser is broken, or something ends it, for example "

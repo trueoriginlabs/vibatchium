@@ -35,7 +35,6 @@ class Rig:
         # Its helper holds the lines to the driver open, so the driver doesn't notice the end.
         self.dies = self._browser(tmp_path / "dies", "sleep 7777 & sleep 1.5; exit 1")
         self.ends = self._browser(tmp_path / "ends", "exit 1")
-        self.dies_unseen = self._browser(tmp_path / "dies-unseen", "sleep 7777 & exit 1")
         self.daemon = IsolatedDaemon(extra_env={"VIBATCHIUM_PLUGINS": "0", **env}, warm="VIBATCHIUM_WARM" in env).start()
         self.pool = ThreadPoolExecutor(8)
 
@@ -221,12 +220,6 @@ def test_a_browser_that_ends_while_it_starts(rig):
     assert rig("start", "one", headless=True, browser_binary="")["started"]
     time.sleep(5)
     assert rig("go", "one", url=rig.site.url + "/one")["title"] == "one"
-
-
-def test_a_browser_that_ends_before_anybody_has_seen_it(rig):
-    error, took = rig.later("start", "one", headless=True, browser_binary=rig.dies_unseen).result(80)
-    assert "ended while it was starting" in error and took < 70, (error, took)
-    assert rig.free("one", 5)
 
 
 @pytest.mark.parametrize("binary", ["dies", "ends"])
@@ -557,6 +550,46 @@ def test_nobody_looks_for_a_browser_that_has_not_been_asked_for(monkeypatch):
     assert marked.gone_for() == 0 and not looks
     marked.asked()
     assert marked.gone_for() == 0 and looks
+
+
+@pytest.mark.parametrize("why", ["it ends at once", "the driver stands still"])
+def test_a_browser_that_nobody_has_seen(tmp_path, monkeypatch, why):
+    """vb can't tell the two apart, and says so. Whatever still comes goes."""
+    from vibatchium.daemon import registry, starting
+    monkeypatch.setattr(starting, "UNSEEN_S", 1.5)
+    log, folder, helper = tmp_path / "starts", tmp_path / "s", f"7777.{os.getpid()}"
+    browser = tmp_path / "browser"
+    # Its helper holds the lines to the driver open, so the driver doesn't notice the end.
+    browser.write_text(f'#!/bin/bash\necho "$*" >> {log}\n' + (
+        f"sleep {helper} & exit 1\n" if why == "it ends at once" else f'exec {CHROME} "$@"\n'))
+    browser.chmod(0o755)
+    folder.mkdir()
+    (folder / "browser.json").write_text(json.dumps({"path": str(browser)}))
+    monkeypatch.setattr("vibatchium.browser_binary.load_session_browser", lambda *_a, **_k: str(browser))
+
+    def having(arg):
+        return [int(p) for p in filter(str.isdigit, os.listdir("/proc")) if arg in starting._args(int(p))]
+
+    async def run():
+        reg = registry.SessionRegistry()
+        driver = (await reg._ensure_pw()).stop.__self__._client._transport._proc.pid
+        try:
+            if why == "the driver stands still":
+                os.kill(driver, signal.SIGSTOP)
+            with pytest.raises(RuntimeError, match=r"hasn't appeared within 1.5s\. Either it ended at once, or the browser driver"):
+                await asyncio.wait_for(reg.create("s", profile_dir=folder, headless=True), 30)
+            os.kill(driver, signal.SIGCONT)
+            end = time.monotonic() + 4
+            while starting._REST and time.monotonic() < end:
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(0.5)
+            assert not having(f"--user-data-dir={folder}") and reg.user_of(folder) is None
+        finally:
+            os.kill(driver, signal.SIGCONT)
+            for pid in having(helper):
+                os.kill(pid, signal.SIGKILL)
+            await reg.close_all()
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("comes", [True, False])
