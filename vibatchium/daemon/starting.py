@@ -47,11 +47,13 @@ class Marked:
 
     def gone_for(self) -> float:
         """The seconds since it was seen to be gone. 0 while it runs, and while it may still come."""
+        if self._asked is None:     # so there is nothing to look for in all of /proc
+            return 0.0
         if any(self.arg in _args(pid) for pid in self._pids):
             self._gone_since = None
             return 0.0
         self._look()
-        if not self._seen and self._asked is not None and sys.platform.startswith("linux"):
+        if not self._seen and sys.platform.startswith("linux"):
             return max(0.0, time.monotonic() - self._asked - UNSEEN_S)
         if self._gone_since is None:
             return 0.0

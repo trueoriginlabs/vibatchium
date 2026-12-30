@@ -388,6 +388,17 @@ def test_the_lock_is_taken_again_whatever_happens():
     asyncio.run(run())
 
 
+def test_nobody_looks_for_a_browser_that_has_not_been_asked_for(monkeypatch):
+    """Each look goes through all of /proc, and the browser before it, asked for its user agent, can take long."""
+    from vibatchium.daemon import starting
+    looks = []
+    monkeypatch.setattr(starting.Marked, "_look", lambda self: looks.append(self))
+    marked = starting.Marked("launch")
+    assert marked.gone_for() == 0 and not looks
+    marked.asked()
+    assert marked.gone_for() == 0 and looks
+
+
 @pytest.mark.parametrize("comes", [True, False])
 def test_a_launch_whose_caller_is_cancelled_leaves_no_browser(comes):
     from vibatchium.daemon import starting
