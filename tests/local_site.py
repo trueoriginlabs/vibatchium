@@ -132,7 +132,11 @@ class Vb:
     def __init__(self, site: Site, **env: str) -> None:
         self.site = site
         self.daemon = IsolatedDaemon(extra_env={"VIBATCHIUM_PLUGINS": "0", **env}).start()
-        self("start", headless=True)
+        try:
+            self("start", headless=True)
+        except BaseException:       # nobody gets this object, so nobody would close it
+            self.close()
+            raise
 
     def __call__(self, cmd, **args):
         return self.daemon.call(cmd, args)
