@@ -41,6 +41,7 @@ PAGES = {
 <button id=c onclick="l.hidden = false">list</button><div id=l hidden role=listbox><div role=option>{ORDER}</div></div>{WORDS}""",
     "/told2": f"<title>{ORDER} now</title>{WORDS}",
     "/empty": _empty_error,
+    "/open": f"<title>open</title><img src='/slow?ms=9000'>{WORDS}",
     "/loops": "<button>Never</button><script>setTimeout(() => {while (true);}, 200)</script>",
     "/child": "<button>Inside</button>",
     "/busy": f"""<title>busy</title><button>Late</button><iframe src=/child></iframe>{WORDS}
@@ -235,6 +236,29 @@ def test_an_ordinary_refusal_is_one_line_in_the_log(vb):
     assert "no page to go back to" in error
     lines = [x for x in log.splitlines() if "back" in x]
     assert "Traceback" not in log and len(lines) == 1 and "ERROR" not in lines[0] and "no page to go back to" in lines[0]
+
+
+QUERY = "?token=S3CRET#S3CRET"
+
+
+@pytest.mark.parametrize("cmd, args", [
+    ("wait_selector", {"selector": "#zz", "timeout_ms": 300}), ("wait_url", {"pattern": f"**/no{QUERY}", "timeout_ms": 300}),
+    ("wait_load", {"state": "load", "timeout_ms": 300}), ("go", {"url": "http://127.0.0.1:1/x" + QUERY}),
+    ("go", {"url": "127.0.0.1:1/x" + QUERY}), ("go", {"url": "http://no-such-host.invalid/" + QUERY}),
+    ("go", {"url": "SITE/slow?ms=3000&token=S3CRET", "timeout_ms": 300}), ("go", {"url": "SITE/file.txt" + QUERY}),
+    ("explore", {"url": "http://no-such-host.invalid/" + QUERY, "skip_verify": True})],
+    ids=["wait-selector", "wait-url", "wait-load", "go-refused", "go-without-scheme", "go-unknown", "go-late", "go-download",
+         "explore"])
+def test_what_the_web_does_is_one_line_in_the_log(vb, cmd, args):
+    """A time limit, or an address that can't be reached: no mistake in vb."""
+    vb("go", url=vb.site.url + ("/open" if cmd == "wait_load" else "/one"), wait_for_render=False)
+    if "url" in args:
+        args = {**args, "url": args["url"].replace("SITE", vb.site.url)}
+    _, log = _new_lines(vb, lambda: vb.error(cmd, **args))
+    [line] = [x for x in log.splitlines() if f"{cmd} refused or gave up" in x]
+    assert "WARNING" in line and "S3CRET" not in log and "Traceback" not in log, log
+    if "invalid" in args.get("url", ""):
+        assert "http://no-such-host.invalid" in line
 
 
 def test_an_unexpected_error_keeps_its_traceback(vb):

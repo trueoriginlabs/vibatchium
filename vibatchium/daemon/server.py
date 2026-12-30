@@ -43,6 +43,7 @@ from collections.abc import Awaitable, Callable
 
 from .action_errors import explain_action_timeout, had_acted, went_out
 from .settle import MayHaveActed, bounded
+from patchright.async_api import Error as PlaywrightError
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 from . import handlers, handlers_extra
 from . import lease as _lease
@@ -185,7 +186,9 @@ def _self_heal() -> bool:
     return os.environ.get("VIBATCHIUM_SELF_HEAL", "1").lower() not in ("0", "false", "no", "off")
 
 
-_ADDRESS = re.compile(r"\b[a-z][\w+.-]*://[^\s`'\"]+", re.I)
+_ADDRESS = re.compile(r"\b[a-z][\w+.-]*://\S+|(?<![\w:])//[^\s/]*@\S+", re.I)
+# What a driver's error says if the site or the network is the reason.
+_NOT_REACHED = re.compile(r"net::ERR_|Download is starting")
 
 
 def _on_purpose(exc: BaseException) -> bool:
@@ -201,9 +204,18 @@ def _on_purpose(exc: BaseException) -> bool:
             and code.co_code[tb.tb_lasti] == dis.opmap["RAISE_VARARGS"])
 
 
+def _from_outside(exc: BaseException) -> bool:
+    """A time limit of the driver, or an address that can't be reached: it points to no mistake in vb."""
+    return isinstance(exc, PlaywrightTimeoutError) or (
+        isinstance(exc, PlaywrightError) and _NOT_REACHED.search(exc.message) is not None)
+
+
 def _one_line(exc: BaseException) -> str:
     """For the log: the page may have chosen some of the words, and an address can hold a key."""
-    text = _ADDRESS.sub(lambda m: short_address(m[0]), " ".join(f"{type(exc).__name__}: {exc}".split()))
+    text = str(exc)
+    if isinstance(exc, PlaywrightError):        # its other lines repeat what was asked, whole
+        text = text.partition("\n")[0]
+    text = _ADDRESS.sub(lambda m: short_address(m[0]), " ".join(f"{type(exc).__name__}: {text}".split()))
     return text if len(text) <= 500 else text[:500] + "…"
 
 
@@ -928,7 +940,7 @@ class Daemon:
                 # not the daemon. The caller gets the error either way.
                 log.warning("fetch failed (session=%s): %s: %s", session_name,
                             type(exc).__name__, exc)
-            elif _on_purpose(exc):
+            elif _on_purpose(exc) or _from_outside(exc):
                 log.warning("%s refused or gave up (session=%s): %s", cmd, session_name, _one_line(exc))
             else:
                 log.exception("handler %s failed (session=%s)", cmd, session_name)
