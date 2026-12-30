@@ -836,14 +836,16 @@ class SessionRegistry:
         return (name in self._entries or name in self.warming_names() or self.user_of(profile_dir) is not None
                 or chrome_running(profile_dir))
 
-    def user_of(self, folder: Path) -> str | None:
+    def user_of(self, folder: Path, among=None) -> str | None:
         """The session of this daemon that has the profile in this folder open or is about to, whatever
-        the session is called and however its start wrote the folder. The one place that knows."""
-        here = folder.resolve()
+        the session is called and however its start wrote the folder. The one place that knows. ``among``:
+        `_folders()`, for whoever asks for many folders at once."""
+        here = f"{folder.resolve()}/"
 
         def same(other: Path) -> bool:      # or one is in the other
-            return here == other or here in other.parents or other in here.parents
-        return next((name for name, other in self._folders() if same(other)), None)
+            there = f"{other}/"
+            return here.startswith(there) or there.startswith(here)
+        return next((name for name, other in (among or self._folders()) if same(other)), None)
 
     def _folders(self):
         """Each session with its folder, those first that can't be sent away. After `attach` the browser
@@ -892,6 +894,7 @@ class SessionRegistry:
         running = set(self._entries.keys())
         on_disk = set(list_session_names())
         names = sorted(running | on_disk | set(self._starting))
+        folders = list(self._folders())
         out = []
         for name in names:
             entry = self._entries.get(name)
@@ -907,7 +910,7 @@ class SessionRegistry:
                 # --older-than` skip recently-used profiles. None if unreadable.
                 row["last_active"] = _profile_last_active(PROFILES_DIR / name)
                 # Under another name. `session prune` leaves it out.
-                if (user := self.user_of(PROFILES_DIR / name)) not in (None, name):
+                if folders and (user := self.user_of(PROFILES_DIR / name, folders)) not in (None, name):
                     row["in_use_by"] = user
             if entry is not None:
                 row["mode"] = entry.session.mode
