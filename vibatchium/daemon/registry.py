@@ -686,7 +686,7 @@ class SessionRegistry:
                 _keep_logins(profile_dir)
                 sess = await _starting.launch(
                     _backends.launch("patchright", profile_dir, headless=headless, pw=pw, **bin_kw),
-                    note, pw, _backends.close)
+                    note, _backends.close)
                 # Only stash if still unclaimed (might race with real create)
                 if name not in self._entries and name not in self._warm_sessions and not note.closed:
                     self._warm_sessions[name] = sess
@@ -768,11 +768,14 @@ class SessionRegistry:
     # ─── 0.7.0 cap relief: two-budget accounting ─────────────────────────
     def count_persistent(self) -> int:
         """Sessions that count against VIBATCHIUM_MAX_SESSIONS: running, or just starting."""
-        return sum(1 for e in (*self._entries.values(), *self._starting.values()) if not e.ephemeral)
+        return sum(1 for e in self._counted() if not e.ephemeral)
 
     def count_ephemeral(self) -> int:
         """Off-budget one-shot sessions, running or just starting (count against MAX_EPHEMERAL)."""
-        return sum(1 for e in (*self._entries.values(), *self._starting.values()) if e.ephemeral)
+        return sum(1 for e in self._counted() if e.ephemeral)
+
+    def _counted(self) -> list:
+        return [*self._entries.values(), *(n for n in self._starting.values() if n.leftover is None)]
 
     def budgets(self) -> dict:
         """Both budgets + current usage — surfaced in status / session_list."""
@@ -1300,7 +1303,7 @@ class SessionRegistry:
                     backend, profile_dir, headless=headless, pw=pw, proxy=proxy_cfg,
                     timezone_id=(geo_cfg or {}).get("timezone_id"), gpu=bool(gpu_on),
                     gpu_node=gpu_node,
-                    device_scale_factor=(display_cfg or {}).get("scale"), **bin_kw), note, pw, _backends.close)
+                    device_scale_factor=(display_cfg or {}).get("scale"), **bin_kw), note, _backends.close)
             finally:
                 if note.leftover is not None:
                     self._keep_leftover(note)
@@ -1428,7 +1431,7 @@ class SessionRegistry:
             async def bring() -> SessionEntry:
                 from . import backends as _backends
                 pw = await self._ensure_pw()
-                sess = await _starting.launch(attach_session(cdp_url, pw=pw), note, pw, _backends.close)
+                sess = await _starting.launch(attach_session(cdp_url, pw=pw), note, _backends.close)
                 return SessionEntry(name=name, profile_dir=session_dir(name), session=sess)
             entry = await self._bring_up(note, bring)
         # 0.6.11: geo is a cold-launch (`start`) override applied at

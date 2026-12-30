@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 import os
+import secrets
 import signal
 import sys
 import time
@@ -23,7 +25,104 @@ AT_A_TIME = 2
 LAUNCH_S = 90.0         # the driver's own limit is 180 s, but clients leave after 120
 PLACE_S = 70.0          # for the wait for a place; what is left of 100 s is for the launch
 GRACE_S = 10.0          # for a Chrome that isn't wanted any more, to come up and be closed in order
-PROBE_FOR = "--vb-probe-for="       # marks the throwaway browser that is only asked for its user agent
+ENDED_S = 2.0           # the driver mostly says at once that a browser has ended, and why
+
+
+class Marked:
+    """One browser that vb starts, with a number of its own on its command line. By that its process is
+    told from every other, also from the next Chrome on the same profile. Without /proc none is seen."""
+
+    def __init__(self, kind: str) -> None:
+        self.arg = f"--vb-{kind}={secrets.token_hex(8)}"
+        self._seen = False
+        self._pids: set[int] = set()        # each leads a process group of its own, with its helpers
+        self._gone_since: float | None = None
+
+    def gone_for(self) -> float:
+        """The seconds since it was seen to be gone. 0 while it runs, and if it was never there."""
+        if any(self.arg in _args(pid) for pid in self._pids):
+            self._gone_since = None
+            return 0.0
+        self._look()
+        if self._gone_since is None:
+            return 0.0
+        return time.monotonic() - self._gone_since
+
+    def _look(self) -> list[tuple[int, int]]:
+        """Its processes and their groups, helpers that have outlived it included."""
+        if not sys.platform.startswith("linux"):
+            return []
+        found, pids = [], set()
+        for pid in map(int, filter(str.isdigit, os.listdir("/proc"))):
+            with contextlib.suppress(OSError, IndexError, ValueError):
+                with open(f"/proc/{pid}/stat") as f:
+                    state, _parent, group = f.read().rpartition(")")[2].split()[:3]
+                if state == "Z":
+                    continue
+                if self.arg in _args(pid):
+                    pids.add(pid)
+                    found.append((pid, int(group)))
+                elif int(group) in self._pids:
+                    found.append((pid, int(group)))
+        # Without its helpers a number is free again, and the system may give it to another program.
+        self._pids = pids | {group for _, group in found}
+        if pids:
+            self._seen, self._gone_since = True, None
+        elif self._seen and self._gone_since is None:
+            self._gone_since = time.monotonic()
+        return found
+
+    def end(self) -> None:
+        for pid, group in self._look():
+            log.warning("ending a browser that didn't start (pid %s)", pid)
+            with contextlib.suppress(OSError):
+                (os.killpg if group == pid else os.kill)(pid, signal.SIGKILL)
+
+
+def _args(pid: int) -> list[str]:
+    from .freeze import _cmdline_args
+    try:
+        with open(f"/proc/{pid}/cmdline") as f:
+            return _cmdline_args(f.read())
+    except OSError:
+        return []
+
+
+class Launch:
+    """What one launch starts: perhaps a throwaway browser that is only asked for its user agent, and
+    then the browser. ``unwanted``: nobody waits any more, so no other one may begin."""
+
+    def __init__(self) -> None:
+        self.probe, self.browser = Marked("probe"), Marked("launch")
+        self.unwanted = False
+
+    def end(self) -> None:
+        self.probe.end()
+        self.browser.end()
+
+    def stop_if_unwanted(self) -> None:
+        if self.unwanted:
+            raise RuntimeError("nobody waits for this browser any more")
+
+
+# For the code that calls the driver (browser.py).
+THIS: contextvars.ContextVar[Launch | None] = contextvars.ContextVar("vibatchium_launch", default=None)
+
+
+async def unless_it_ends(call, marked: Marked):
+    """Await a launch of the driver. An error soon after its browser is gone: if a browser ends at the
+    wrong moment, or one of its helpers outlives it, the driver waits on for up to 180 s."""
+    task = asyncio.ensure_future(call)
+    try:
+        while not task.done():
+            if marked.gone_for() > ENDED_S:
+                raise RuntimeError("the browser ended while it was starting")
+            await asyncio.wait({task}, timeout=0.25)
+        return task.result()
+    finally:
+        if not task.done():
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            task.cancel()
 
 
 class OwnedLock(asyncio.Lock):
@@ -100,8 +199,8 @@ class Starting:
     async def wait_for_a_place(self, notes: dict) -> None:
         """At most AT_A_TIME of these start at once, in the order in which they came."""
         while True:
-            waiting = [n for n in notes.values() if not n.placed and not n.attaches]
-            if sum(n.placed for n in notes.values()) < AT_A_TIME and waiting[0] is self:
+            starting = [n for n in notes.values() if n.leftover is None and not n.attaches]
+            if sum(n.placed for n in starting) < AT_A_TIME and next(n for n in starting if not n.placed) is self:
                 self.placed = True
                 return
             self.stop_if_closed()
@@ -118,70 +217,72 @@ class Starting:
         return max(15.0, min(LAUNCH_S, self.began + PLACE_S + 30 - time.monotonic()))
 
 
-async def launch(call, note: Starting, pw, close):
-    """Await `call`, which starts a Chrome. After the limit, or a moment after somebody closed the
-    session, this gives up, and `note.leftover` sees to it that no Chrome stays. ``close(session)``."""
-    task = asyncio.ensure_future(call)
+async def launch(call, note: Starting, close):
+    """Await `call`, which starts a Chrome. After the limit, a moment after somebody closed the session, or
+    if the Chrome has ended without a word from the driver, this gives up, and `note.leftover` sees to it
+    that no Chrome stays. ``close(session)``."""
+    this = Launch()
+    context = contextvars.copy_context()
+    context.run(THIS.set, this)
+    task = asyncio.get_running_loop().create_task(call, context=context)
     task.add_done_callback(lambda t: t.cancelled() or t.exception())
     limit_s = note.limit_s
     end = time.monotonic() + limit_s
+    ended = False
     try:
         while not task.done():
             left = min(end, note.give_up_at or end) - time.monotonic()
-            if left <= 0:
+            ended = this.browser.gone_for() > ENDED_S
+            if left <= 0 or ended:
                 break
             await asyncio.wait({task}, timeout=min(0.25, left))
     except asyncio.CancelledError:
-        note.leftover = asyncio.ensure_future(_clear_away(task, note, pw, close))
+        note.leftover = asyncio.ensure_future(_clear_away(task, note, this, close))
         raise
     if task.done():
         return task.result()
-    note.leftover = asyncio.ensure_future(_clear_away(task, note, pw, close))
+    note.leftover = asyncio.ensure_future(_clear_away(task, note, this, close))
     note.stop_if_closed()
     if note.attaches:
         raise TimeoutError(f"the browser that {note.name!r} should attach to hasn't answered within {limit_s:g}s")
+    if ended:
+        raise RuntimeError(f"the browser for session {note.name!r} ended while it was starting. Other sessions aren't "
+                           f"affected. Try again; if it goes on, the browser is broken, or something ends it, for example "
+                           f"the system because memory is short")
     raise TimeoutError(f"the browser for session {note.name!r} didn't start within {limit_s:g}s, so vb ended it. Other "
                        f"sessions aren't affected. Try again; if it goes on, the computer may be overloaded, or the "
                        f"browser is broken")
 
 
-async def _clear_away(task: asyncio.Task, note: Starting, pw, close) -> None:
-    """End the Chrome of a launch that nobody waits for, or close it if it came after all."""
+async def _clear_away(task: asyncio.Task, note: Starting, this: Launch, close) -> None:
+    """End the Chrome of a launch that nobody waits for, or close it if it came after all. Over as soon
+    as it is gone: then name and profile are free. The driver's call can go on for minutes."""
+    this.unwanted = True
     while not task.done():
         if not note.attaches:
-            end_launched(pw, f"--user-data-dir={note.profile_dir}", f"{PROBE_FOR}{note.profile_dir}")
+            this.end()
+            if this.browser.gone_for() > 1:
+                rest = asyncio.ensure_future(_see_out(task, this, close))
+                _REST.add(rest)
+                rest.add_done_callback(_REST.discard)
+                return
         await asyncio.wait({task}, timeout=0.5)
+    await _close_after_all(task, close)
+
+
+_REST: set[asyncio.Task] = set()        # asyncio itself holds only weak references
+
+
+async def _see_out(task: asyncio.Task, this: Launch, close) -> None:
+    """Whatever still comes of that call goes too. It can't be the next Chrome on that profile: that has
+    another number."""
+    while not task.done():
+        this.end()
+        await asyncio.wait({task}, timeout=2)
+    await _close_after_all(task, close)
+
+
+async def _close_after_all(task: asyncio.Task, close) -> None:
     if not task.cancelled() and task.exception() is None:
         with contextlib.suppress(Exception):
             await bounded(close(task.result()), "closing the browser", 15)
-
-
-def end_launched(pw, *marks: str) -> None:
-    """End the browsers that this driver has started with one of these arguments. The driver does it
-    itself too, but only 30 s after a launch has failed, and not at all if it is killed before. Without
-    /proc that has to do."""
-    for pid in _launched(pw, marks):
-        log.warning("ending a browser that didn't start (pid %s)", pid)
-        with contextlib.suppress(OSError):
-            # Each has a process group of its own, with its helpers.
-            (os.killpg if os.getpgid(pid) == pid else os.kill)(pid, signal.SIGKILL)
-
-
-def _launched(pw, marks: tuple[str, ...]) -> list[int]:
-    try:
-        driver = pw.stop.__self__._client._transport._proc.pid
-    except AttributeError:
-        return []
-    if not sys.platform.startswith("linux"):
-        return []
-    from .freeze import _cmdline_args
-    found = []
-    for pid in filter(str.isdigit, os.listdir("/proc")):
-        with contextlib.suppress(OSError, IndexError, ValueError):
-            with open(f"/proc/{pid}/stat") as f:
-                parent = int(f.read().rpartition(")")[2].split()[1])
-            if parent == driver:
-                with open(f"/proc/{pid}/cmdline") as f:
-                    if set(marks) & set(_cmdline_args(f.read())):
-                        found.append(int(pid))
-    return found

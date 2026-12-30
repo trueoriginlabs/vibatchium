@@ -32,6 +32,8 @@ class Rig:
         self.log.touch()
         self.hangs = self._browser(tmp_path / "hangs", "sleep 7777 & wait")
         self.slow = self._browser(tmp_path / "slow", f'sleep 4; echo "up $(date +%s.%N) $*" >> {self.log}; exec {CHROME} "$@"')
+        # Its helper holds the lines to the driver open, so the driver doesn't notice the end.
+        self.dies = self._browser(tmp_path / "dies", "sleep 7777 & sleep 0.7; exit 1")
         self.daemon = IsolatedDaemon(extra_env={"VIBATCHIUM_PLUGINS": "0", **env}, warm="VIBATCHIUM_WARM" in env).start()
         self.pool = ThreadPoolExecutor(8)
 
@@ -92,6 +94,13 @@ class Rig:
             time.sleep(0.2)
         return not left
 
+    def free(self, name, within_s):
+        """Closing is answered at once, and soon the name can be used again."""
+        end = time.monotonic() + within_s
+        while "starting" in self.session(name) and time.monotonic() < end:
+            time.sleep(0.2)
+        return "starting" not in self.session(name)
+
     def session(self, name):
         return next((s for s in self("session_list")["sessions"] if s["name"] == name), {})
 
@@ -139,7 +148,7 @@ def test_the_other_sessions_go_on(rig):
     assert out["closed"] is True
     error, _ = hanging.result(30)
     assert "'stuck' was closed while its browser was starting" in error
-    assert rig.none_left(5) and "starting" not in rig.session("stuck")
+    assert rig.none_left(5) and rig.free("stuck", 5)
 
 
 def test_the_command_line_says_that_it_starts(rig):
@@ -189,6 +198,25 @@ def test_an_attach_without_an_answer_blocks_only_itself(rig, silent):
     rig("shutdown")
     assert "was closed while" in attach.result(20)[0]
     rig.daemon._proc.wait(15)
+
+
+def test_a_browser_that_ends_while_it_starts(rig):
+    first = rig.later("start", "one", headless=True, browser_binary=rig.dies)
+    second = rig.later("start", "two", headless=True, browser_binary=rig.dies)
+    rig.wait_for_a_start()
+    # It isn't held up by those two, which start as many at once as vb allows.
+    third = rig.later("start", "three", headless=True)
+    for start in (first, second):
+        error, took = start.result(60)
+        assert "ended while it was starting" in error and took < 20, (error, took)
+    out, took = third.result(30)
+    assert out["started"] and took < 20, took
+    assert rig.none_left(3) and rig.free("one", 3) and rig("session_list")["budgets"]["persistent"]["used"] == 1
+    # The driver goes on with the old start for minutes, and vb ends whatever still comes of it. The next
+    # browser on that profile is none of that.
+    assert rig("start", "one", headless=True, browser_binary="")["started"]
+    time.sleep(5)
+    assert rig("go", "one", url=rig.site.url + "/one")["title"] == "one"
 
 
 def test_the_limit(rig):
@@ -367,7 +395,7 @@ def test_a_launch_whose_caller_is_cancelled_leaves_no_browser(comes):
         async def close(session):
             closed.append(session)
         note = starting.Starting("s", False, "/nowhere")
-        task = asyncio.ensure_future(starting.launch(call(), note, None, close))
+        task = asyncio.ensure_future(starting.launch(call(), note, close))
         await asyncio.sleep(0.05)
         task.cancel()
         await asyncio.wait({task})
@@ -379,7 +407,7 @@ def test_a_launch_whose_caller_is_cancelled_leaves_no_browser(comes):
 
 
 def test_a_relaunch_waits_until_the_one_before_is_cleared_away(tmp_path, monkeypatch):
-    """Clearing away ends every browser on that profile."""
+    """There can't be two browsers on that profile."""
     from vibatchium.daemon import backends, registry, starting
 
     async def run():
@@ -397,7 +425,7 @@ def test_a_relaunch_waits_until_the_one_before_is_cleared_away(tmp_path, monkeyp
             return "a session"
         monkeypatch.setattr(reg, "_ensure_pw", no_driver)
         monkeypatch.setattr(backends, "launch", launch)
-        monkeypatch.setattr(starting, "end_launched", lambda *_: asyncio.get_running_loop().call_later(0.3, first_ends.set))
+        monkeypatch.setattr(starting.Marked, "end", lambda _: asyncio.get_running_loop().call_later(0.3, first_ends.set))
 
         def relaunch(limit):
             return asyncio.wait_for(reg._launch_for("s", profile_dir=tmp_path, headless=True, backend="patchright",

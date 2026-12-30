@@ -136,9 +136,6 @@ def disk_cache_mb() -> int:
         return DISK_CACHE_MB_DEFAULT
 
 
-_PROBE_FOR: contextvars.ContextVar[str] = contextvars.ContextVar("vibatchium_probe_for", default="")
-
-
 async def coherent_headless_ua(pw: Playwright,
                                executable_path: str | None = None) -> str | None:
     """Clean UA (HeadlessChrome→Chrome) for headless launches, or None if this
@@ -158,12 +155,13 @@ async def coherent_headless_ua(pw: Playwright,
         if key in _HEADLESS_UA_CACHE:  # filled while we waited on the lock
             return _HEADLESS_UA_CACHE[key]
         target = ({"executable_path": key} if key else {"channel": "chrome"})
-        mark = _starting.PROBE_FOR + _PROBE_FOR.get()
+        this = _starting.THIS.get()
+        probe = this.probe if this else _starting.Marked("probe")
 
         async def ask():
-            browser = await pw.chromium.launch(
-                **target, headless=True, args=["--disable-dev-shm-usage", mark],
-            )
+            browser = await _starting.unless_it_ends(pw.chromium.launch(
+                **target, headless=True, args=["--disable-dev-shm-usage", probe.arg],
+            ), probe)
             try:
                 page = await browser.new_page()
                 return await bounded(page.evaluate("navigator.userAgent"), "user-agent probe", UA_PROBE_S)
@@ -175,7 +173,7 @@ async def coherent_headless_ua(pw: Playwright,
         except Exception as e:  # noqa: BLE001 — never let a probe failure block a launch
             log.warning("headless UA probe failed (%s) — launching without UA "
                         "override; will retry on next headless launch", e)
-            _starting.end_launched(pw, mark)
+            probe.end()
             return None  # leave it uncached so the next launch retries
         if "HeadlessChrome" in raw:
             clean = raw.replace("HeadlessChrome", "Chrome")
@@ -712,7 +710,6 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     # already reports `Chrome`, so this is headless-only.
     clean_ua = None
     if headless:
-        _PROBE_FOR.set(str(profile_dir))
         clean_ua = (await coherent_headless_ua(pw, executable_path)
                     if executable_path else await coherent_headless_ua(pw))
         if clean_ua:
@@ -811,6 +808,9 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     if launch_env is not None:
         launch_kwargs["env"] = launch_env
     try:
+        if this := _starting.THIS.get():
+            this.stop_if_unwanted()
+            launch_kwargs["args"] = [*launch_kwargs.get("args", ()), this.browser.arg]
         context = await pw.chromium.launch_persistent_context(**launch_kwargs)
     except Exception as exc:
         # The #1 way a caller-chosen binary fails on a modern Ubuntu: AppArmor
