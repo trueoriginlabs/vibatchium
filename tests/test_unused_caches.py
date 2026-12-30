@@ -111,13 +111,13 @@ async def test_a_profile_in_use_keeps_them(daemon, who):
     old, reg = _profile(daemon.profiles, "old"), daemon.registry
     chrome = None
     if who == "running":
-        reg._entries["old"] = SimpleNamespace(profile_dir=old, ephemeral=False)
+        reg._entries["old"] = SimpleNamespace(profile_dir=old, ephemeral=False, session=SimpleNamespace(mode="launch"))
     elif who == "starting":
         reg._starting["old"] = Starting("old", False, old)
     elif who == "warm":
         reg._warm_sessions["old"] = object()
     elif who == "other-name":                   # `start --profile` with the folder of another session
-        reg._entries["mine"] = SimpleNamespace(profile_dir=old, ephemeral=False)
+        reg._entries["mine"] = SimpleNamespace(profile_dir=old, ephemeral=False, session=SimpleNamespace(mode="launch"))
     else:                                       # a `vb login` window
         chrome = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", f"--user-data-dir={old}"])
         (old / "SingletonLock").symlink_to(f"{socket.gethostname()}-{chrome.pid}")

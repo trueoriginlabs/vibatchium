@@ -168,7 +168,7 @@ def _make(profiles, mirror, name):
 def test_delete_profile_dir_removes_the_twin(monkeypatch, tmp_path):
     profiles, mirror = _profiles_at(monkeypatch, tmp_path)
     _make(profiles, mirror, "gone")
-    reg = SessionRegistryStub()
+    reg = R.SessionRegistry()
     assert asyncio.run(R.SessionRegistry.delete_profile_dir(reg, "gone")) is True
     assert not (profiles / "gone").exists()
     assert not (mirror / "gone").exists()
@@ -178,7 +178,7 @@ def test_delete_profile_dir_leaves_other_twins_alone(monkeypatch, tmp_path):
     profiles, mirror = _profiles_at(monkeypatch, tmp_path)
     _make(profiles, mirror, "gone")
     _make(profiles, mirror, "keep")
-    reg = SessionRegistryStub()
+    reg = R.SessionRegistry()
     asyncio.run(R.SessionRegistry.delete_profile_dir(reg, "gone"))
     assert (mirror / "keep" / "Default" / "Cache" / "data_0").exists()
 
@@ -187,7 +187,7 @@ def test_delete_profile_dir_survives_a_missing_twin(monkeypatch, tmp_path):
     """Post-pin sessions have no twin at all — that must not be an error."""
     profiles, _mirror = _profiles_at(monkeypatch, tmp_path)
     (profiles / "fresh").mkdir(parents=True)
-    reg = SessionRegistryStub()
+    reg = R.SessionRegistry()
     assert asyncio.run(R.SessionRegistry.delete_profile_dir(reg, "fresh")) is True
 
 
@@ -201,7 +201,7 @@ def test_delete_profile_dir_refuses_a_traversal_name(monkeypatch, tmp_path):
     victim.mkdir()
     (victim / "important.txt").write_text("do not delete")
     rel = os.path.relpath(victim, profiles)
-    reg = SessionRegistryStub()
+    reg = R.SessionRegistry()
     with pytest.raises(ValueError, match="outside PROFILES_DIR"):
         asyncio.run(R.SessionRegistry.delete_profile_dir(reg, rel))
     assert (victim / "important.txt").exists()
@@ -210,7 +210,7 @@ def test_delete_profile_dir_refuses_a_traversal_name(monkeypatch, tmp_path):
 def test_delete_profile_dir_still_deletes_a_normal_name(monkeypatch, tmp_path):
     profiles, _mirror = _profiles_at(monkeypatch, tmp_path)
     (profiles / "ordinary").mkdir()
-    reg = SessionRegistryStub()
+    reg = R.SessionRegistry()
     assert asyncio.run(R.SessionRegistry.delete_profile_dir(reg, "ordinary")) is True
     assert not (profiles / "ordinary").exists()
 
@@ -248,22 +248,13 @@ def test_delete_profile_dir_will_not_follow_a_symlinked_twin(monkeypatch, tmp_pa
     real = shutil.rmtree
     monkeypatch.setattr(shutil, "rmtree",
                         lambda p, *a, **k: (calls.append(Path(p)), real(p, *a, **k))[1])
-    reg = SessionRegistryStub()
+    reg = R.SessionRegistry()
     asyncio.run(R.SessionRegistry.delete_profile_dir(reg, "linked"))
     assert (mirror / "linked") not in calls, "rmtree was aimed at the symlink"
     assert (outside / "keepme").exists()
     assert (mirror / "linked").is_symlink()  # the link itself is left alone
 
 
-class SessionRegistryStub:
-    """Just enough registry for delete_profile_dir's guards."""
-
-    _entries: dict = {}
-    _warm_tasks: dict = {}
-    _warm_sessions: dict = {}
-
-    def refuse_if_starting(self, name):
-        pass
 
 
 # ─── the ephemeral close path deletes the twin too ───────────────────────

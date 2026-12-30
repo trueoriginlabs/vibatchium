@@ -31,7 +31,7 @@ from .settle import INPUT_TIMEOUT_S, MayHaveActed, RequestWatch, bounded, left_s
 from .stuck import HANGS_AGAIN
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, PROFILES_DIR, get_active_session_name,
-    list_session_names, secure_mkdir, secure_write, session_dir,
+    list_session_names, secure_mkdir, secure_write, session_path,
     set_active_session_name, validate_name, validate_session_ref,
 )
 from .registry import (current_session_ctx, get_explore_queue_s,
@@ -1010,30 +1010,55 @@ def register_all(daemon) -> None:
                     name = raw
                 profile_dir = PROFILES_DIR / raw
         else:
-            profile_dir = session_dir(name)
-
-        d.registry.refuse_if_starting(name)     # before anything is written to its profile
+            profile_dir = session_path(name)
 
         # 'default' is never deletable, so never mark/report it ephemeral
         # (close() guards it anyway — this keeps the response honest).
         want_ephemeral = bool(args.get("ephemeral")) and name != DEFAULT_SESSION_NAME
+        # 0.6.4: headless by default (a background daemon owns no display).
+        # Explicit headless=true|false wins; VIBATCHIUM_DEFAULT_HEADED=1 opts a
+        # whole daemon back into headed. Interactive `vb start` sends headed
+        # explicitly so humans at a terminal still get a window.
+        headless = resolve_headless(args)
+        backend = args.get("backend") or "patchright"
+
+        # First everything that can refuse this start, then what it writes: a refused one leaves
+        # nothing behind. `check_start` and `create` below are under one `mutate_lock`.
+        binary = scale = None
+        if "browser_binary" in args:
+            # Naming the program the daemon spawns is code execution, so check_exec refuses it
+            # outright on agent surfaces — the clear (`""`) included, so an agent can't flip an
+            # operator's pinned browser back either.
+            raw_bin = args["browser_binary"]
+            binary = (fspolicy.check_exec(raw_bin, verb="start --browser-binary")
+                      if fspolicy.in_agent_scope() or raw_bin else "")
+        if "scale" in args:     # a bad one should fail loudly, not silently degrade the session
+            from ..display import normalize_scale, save_session_display
+            scale = normalize_scale(args["scale"])
+        if (running := d.registry.get(name)) is not None:
+            profile_dir = running.profile_dir       # whatever `profile` says: this is the browser meant
+            if want_ephemeral and not running.ephemeral:
+                refuse_throwaway(profile_dir)
+        else:
+            from .backends import check_backend
+            check_backend(backend)
+            # Honesty guard: a headed launch on a display-less daemon is doomed —
+            # Chromium exits with "Missing X server or $DISPLAY" and shows no window
+            # (the recurring "I don't see a headed session" trap). Refuse BEFORE the
+            # doomed launch with an actionable message, instead of letting Playwright
+            # throw a cryptic X-server stack trace with no pointer to `vb show`.
+            _no_display = headed_no_display_msg(headless, os.environ, name)
+            if _no_display:
+                raise HeadedNoDisplayError(_no_display)
+            d.registry.check_start(name, profile_dir, want_ephemeral)
 
         # `--browser-binary PATH` persists to browser.json, the same pattern as
-        # --gpu/--scale below (first, so a refused binary persists nothing):
-        # before the already-running return, resolved from disk on every launch
-        # and relaunch. `""` clears the pin. check_exec refuses it outright on
-        # agent surfaces (naming the program the daemon spawns is code
-        # execution) — the clear included, so an agent can't flip an operator's
-        # pinned browser back either.
+        # --gpu/--scale below: before the already-running return, resolved from disk
+        # on every launch and relaunch. `""` clears the pin.
         binary_persisted = None
-        if "browser_binary" in args:
+        if binary is not None:
             from ..browser_binary import save_session_browser
-            raw_bin = args["browser_binary"]
-            if fspolicy.in_agent_scope() or raw_bin:
-                binary_persisted = fspolicy.check_exec(
-                    raw_bin, verb="start --browser-binary")
-            else:
-                binary_persisted = ""
+            binary_persisted = binary
             save_session_browser(profile_dir, binary_persisted or None)
 
         # 0.13.0: an explicit `--gpu/--no-gpu` persists to gpu.json. Do it BEFORE the
@@ -1052,18 +1077,13 @@ def register_all(daemon) -> None:
         # and create()/relaunch() resolve it from disk, never from a transient param.
         # A scale of 1 REMOVES the file (back to the no_viewport default), so
         # `--scale 1` is a real opt-out and not a pinned-viewport 1x session.
-        # Validated here rather than at launch: a bad scale should fail the call
-        # loudly, not silently degrade a session three layers down.
         scale_persisted = None
-        if "scale" in args:
-            from ..display import normalize_scale, save_session_display
-            scale_persisted = normalize_scale(args["scale"])
+        if scale is not None:
+            scale_persisted = scale
             save_session_display(profile_dir, {"scale": scale_persisted})
 
         if d.registry.has(name):
             entry = d.registry.get(name)
-            if want_ephemeral and not entry.ephemeral:
-                refuse_throwaway(entry.profile_dir)
             out = {"already_started": True, "mode": entry.session.mode,
                    "session": name, "profile": str(entry.profile_dir),
                    "ephemeral": entry.ephemeral,
@@ -1100,7 +1120,7 @@ def register_all(daemon) -> None:
             # Only when a headed launch is requested AND the live session is
             # actually headless — an already-headed session ignored nothing. Point
             # at the session's REAL profile dir (a divergent --profile != name).
-            if not resolve_headless(args) and getattr(entry.session, "headless", True):
+            if not headless and getattr(entry.session, "headless", True):
                 prof = entry.profile_dir.name
                 out["headed_ignored"] = True
                 if headed_no_display_msg(False, os.environ, name):
@@ -1115,20 +1135,6 @@ def register_all(daemon) -> None:
                         f"to relaunch visible.")
             return out
 
-        # 0.6.4: headless by default (a background daemon owns no display).
-        # Explicit headless=true|false wins; VIBATCHIUM_DEFAULT_HEADED=1 opts a
-        # whole daemon back into headed. Interactive `vb start` sends headed
-        # explicitly so humans at a terminal still get a window.
-        headless = resolve_headless(args)
-        # Honesty guard: a headed launch on a display-less daemon is doomed —
-        # Chromium exits with "Missing X server or $DISPLAY" and shows no window
-        # (the recurring "I don't see a headed session" trap). Refuse BEFORE the
-        # doomed launch with an actionable message, instead of letting Playwright
-        # throw a cryptic X-server stack trace with no pointer to `vb show`.
-        _no_display = headed_no_display_msg(headless, os.environ, name)
-        if _no_display:
-            raise HeadedNoDisplayError(_no_display)
-        backend = args.get("backend") or "patchright"
         ephemeral = want_ephemeral
         entry = await d.registry.create(
             name, profile_dir=profile_dir, headless=headless,
@@ -1378,6 +1384,16 @@ def register_all(daemon) -> None:
 
     # ─── Wave 6.2a: per-session proxy ──────────────────────────────────
 
+    def _settings_dir(d, name: str, write: bool = False) -> Path:
+        """Where the settings of this session are: in the profile it runs or is about to run on, which can
+        have another name. Whoever writes there asks with ``write``: not while a start reads them."""
+        entry = d.registry.peek(name) or d.registry.starting(name)
+        folder = entry.profile_dir if entry else session_path(name)
+        if write:
+            d.registry.refuse_while_starting(folder)
+            folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
     @daemon.handler("proxy_set")
     async def _proxy_set(d, args):
         """Persist a proxy URL for the current session. Takes effect on next start.
@@ -1412,10 +1428,7 @@ def register_all(daemon) -> None:
         # Validate before persisting (raises ProxyParseError on bad URL)
         _parse(url)
         sname = _ctx.get()
-        from .paths import session_dir as _sd
-        # Use the in-memory profile_dir if session is running, else resolve from disk
-        entry = d.registry.get(sname)
-        pdir = entry.profile_dir if entry else _sd(sname)
+        pdir = _settings_dir(d, sname, write=True)
         save_session_proxy(pdir, url)
         return {"set": True, "session": sname, "url_preview": _mask_url(url),
                 "note": "takes effect on next `start` (close session first if running)"}
@@ -1424,10 +1437,8 @@ def register_all(daemon) -> None:
     async def _proxy_clear(d, args):
         from ..proxy import save_session_proxy
         from .registry import current_session_ctx as _ctx
-        from .paths import session_dir as _sd
         sname = _ctx.get()
-        entry = d.registry.get(sname)
-        pdir = entry.profile_dir if entry else _sd(sname)
+        pdir = _settings_dir(d, sname, write=True)
         save_session_proxy(pdir, None)
         return {"cleared": True, "session": sname}
 
@@ -1436,10 +1447,9 @@ def register_all(daemon) -> None:
         """Report what proxy is configured + (if session running) the exit IP."""
         from ..proxy import load_session_proxy, parse as _parse
         from .registry import current_session_ctx as _ctx
-        from .paths import session_dir as _sd
         sname = _ctx.get()
         entry = d.registry.get(sname)
-        pdir = entry.profile_dir if entry else _sd(sname)
+        pdir = _settings_dir(d, sname)
         url = load_session_proxy(pdir)
         out = {"session": sname, "configured": bool(url), "url_preview": None}
         if url:
@@ -1490,14 +1500,12 @@ def register_all(daemon) -> None:
         """
         from ..geo import resolve_geo, save_session_geo
         from .registry import current_session_ctx as _ctx
-        from .paths import session_dir as _sd
         geo = resolve_geo(
             country=args.get("country"),
             timezone_id=args.get("timezone_id"),
         )
         sname = _ctx.get()
-        entry = d.registry.get(sname)
-        pdir = entry.profile_dir if entry else _sd(sname)
+        pdir = _settings_dir(d, sname, write=True)
         save_session_geo(pdir, geo)
         return {"set": True, "session": sname,
                 "timezone_id": geo.get("timezone_id"),
@@ -1507,10 +1515,8 @@ def register_all(daemon) -> None:
     async def _geo_clear(d, args):
         from ..geo import save_session_geo
         from .registry import current_session_ctx as _ctx
-        from .paths import session_dir as _sd
         sname = _ctx.get()
-        entry = d.registry.get(sname)
-        pdir = entry.profile_dir if entry else _sd(sname)
+        pdir = _settings_dir(d, sname, write=True)
         save_session_geo(pdir, None)
         return {"cleared": True, "session": sname}
 
@@ -1520,10 +1526,9 @@ def register_all(daemon) -> None:
         reports — proving the override took."""
         from ..geo import load_session_geo
         from .registry import current_session_ctx as _ctx
-        from .paths import session_dir as _sd
         sname = _ctx.get()
         entry = d.registry.get(sname)
-        pdir = entry.profile_dir if entry else _sd(sname)
+        pdir = _settings_dir(d, sname)
         geo = load_session_geo(pdir)
         out = {"session": sname, "configured": bool(geo),
                "timezone_id": (geo or {}).get("timezone_id")}
@@ -1552,11 +1557,9 @@ def register_all(daemon) -> None:
                            render_nodes, VALID_GPU_NODES, egl_vendor_for_node,
                            available_gpu_nodes)
         from .registry import current_session_ctx as _ctx
-        from .paths import session_dir as _sd
         on = bool(args.get("on", True))
         sname = _ctx.get()
-        entry = d.registry.get(sname)
-        pdir = entry.profile_dir if entry else _sd(sname)
+        pdir = _settings_dir(d, sname, write=True)
         # De-twin node: validate; merge — preserve the existing node when `--node`
         # isn't passed, so `gpu set --off`/`--on` toggles don't wipe the pin.
         node = args.get("node")
@@ -1586,10 +1589,8 @@ def register_all(daemon) -> None:
     async def _gpu_clear(d, args):
         from ..gpu import save_session_gpu
         from .registry import current_session_ctx as _ctx
-        from .paths import session_dir as _sd
         sname = _ctx.get()
-        entry = d.registry.get(sname)
-        pdir = entry.profile_dir if entry else _sd(sname)
+        pdir = _settings_dir(d, sname, write=True)
         save_session_gpu(pdir, None)
         return {"cleared": True, "session": sname}
 
@@ -1603,10 +1604,9 @@ def register_all(daemon) -> None:
                            gpu_available, render_nodes, renderer_is_real,
                            available_gpu_nodes, WEBGL_PROBE)
         from .registry import current_session_ctx as _ctx
-        from .paths import session_dir as _sd
         sname = _ctx.get()
         entry = d.registry.get(sname)
-        pdir = entry.profile_dir if entry else _sd(sname)
+        pdir = _settings_dir(d, sname)
         cfg = load_session_gpu(pdir)
         out = {"session": sname,
                "configured": None if cfg is None else cfg["on"],
@@ -1646,7 +1646,6 @@ def register_all(daemon) -> None:
         actual profile dir (which a `start --profile <dir>` may have pointed
         anywhere), else the session's managed dir."""
         from .registry import current_session_ctx as _ctx
-        from .paths import session_dir as _sd
         sname = _ctx.get()
         entry = d.registry.get(sname)
         raw = args.get("profile")
@@ -1660,7 +1659,7 @@ def register_all(daemon) -> None:
                     os.path.realpath(pdir):
                 entry = None      # a different profile: not this live browser
             return sname, entry, pdir
-        return sname, entry, (entry.profile_dir if entry else _sd(sname))
+        return sname, entry, _settings_dir(d, sname)
 
     @daemon.handler("persona_set")
     async def _persona_set(d, args):
@@ -1672,6 +1671,7 @@ def register_all(daemon) -> None:
         from ..persona import ensure_session_persona, save_session_persona
         sname, entry, pdir = _persona_pdir(d, args)
         on = bool(args.get("on", True))
+        d.registry.refuse_while_starting(pdir)
         if not on:
             save_session_persona(pdir, None)
             return {"set": True, "on": False, "session": sname,
@@ -1874,12 +1874,7 @@ def register_all(daemon) -> None:
             from .paths import PROFILES_DIR
             cp_dir = PROFILES_DIR / from_session / "checkpoints"
         else:
-            entry = d.registry.get(sname)
-            if entry is None:
-                from .paths import PROFILES_DIR
-                cp_dir = PROFILES_DIR / sname / "checkpoints"
-            else:
-                cp_dir = entry.profile_dir / "checkpoints"
+            cp_dir = _settings_dir(d, sname) / "checkpoints"
         if not cp_dir.exists():
             return {"session": sname, "checkpoints": []}
         out = []
@@ -1901,12 +1896,9 @@ def register_all(daemon) -> None:
         name = validate_name(args.get("name"), kind="checkpoint name")
         from .registry import current_session_ctx as _ctx
         sname = _ctx.get()
-        entry = d.registry.get(sname)
-        if entry is None:
-            from .paths import PROFILES_DIR
-            cp = PROFILES_DIR / sname / "checkpoints" / f"{name}.json"
-        else:
-            cp = entry.profile_dir / "checkpoints" / f"{name}.json"
+        folder = _settings_dir(d, sname)
+        d.registry.refuse_while_starting(folder)
+        cp = folder / "checkpoints" / f"{name}.json"
         if not cp.exists():
             return {"deleted": False, "name": name}
         cp.unlink()
@@ -1985,7 +1977,6 @@ def register_all(daemon) -> None:
         """
         import shutil as _shutil
         import time as _time
-        from ..login import chrome_running
         from .paths import CACHE_DIR, LOG_PATH, cache_mirror_dir
 
         apply = bool(args.get("apply"))
@@ -1995,12 +1986,9 @@ def register_all(daemon) -> None:
         log_keep_bytes = int(args.get("log_keep_bytes", 256 * 1024))
         now = _time.time()
         active = get_active_session_name()
-        # "in use" = running sessions PLUS pre-warming Chromes (not in the
-        # registry's _entries but holding a live lock on their profile dir).
-        # Both must be off-limits to lock removal AND profile pruning.
-        # So is a profile that another daemon has open, such as a `vb show` window.
-        in_use = (set(d.registry.list_running()) | d.registry.warming_names()
-                  | {n for n in list_session_names() if chrome_running(PROFILES_DIR / n)})
+
+        def in_use(name: str) -> bool:      # asked anew for each, right before it is touched
+            return d.registry.in_use(PROFILES_DIR / name)
         protected = {DEFAULT_SESSION_NAME, active, *keep}
         cats: dict = {}
 
@@ -2009,7 +1997,7 @@ def register_all(daemon) -> None:
             names, total = [], 0
             for row in d.registry.list_all():
                 name = row["name"]
-                if name in protected or name in in_use or row.get("running"):
+                if name in protected or in_use(name):
                     continue
                 la = row.get("last_active")
                 if la is None or (now - la) < older_than:
@@ -2039,7 +2027,7 @@ def register_all(daemon) -> None:
                 name = twin.name
                 if not twin.is_dir() or twin.is_symlink():
                     continue
-                if name in protected or name in in_use:
+                if name in protected or in_use(name):
                     continue
                 # A surviving profile does NOT make its twin live. Once a
                 # session has launched under the pin its cache is inside the
@@ -2076,7 +2064,7 @@ def register_all(daemon) -> None:
             lock_names = ("SingletonLock", "SingletonSocket", "SingletonCookie")
             count, total = 0, 0
             for name in list_session_names():
-                if name in in_use:
+                if in_use(name):
                     continue  # a live/warming profile legitimately holds its lock
                 pdir = PROFILES_DIR / name
                 for lk in lock_names:
@@ -2126,7 +2114,7 @@ def register_all(daemon) -> None:
             cats["logs"] = {"bytes_before": before, "bytes_after": after,
                             "reclaimed": max(0, before - after)}
 
-        # Last, because the registry's lock is free meanwhile: sessions start, and `in_use` gets old.
+        # Last, because the registry's lock is free meanwhile: sessions start.
         if args.get("profile_caches", True):
             async with d.registry.mutate_lock.held(), d.registry.mutate_lock.given_back():
                 cleared = await _caches.clear(d.registry, PROFILES_DIR, idle_s=older_than, apply=apply,

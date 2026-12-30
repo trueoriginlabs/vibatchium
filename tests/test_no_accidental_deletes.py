@@ -20,7 +20,8 @@ from vibatchium.daemon import registry as R
 def reg(tmp_path, monkeypatch):
     """A registry whose Chromes are stand-ins, with profiles under tmp_path."""
     monkeypatch.setattr(R, "PROFILES_DIR", tmp_path / "profiles")
-    monkeypatch.setattr(R, "session_dir", lambda name: tmp_path / "profiles" / name)
+    for name in ("session_dir", "session_path"):
+        monkeypatch.setattr(R, name, lambda name: tmp_path / "profiles" / name)
 
     async def launch(self, name, *, profile_dir, **kw):
         (profile_dir / "Default").mkdir(parents=True, exist_ok=True)

@@ -12,6 +12,7 @@ import os
 import signal
 import sys
 import time
+from pathlib import Path
 
 from . import caller as _caller
 from .settle import bounded
@@ -75,6 +76,7 @@ class Starting:
 
     def __init__(self, name: str, ephemeral: bool, profile_dir, *, attaches: bool = False) -> None:
         self.name, self.ephemeral, self.profile_dir, self.attaches = name, ephemeral, profile_dir, attaches
+        self.folder = Path(profile_dir).resolve()       # what SessionRegistry.user_of compares
         self.began = time.monotonic()
         self.placed = False                     # one of the AT_A_TIME
         self.give_up_at: float | None = None    # somebody has closed the session meanwhile

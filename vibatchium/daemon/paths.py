@@ -445,7 +445,7 @@ def set_active_session_name(name: str) -> None:
     secure_write(ACTIVE_PROFILE_PATH, name)
 
 
-def session_dir(name: str) -> Path:
+def session_dir(name: str, *, create: bool = True) -> Path:
     """Return the on-disk dir for a session (creates if missing).
 
     Always ``PROFILES_DIR/<name>``. An absolute path or any other path-shaped
@@ -458,8 +458,14 @@ def session_dir(name: str) -> Path:
         name = DEFAULT_SESSION_NAME
     validate_session_ref(name)
     out = PROFILES_DIR / name
-    out.mkdir(parents=True, exist_ok=True)
+    if create:
+        out.mkdir(parents=True, exist_ok=True)
     return out
+
+
+def session_path(name: str) -> Path:
+    """The same without creating it."""
+    return session_dir(name, create=False)
 
 
 def list_session_names() -> list[str]:

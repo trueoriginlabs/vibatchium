@@ -909,6 +909,9 @@ def session_prune(ctx, pattern, older_than, keep_list, dry_run, assume_yes):
             continue
         if entry.get("running") or entry.get("starting"):
             continue  # never prune running sessions
+        if entry.get("in_use_by"):
+            click.echo(f"skip {name}: in use by session {entry['in_use_by']!r}", err=True)
+            continue
         if chrome_running(PROFILES_DIR / name):
             click.echo(f"skip {name}: open in another window", err=True)
             continue

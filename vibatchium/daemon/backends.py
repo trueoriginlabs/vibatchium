@@ -316,6 +316,13 @@ async def _apply_geo_overrides_cdp(context, timezone_id: str) -> None:
         await _apply(p)
 
 
+def check_backend(backend: str) -> None:
+    if backend not in VALID_BACKENDS:
+        raise ValueError(
+            f"unknown backend {backend!r}; valid: {sorted(VALID_BACKENDS)}"
+        )
+
+
 async def launch(
     backend: str,
     profile_dir: Path,
@@ -341,10 +348,7 @@ async def launch(
     env default ("env") is skipped with a warning, so setting it doesn't break
     every nodriver session. `start` reports `browser_binary_ignored` either way.
     """
-    if backend not in VALID_BACKENDS:
-        raise ValueError(
-            f"unknown backend {backend!r}; valid: {sorted(VALID_BACKENDS)}"
-        )
+    check_backend(backend)
     if backend in ("patchright", "auto"):
         kw = {"executable_path": executable_path} if executable_path else {}
         if persona:

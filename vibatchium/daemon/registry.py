@@ -53,6 +53,7 @@ from .paths import (
     list_session_names,
     secure_write,
     session_dir,
+    session_path,
 )
 from .settle import bounded
 
@@ -299,6 +300,17 @@ def refuse_throwaway(profile_dir: Path) -> None:
         f"without --ephemeral. To delete it, run `vb session delete {name}`")
 
 
+def _check_throwaway(profile_dir: Path) -> None:
+    """Refuse a folder that may not be deleted when the session closes."""
+    if not _within_profiles_dir(profile_dir):       # that is never deleted
+        return
+    folder = profile_dir.resolve()
+    if (folder.parent != PROFILES_DIR.resolve()     # part of a profile
+            or folder.name == DEFAULT_SESSION_NAME
+            or (folder / "Default").exists() and not (folder / _THROWAWAY).exists()):       # Chrome has used it
+        refuse_throwaway(profile_dir)
+
+
 def _claim_profile(profile_dir: Path, *, ephemeral: bool) -> None:
     """Only a profile that began as a throwaway may be deleted when its session closes.
     One that a crash left behind has the mark and can be used again. Starting it without
@@ -307,11 +319,8 @@ def _claim_profile(profile_dir: Path, *, ephemeral: bool) -> None:
     if not ephemeral:
         mark.unlink(missing_ok=True)
     elif _within_profiles_dir(profile_dir):
-        if profile_dir.resolve().parent != PROFILES_DIR.resolve():      # part of a profile
-            refuse_throwaway(profile_dir)
+        _check_throwaway(profile_dir)
         if not mark.exists():
-            if (profile_dir / "Default").exists():      # Chrome has used it
-                refuse_throwaway(profile_dir)
             mark_throwaway(profile_dir)
 
 
@@ -542,9 +551,8 @@ class SessionRegistry:
         # free meanwhile. Each has its name, its profile and its place in the limits.
         self._starting: dict[str, _starting.Starting] = {}
         self._ending = False
-        # Launches that nobody waits for, until they are cleared away, and their profiles. None: vb
-        # only attaches there.
-        self._leftovers: dict[asyncio.Task, Path | None] = {}
+        # Launches that nobody waits for, until they are cleared away.
+        self._leftovers: dict[asyncio.Task, _starting.Starting] = {}
         # Wave 5: one Playwright driver subprocess shared across all sessions.
         # Spawned lazily on the first create/attach OR eagerly at daemon init
         # if VIBATCHIUM_WARM in {eager,both}. Per-session driver subprocess would
@@ -643,8 +651,8 @@ class SessionRegistry:
             return  # already warm
         if name in self._warm_tasks and not self._warm_tasks[name].done():
             return  # already in-flight
-        if name in self._entries or name in self._starting:
-            return  # already running for real
+        if name in self._entries or self.in_use(profile_dir):
+            return  # already running for real, maybe under another name
         # Wave 7 fix: warm pre-spawns must count toward VIBATCHIUM_MAX_SESSIONS
         # (each one is a real Chrome holding ~200-400 MB). The cap is enforced
         # in create() but opportunistic prewarms previously slipped past it.
@@ -810,15 +818,60 @@ class SessionRegistry:
         return names
 
     def in_use(self, profile_dir: Path) -> bool:
-        """Does anybody have this profile open: a session of this daemon, one that is starting or
-        that nobody waits for any more, or a Chrome of a `vb show` window or another daemon?"""
+        """May nobody delete anything in this folder now? Ask right before you do, while you hold
+        `mutate_lock`: every start puts up its note under it. True also for a session that has only its
+        name from the folder, and for a Chrome that isn't this daemon's, such as a `vb show` window."""
         from ..login import chrome_running
-        if profile_dir.name in self._entries or profile_dir.name in self.warming_names():
-            return True
-        mine = [n.profile_dir for n in (*self._entries.values(), *self._starting.values(), *self._warm_notes.values())]
-        mine += [p for p in self._leftovers.values() if p]
-        here = profile_dir.resolve()
-        return any(p.resolve() == here for p in mine) or chrome_running(profile_dir)
+        name = profile_dir.name
+        return (name in self._entries or name in self.warming_names() or self.user_of(profile_dir) is not None
+                or chrome_running(profile_dir))
+
+    def user_of(self, folder: Path) -> str | None:
+        """The session of this daemon that has the profile in this folder open or is about to, whatever
+        the session is called and however its start wrote the folder. The one place that knows."""
+        here = folder.resolve()
+
+        def same(other: Path) -> bool:      # or one is in the other
+            return here == other or here in other.parents or other in here.parents
+        return next((name for name, other in self._folders() if same(other)), None)
+
+    def _folders(self):
+        """Each session with its folder, those first that can't be sent away. After `attach` the browser
+        has a folder of its own, somewhere else."""
+        for name, entry in self._entries.items():
+            if entry.session.mode != "attach":
+                yield name, entry.profile_dir.resolve()
+        for note in (*self._starting.values(), *self._leftovers.values(), *self._warm_notes.values()):
+            if not note.attaches:
+                yield note.name, note.folder
+        for name, warm in self._warm_sessions.items():
+            if folder := getattr(warm, "profile_dir", None):
+                yield name, Path(folder).resolve()
+
+    def _refuse_if_used(self, folder: Path, but: str | None = None) -> None:
+        user = self.user_of(folder)
+        if user is None or user == but:
+            return
+        note = self._starting.get(user)
+        if note is not None and note.leftover is not None:
+            raise RuntimeError(f"the profile {folder.name!r} is in use: the browser of session {user!r}, which didn't get to "
+                               f"start, is still ending. Try again in some seconds")
+        raise RuntimeError(f"the profile {folder.name!r} is in use by session {user!r}{', which is just starting' if note else ''}. "
+                           f"Close that first: `vb session close {shlex.quote(user)}`")
+
+    def refuse_while_starting(self, folder: Path) -> None:
+        """Before a setting is written there: the start may have read a part of them."""
+        user = self.user_of(folder)
+        if user in self._starting:
+            self.refuse_if_starting(user)
+
+    async def _send_away_warm(self, profile: Path) -> None:
+        """Browsers that nobody has asked for yet, under whatever name."""
+        here = profile.resolve()
+        for name in {*self._warm_sessions, *self._warm_tasks}:
+            has = self._warm_sessions.get(name) or self._warm_notes.get(name)
+            if (folder := getattr(has, "profile_dir", None)) and Path(folder).resolve() == here:
+                await self.cancel_prewarm(name)
 
     def list_all(self) -> list[dict]:
         """List every on-disk session plus its running state.
@@ -843,6 +896,9 @@ class SessionRegistry:
                 # Epoch of last on-disk activity — lets `session prune
                 # --older-than` skip recently-used profiles. None if unreadable.
                 row["last_active"] = _profile_last_active(PROFILES_DIR / name)
+                # Under another name. `session prune` leaves it out.
+                if (user := self.user_of(PROFILES_DIR / name)) not in (None, name):
+                    row["in_use_by"] = user
             if entry is not None:
                 row["mode"] = entry.session.mode
                 try:
@@ -901,8 +957,8 @@ class SessionRegistry:
           closed while it started.
         """
         async with self.mutate_lock.held():
-            pdir = profile_dir if profile_dir is not None else session_dir(name)
-            self._check_free(name, pdir, ephemeral)
+            pdir = profile_dir if profile_dir is not None else session_path(name)
+            self.check_start(name, pdir, ephemeral)
             note = _starting.Starting(name, ephemeral, pdir)
 
             async def bring() -> SessionEntry:
@@ -938,19 +994,33 @@ class SessionRegistry:
         return entry
 
     def _keep_leftover(self, note: _starting.Starting) -> None:
-        self._leftovers[note.leftover] = None if note.attaches else note.profile_dir
+        self._leftovers[note.leftover] = note
         note.leftover.add_done_callback(lambda task: self._leftovers.pop(task, None))
 
     def _over(self, note: _starting.Starting) -> None:
         """The session is there, or nothing is left of it."""
+        self._starting.pop(note.name, None)
+        if note.leftover is not None and note.leftover.done():
+            self._leftovers.pop(note.leftover, None)
+        note.over.set()
         if note.leftover is not None and note.ephemeral and (note.profile_dir / _THROWAWAY).exists():
             # Whoever started it couldn't delete the profile: a Chrome was still writing to it.
-            with contextlib.suppress(OSError):
-                if _within_profiles_dir(note.profile_dir):
-                    _remove_profile(note.profile_dir)
-                    drop_cache_mirror(note.profile_dir)
-        self._starting.pop(note.name, None)
-        note.over.set()
+            self._remove_throwaway(note.name, note.profile_dir)
+
+    def _remove_throwaway(self, name: str, folder: Path) -> None:
+        """The profile of an ephemeral session that has ended. Without an `await` between the question
+        and the deed."""
+        if (user := self.user_of(folder)) is not None:
+            log.warning("ephemeral session %s: its profile stays, session %s has it now", name, user)
+            return
+        try:
+            if folder.exists():
+                _remove_profile(folder)
+                log.info("ephemeral profile deleted name=%s profile=%s", name, folder)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("ephemeral cleanup failed for %s: %s", name, exc)
+        # 0.18.13: and its cache twin, also if the profile itself is still there.
+        drop_cache_mirror(folder)
 
     async def end_starts(self) -> None:
         """The daemon ends: no Chrome that is just starting may stay behind, and none starts any more."""
@@ -958,17 +1028,39 @@ class SessionRegistry:
         for note in list(self._starting.values()):
             note.close(grace_s=3)
         waits = [asyncio.ensure_future(note.over.wait()) for note in self._starting.values()]
-        waits += [task for task, profile in self._leftovers.items() if profile is not None]
+        waits += [task for task, note in self._leftovers.items() if not note.attaches]
         if waits:
             await asyncio.wait(waits, timeout=20)
 
-    def _check_free(self, name: str, pdir: Path, ephemeral: bool) -> None:
-        """Raise if there can't be another session of this name, on this profile, or at all."""
+    def check_start(self, name: str, pdir: Path, ephemeral: bool) -> None:
+        """Raise if there can't be another session of this name, on this profile, or at all. Writes nothing,
+        and whoever starts one asks this before writing anything."""
+        self._check_free(name, ephemeral)
+        self._refuse_if_used(pdir, but=name)
+        if ephemeral:
+            _check_throwaway(pdir)
+        if name not in self._warm_sessions and name not in self._warm_tasks:       # see _start
+            self._check_memory(name)
+
+    def _check_memory(self, name: str) -> None:
+        """0.12.0: the memory admission floor. Opt-in; default 0 = no-op. Raised as SessionLimitError so
+        callers that degrade on a full cap (e.g. `vb research`) treat it the same way."""
+        blocked = _ram_floor_blocked()
+        if blocked is not None:
+            log.warning("session refused name=%s reason=ram-floor "
+                        "available_mb=%s floor_mb=%s", name, blocked,
+                        get_session_ram_floor_mb())
+            raise SessionLimitError(
+                f"memory admission floor: only {blocked}MB available, a new "
+                f"session needs >= {get_session_ram_floor_mb()}MB "
+                f"(VIBATCHIUM_SESSION_RAM_FLOOR_MB). Close a session or "
+                f"wait for memory to free up."
+            )
+
+    def _check_free(self, name: str, ephemeral: bool) -> None:
         if self._ending:
             raise RuntimeError("vb's daemon is shutting down")
         self.refuse_if_starting(name)
-        if other := next((n for n in self._starting.values() if n.profile_dir.resolve() == pdir.resolve()), None):
-            self.refuse_if_starting(other.name)
         if name in self._entries:
             raise RuntimeError(
                 f"session {name!r} already running — "
@@ -1051,6 +1143,7 @@ class SessionRegistry:
             await asyncio.wait({task}, timeout=0.25)
         note.stop_if_closed()
         warm = self._warm_sessions.pop(name, None)
+        await self._send_away_warm(pdir)        # that of another name
         if (warm is not None and backend == "patchright"
                 and warm.profile_dir == pdir and warm.headless == headless
                 and proxy_cfg is None and geo_cfg is None
@@ -1065,23 +1158,12 @@ class SessionRegistry:
                 # Pre-warm doesn't match request — close it to free RAM
                 with contextlib.suppress(Exception):
                     await bounded(_backends.close(warm), "closing the browser", 15)
-            # 0.12.0: memory admission floor — gate a genuinely ADDITIVE cold
-            # launch only (warm is None). A mismatched warm closed just above is
+            # Gate a genuinely ADDITIVE cold launch only (warm is None), and again: it may
+            # have waited for its place. A mismatched warm closed just above is
             # swapped for a fresh Chrome ⇒ net RAM-neutral, so don't refuse it on
-            # a floor re-read that hasn't seen the just-freed RSS yet. Opt-in;
-            # default 0 = no-op. Raised as SessionLimitError so callers that
-            # degrade on a full cap (e.g. `vb research`) treat it the same way.
-            blocked = _ram_floor_blocked() if warm is None else None
-            if blocked is not None:
-                log.warning("session refused name=%s reason=ram-floor "
-                            "available_mb=%s floor_mb=%s", name, blocked,
-                            get_session_ram_floor_mb())
-                raise SessionLimitError(
-                    f"memory admission floor: only {blocked}MB available, a new "
-                    f"session needs >= {get_session_ram_floor_mb()}MB "
-                    f"(VIBATCHIUM_SESSION_RAM_FLOOR_MB). Close a session or "
-                    f"wait for memory to free up."
-                )
+            # a floor re-read that hasn't seen the just-freed RSS yet.
+            if warm is None:
+                self._check_memory(name)
             # display_cfg is deliberately NOT passed through: _launch_for resolves
             # it from disk on every path, so there is no caller that can hand it a
             # stale posture, and the cost is one stat+read of a ~20-byte file next
@@ -1209,7 +1291,7 @@ class SessionRegistry:
 
         async def _do_launch():
             # A relaunch that took too long is still being cleared away, and that would end this one too.
-            if before := [t for t, p in self._leftovers.items() if p == profile_dir]:
+            if before := [t for t, n in self._leftovers.items() if n.profile_dir == profile_dir]:
                 await asyncio.wait(before, timeout=25)
             note.stop_if_closed()
             _keep_logins(profile_dir)
@@ -1340,7 +1422,7 @@ class SessionRegistry:
         flows where the user already controls the profile location.
         """
         async with self.mutate_lock.held():
-            self._check_free(name, session_dir(name), False)
+            self._check_free(name, False)
             note = _starting.Starting(name, False, session_dir(name), attaches=True)
 
             async def bring() -> SessionEntry:
@@ -1476,19 +1558,7 @@ class SessionRegistry:
             # cancel for the same reason).
             if name in self._warm_tasks or name in self._warm_sessions:
                 await self.cancel_prewarm(name)
-            try:
-                if profile_dir.exists():
-                    _remove_profile(profile_dir)
-                    log.info("ephemeral profile deleted name=%s profile=%s",
-                             name, profile_dir)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("ephemeral cleanup failed for %s: %s", name, exc)
-            # 0.18.13: and its cache twin. This path does its own rmtree rather
-            # than calling delete_profile_dir, so it needs the call explicitly —
-            # and it is the one that matters most, because the ephemeral lane is
-            # where the profile churn is. Unconditional: the twin outlives a
-            # failed rmtree above, and _within_profiles_dir already gated us.
-            drop_cache_mirror(profile_dir)
+            self._remove_throwaway(name, profile_dir)
             return
         # Wave 7.7.3 warm recycle
         recycle = os.environ.get("VIBATCHIUM_WARM_RECYCLE", "0").lower() in (
@@ -1533,20 +1603,25 @@ class SessionRegistry:
         don't leak a Chrome whose profile dir was just removed."""
         if name == DEFAULT_SESSION_NAME:
             raise ValueError("cannot delete the 'default' profile")
-        self.refuse_if_starting(name)
-        if name in self._entries:
-            raise RuntimeError(
-                f"session {name!r} is running — close it first"
-            )
-        # 0.6.11: AWAIT the cancel before rmtree. The old fire-and-forget
-        # `create_task` raced the rmtree below — if a prewarm was mid-launch
-        # (Chrome writing into the profile dir), rmtree could delete files out
-        # from under it, leaving a corrupt/failed Chrome or an orphaned process.
-        # Awaiting drains/cancels the in-flight launch first.
-        if name in self._warm_tasks or name in self._warm_sessions:
-            await self.cancel_prewarm(name)
-        pdir = PROFILES_DIR / name
+        async with self.mutate_lock.held():
+            self.refuse_if_starting(name)
+            if name in self._entries:
+                raise RuntimeError(
+                    f"session {name!r} is running — close it first"
+                )
+            pdir = PROFILES_DIR / name
+            # 0.6.11: AWAIT the cancel before rmtree. The old fire-and-forget
+            # `create_task` raced the rmtree below — if a prewarm was mid-launch
+            # (Chrome writing into the profile dir), rmtree could delete files out
+            # from under it, leaving a corrupt/failed Chrome or an orphaned process.
+            # Awaiting drains/cancels the in-flight launch first.
+            await self._send_away_warm(pdir)
+            return self._delete_profile(name, pdir)
+
+    def _delete_profile(self, name: str, pdir: Path) -> bool:
+        """Without an `await` between the questions and the deed."""
         from ..login import chrome_running
+        self._refuse_if_used(pdir)
         if chrome_running(pdir):    # a `vb show` window, or another daemon
             raise RuntimeError(
                 f"the profile {name!r} is open in a Chrome that this daemon didn't start, "

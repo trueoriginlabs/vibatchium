@@ -210,7 +210,7 @@ def test_start_handler_raises_headed_no_display_before_launch(monkeypatch, tmp_p
 
     monkeypatch.delenv("DISPLAY", raising=False)              # display-less daemon
     fake_d = types.SimpleNamespace(
-        registry=types.SimpleNamespace(has=lambda n: False, refuse_if_starting=lambda n: None))  # not already running
+        registry=types.SimpleNamespace(has=lambda n: False, get=lambda n: None))  # not already running
     tok = current_session_ctx.set("acct")
     try:
         with pytest.raises(handlers.HeadedNoDisplayError) as ei:
