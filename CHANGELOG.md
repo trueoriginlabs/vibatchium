@@ -8,7 +8,8 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 vb runs on a newer browser driver. An error that nobody catches in the driver no longer ends all sessions, and a
 page whose iframe has crashed can be used as before. A Chrome that hangs or ends while it starts no longer holds up
-other sessions, `go` gets away from a page whose script never ends, and `reload` doesn't send a form again.
+other sessions, `go` gets away from a page whose script never ends, and `reload` doesn't send a form again. A tab
+that has loaded very much no longer slows down the others.
 
 **What may change for your scripts**
 
@@ -54,6 +55,9 @@ other sessions, `go` gets away from a page whose script never ends, and `reload`
 
 ### feat: Patchright 1.66.1
 
+- **A tab that has loaded very much** slowed down all sessions, each time it loaded many things at once. After 20,000
+  requests, a small command in another session took 0.1 to 0.2 s meanwhile, and up to 1 s. **Now** it is about 5 ms,
+  however old the tab is. The driver also takes less memory: 260 MB instead of 415 to 460 in that test.
 - **When an iframe crashes,** such as an ad, the page goes on: what was typed is there, and commands that wait go on
   waiting. **Before,** the tab couldn't wait for an element any more, and `reload` and `content` ended with an
   error. A command about the crashed frame itself still is an error.
@@ -134,8 +138,8 @@ other sessions, `go` gets away from a page whose script never ends, and `reload`
   is in use until that Chrome has gone, and it goes with the daemon.
 - `start --ephemeral` left its profile folder if its Chrome ended at once. **Now** it doesn't, unless a proxy is set
   there: without it the next try would show the real address.
-- Limits: if the driver is killed just while a Chrome hangs at its start, that Chrome stays. On systems without `/proc`
-  vb doesn't see that a Chrome has ended.
+- Limits: if the driver is killed just while a Chrome hangs at its start, that Chrome stays. With `--backend nodriver`
+  and on systems without `/proc` vb doesn't see that a Chrome has ended. One of `nodriver` can stay if its start fails.
 
 ### fix: `reload` sends no form again
 
