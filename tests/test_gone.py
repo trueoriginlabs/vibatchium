@@ -92,6 +92,33 @@ def test_a_server_that_was_started_before_the_update_goes_on_working():
         assert agent_surface_violation(cmd, {"site": "x"}) == GONE[cmd]
 
 
+# What the modules that a daemon imports at its start have got since 0.25.0. A new one that somebody else
+# imports at the top of a file goes in here too.
+NEW_NAMES = {"updates": ("driver_too_old", "installed_extras", "repair_command", "why_no_daemon"),
+             "proxy": ("short_address",), "daemon.paths": ("session_path",), "daemon.settle": ("left_s", "picture"),
+             "daemon.backends": ("check_backend", "check_page"), "daemon.browser": ("KEEP_NO_PAGES", "Pulse")}
+LATE = ("login", "signin", "vision", "browser_binary", "display", "extract", "fetch", "geo", "gpu", "humanize", "persona",
+        "search", "skills.store", "tiles")
+
+
+def test_a_daemon_that_was_started_before_the_update_can_load_the_new_files():
+    """It imports these only when a command needs them, and what is in memory stays old. Without `login`, no
+    session starts on a profile that has been used."""
+    code = """if True:
+        import importlib, json, sys
+        from vibatchium.daemon import server
+        server.Daemon()
+        names, late = json.loads(sys.argv[1])
+        for module, gone in names.items():
+            for name in gone:
+                vars(importlib.import_module("vibatchium." + module)).pop(name, None)
+        assert not [m for m in ("login", "vision") if "vibatchium." + m in sys.modules]
+        for module in late:
+            importlib.import_module("vibatchium." + module)"""
+    r = subprocess.run([sys.executable, "-c", code, json.dumps([NEW_NAMES, LATE])], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+
+
 @pytest.mark.parametrize("args", REFS)
 async def test_new_servers_send_no_vault_option_to_an_old_daemon(monkeypatch, args):
     from fastapi.testclient import TestClient

@@ -42,8 +42,8 @@ from pathlib import Path
 from typing import Any
 
 from . import client as _client
+from . import updates as _updates     # not its names: an old daemon that loads this file has the old module
 from .daemon.paths import PROFILES_DIR, validate_name
-from .updates import why_no_daemon
 
 
 class NoDisplayError(RuntimeError):
@@ -251,7 +251,7 @@ def _spawn_login_daemon(env: dict[str, str], sock_path: Path,
             return proc
         rc = proc.poll()
         if rc is not None and rc != 2:  # rc==2 = 0.9.1 singleton found incumbent
-            raise _client.DaemonError(why_no_daemon() or f"login daemon exited before ready (rc={rc})")
+            raise _client.DaemonError(_updates.why_no_daemon() or f"login daemon exited before ready (rc={rc})")
         time.sleep(0.1)
     raise _client.DaemonError(f"login daemon did not come up within {ready_timeout}s")
 

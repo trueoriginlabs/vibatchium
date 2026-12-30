@@ -43,7 +43,13 @@ import time
 from collections import deque
 from pathlib import Path
 
-from .daemon.settle import bounded, picture
+from .daemon.settle import bounded
+
+try:
+    from .daemon.settle import picture
+except ImportError:     # a daemon that was started before the update to 0.26.0 loads only this file anew
+    async def picture(page, **options):
+        return await bounded(page.screenshot(**options), "screenshot", 35)
 
 log = logging.getLogger("vibatchium.vision")
 
