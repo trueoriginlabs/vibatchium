@@ -2,10 +2,13 @@
 words of a page in answers and errors, and the log. Real Chrome, a private daemon and a local site."""
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 
 import pytest
+
+from vibatchium.daemon.server import _from_outside
 
 from .local_site import WORDS, Site, Vb
 
@@ -262,6 +265,35 @@ def test_what_the_web_does_is_one_line_in_the_log(vb, cmd, args):
     assert "WARNING" in line and "S3CRET" not in log and "Traceback" not in log, log
     if "invalid" in args.get("url", ""):
         assert "http://no-such-host.invalid" in line
+
+
+@pytest.mark.parametrize("cmd, args", [
+    ("html", {"timeout_ms": 0}), ("extract", {"timeout_ms": 0}), ("extract_fields", {"fields": {"a": "b"}, "timeout_ms": 0}),
+    ("detect_forms", {"timeout_ms": 0}), ("candidates", {"target": "body", "timeout_ms": 0}),
+    ("eval_handle", {"expr": "new Promise(() => {})", "timeout_ms": 100}),
+    ("handle_eval", {"expr": "() => new Promise(() => {})", "timeout_ms": 100})],
+    ids=["html", "extract", "extract_fields", "detect_forms", "candidates", "eval_handle", "handle_eval"])
+def test_nor_is_a_time_limit_of_vb_itself_on_a_page_that_answers(vb, cmd, args):
+    vb("go", url=vb.site.url + "/one")
+    if cmd == "handle_eval":
+        args = {**args, "handle": vb("eval_handle", expr="document.body")["handle"]}
+    _, log = _new_lines(vb, lambda: vb.error(cmd, **args))
+    [line] = [x for x in log.splitlines() if f"{cmd} refused or gave up" in x]
+    assert "WARNING" in line and line.endswith("TimeoutError: the time limit was over") and "Traceback" not in log, log
+
+
+def test_a_time_limit_that_nobody_set_keeps_its_traceback():
+    """One that comes from elsewhere can point to a mistake in vb."""
+    def raised_by(code):
+        try:
+            exec(code, {"__name__": "somewhere"})
+        except TimeoutError as exc:
+            return exc
+    async def late():
+        await asyncio.wait_for(asyncio.sleep(9), 0.01)
+    with pytest.raises(TimeoutError) as ours:
+        asyncio.run(late())
+    assert _from_outside(ours.value) and not _from_outside(raised_by("raise TimeoutError()"))
 
 
 @pytest.mark.parametrize("cmd", ["go", "explore"])

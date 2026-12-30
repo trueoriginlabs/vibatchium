@@ -191,12 +191,18 @@ _ADDRESS = re.compile(r"\b[a-z][\w+.-]*://\S+|(?<![\w:])//[^\s/]*@\S+", re.I)
 _NOT_REACHED = re.compile(r"net::ERR_|Download is starting")
 
 
-def _on_purpose(exc: BaseException) -> bool:
-    """Has vb itself raised this, with a text for the caller? Not what a mistake in its code or the
-    browser driver raises: that may be a RuntimeError too, and its traceback is what helps."""
+def _raised_at(exc: BaseException):
+    """The last entry of its traceback."""
     tb = exc.__traceback__
     while tb is not None and tb.tb_next is not None:
         tb = tb.tb_next
+    return tb
+
+
+def _on_purpose(exc: BaseException) -> bool:
+    """Has vb itself raised this, with a text for the caller? Not what a mistake in its code or the
+    browser driver raises: that may be a RuntimeError too, and its traceback is what helps."""
+    tb = _raised_at(exc)
     if tb is None or isinstance(exc, AssertionError):
         return False
     code = tb.tb_frame.f_code
@@ -205,14 +211,17 @@ def _on_purpose(exc: BaseException) -> bool:
 
 
 def _from_outside(exc: BaseException) -> bool:
-    """A time limit of the driver, or an address that can't be reached: it points to no mistake in vb."""
+    """A time limit, of the driver or of `asyncio.wait_for`, or an address that can't be reached: it points
+    to no mistake in vb."""
+    if isinstance(exc, TimeoutError) and (tb := _raised_at(exc)) is not None:
+        return tb.tb_frame.f_globals.get("__name__", "").partition(".")[0] == "asyncio"
     return isinstance(exc, PlaywrightTimeoutError) or (
         isinstance(exc, PlaywrightError) and _NOT_REACHED.search(exc.message) is not None)
 
 
 def _one_line(exc: BaseException) -> str:
     """For the log: the page may have chosen some of the words, and an address can hold a key."""
-    text = str(exc)
+    text = str(exc) or ("the time limit was over" if isinstance(exc, TimeoutError) else "")
     if isinstance(exc, PlaywrightError):        # its other lines repeat what was asked, whole
         text = text.partition("\n")[0]
     text = _ADDRESS.sub(lambda m: short_address(m[0]), " ".join(f"{type(exc).__name__}: {text}".split()))
