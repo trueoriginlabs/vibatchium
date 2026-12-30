@@ -63,6 +63,7 @@ other sessions, `go` gets away from a page whose script never ends, and `reload`
 - The driver itself now keeps a proxy's login from websites, so vb no longer changes it for that, and a proxy with a
   login is never refused because of it.
 - A driver that closes its connection and hangs is ended. Every command would have waited for it.
+- The driver brings Node.js 26 instead of 24.
 - WebGL stays as it was, also with `gpu`.
 
 ### fix: after `attach`, `back` to a page that Chrome has kept
