@@ -7,8 +7,8 @@ minor bumps may include breaking changes; we'll always call them out here.
 ## [Unreleased]
 
 vb runs on a newer browser driver. An error that nobody catches in the driver no longer ends all sessions, and a
-page whose iframe has crashed can be used as before. A page or a Chrome that hangs no longer holds up other
-sessions, and `reload` doesn't send a form again.
+page whose iframe has crashed can be used as before. A Chrome that hangs or ends while it starts no longer holds up
+other sessions, `go` gets away from a page whose script never ends, and `reload` doesn't send a form again.
 
 **What may change for your scripts**
 
@@ -29,18 +29,25 @@ sessions, and `reload` doesn't send a form again.
 - `fill` and `select` wait while the target is in a part of the page with the attribute `inert`, and fail if it stays
   like that. They used to go through. The error says why. An open modal dialog in such a part can be used.
 - Sites are asked for `/favicon.ico`, as by any Chrome.
-- `vb explore` takes a picture only without usable text or at a bot check; who wants one adds `--screenshot`, also
-  with `-o` and `--inline-screenshot`. The pictures that it puts into its own folder are deleted by the first
-  `vb explore` after a day. Those of `-o` stay.
-- `wait url`, said plainly: faster on pages with a picture that is slow or never comes, about a second slower on light
-  ones, because it waits for the text to hold still.
+- `vb explore` takes a picture only if the page has no usable text or is a bot check. `--screenshot` always takes one,
+  also with `-o` and `--inline-screenshot`. The pictures that `vb explore` puts into its own folder are deleted by the
+  first `vb explore` after a day. Those of `-o` stay.
+- `wait url` waits until the text of the page holds still, like `go`, and no longer until all of the page has loaded.
+  So it is faster if a picture is slow or never comes, and slower on light pages: about 1.6 s on one that is already
+  there.
+- `go`, `back`, `forward` and `reload` end a script of the page if the page hasn't answered for 3 s, also one that would
+  have come to its end by itself. `page_events` says so. The other commands end none.
 - `reload` is an error on a page that was the answer to a form.
 - `press` is an error on a field that can't be used, because it is in an `inert` part or behind an open modal dialog.
   `select` keeps `timeout_ms`: it used to wait 30 s whatever that said.
 - A second `start` for a session that is just starting is an error, and a start gives up after 90 s. It used to be
   180 s. A `go` waits for the start and uses the session.
-- `vb logs --errors-only` shows only errors that vb didn't expect. A refusal or a time limit is one line in the log
-  now, without a traceback, and as a warning.
+- `start --profile` with a profile that another session has open, or is about to open, is an error at once, and
+  `session list` says who has it (`in_use_by`). The settings of a profile, such as `gpu set` and `proxy set`, can't be
+  changed while a session starts on it. A start that is refused no longer changes them either.
+- `go` and the other commands that open an address refuse one that begins with `//`. Chrome couldn't open it.
+- `vb logs --errors-only` shows only errors that vb didn't expect. A refusal, a time limit or an address that can't be
+  reached is one line in the log now, a warning without a traceback.
 - With `safety set wrap` or `redact`, the titles in the answers of `go`, `back`, `forward` and some others, and errors
   that quote the page, are treated like its text.
 - Profiles that nobody has used for 14 days lose their Chrome caches. See below.
@@ -102,22 +109,29 @@ sessions, and `reload` doesn't send a form again.
   and go on. The history and the storage of the tab stay. If the page hangs again at once, `go` closes the tab and
   loads in a new one, and `page_events` says so (`tab_replaced`); the other three are an error then. This replaces what
   the section of 0.25.1 below says about a page that hangs during a step.
+- Nothing is ended if vb can know that the tab stays on its page: `go` to another part of the same page is an error if
+  that page is silent, and so is `back` without a page to go to. After a download, an empty answer or a refused `reload`
+  the tab stays too, but nobody can know that before. Then the error says that a script was ended, or that the tab's
+  loading was stopped, and so does `page_events` in the next answer (`script_ended`, `load_stopped`).
 - Other commands never end a script, because it can be a check of the site at work. They end about at their time
   limit, and the error says that a script keeps the page busy, and that `go` gets away from it.
-- Limits: a page that hangs while it is being left, or that shows one dialog after another without end, can still
-  hold `go` up.
+- Limits: `go` can take some seconds longer than its time limit if it has to get away from such a page first. A page that
+  hangs while it is being left, or that shows one dialog after another without end, can still hold `go` up.
 
-### fix: a Chrome that hangs while it starts
+### fix: a Chrome that hangs or ends while it starts
 
 - While a Chrome started or hung, `session list`, `start`, `explore` and closing had to wait, for all sessions.
   **Now** they don't, and nor do they for an `attach` to an address that doesn't answer. Two Chromes start at a time;
   others wait for their turn. `session list` has `starting`, and closing such a session ends its start.
-- Limit: if the driver is killed just while a Chrome hangs at its start, that Chrome stays.
+- If a Chrome ended at the wrong moment of its start, `start` waited for up to 180 s. **Now** it is an error about 2 s
+  later, and the next one can start.
+- Limits: if the driver is killed just while a Chrome hangs at its start, that Chrome stays. On systems without `/proc`
+  vb doesn't see that a Chrome has ended.
 
 ### fix: `reload` sends no form again
 
 - **Before,** `reload` on the answer to a form sent the form once more, without a word: a second order. **Now** it is
-  an error, and the tab stays as it is. `go` with the address opens the page without sending. It holds with a `route`
+  an error, and the tab stays on the page. `go` with the address opens the page without sending. It holds with a `route`
   rule, a proxy with a login, after `attach`, and with a service worker. The advice of 0.25.1 below against `reload`
   on such a page is no longer needed.
 - Limits: only vb's own `reload` is stopped, not one by the page's script or by a person. Chrome before 134
@@ -128,22 +142,23 @@ sessions, and `reload` doesn't send a form again.
 
 - **A font that never loads** cost a picture: an error after 30 s. **Now** vb waits at most 3 s for fonts.
 - **`wait url`** was an error after 30 s if the address was right but something on the page never loaded.
+- **A picture of a page with an iframe that hangs** still is an error after 30 s, but the error says what is wrong.
 - **`map` and `map_compact`** waited 30 s for an iframe of another site whose script hangs, such as an ad, and left
   it out without a word. **Now** it is 5 s, and the answer has `iframe_missing`.
 
 ### fix: answers that look right and aren't
 
 - Kasada's check page can have status 200, and `go` and `explore` reported it like a page. **Now** it is `blocked`, with
-  `walled: "kasada"`. vb doesn't get past it, and the advice says so. Tried on one real
-  site.
-- The time limit of `select` says it if the list that a click opened doesn't have the option.
+  `walled: "kasada"`. vb doesn't get past it, and the advice says so.
+- If a click opened a list that doesn't have the option, `select` says so at its time limit.
+- A command for a session that is just starting said that there is no such session. It says that it is starting.
 
 ### fix: no login or key in errors on the command line
 
 - An address in an error on stderr has only its site and its path. A login in it and what follows `?` or `#` are left
-  out. "Unexpected extra argument" doesn't repeat the argument, which can be a part of a password.
-- Limit: a key in the path of an address stays, and over MCP and the SDK an error of the driver has the whole address.
-  So has the daemon's log, except for a login.
+  out. The error for an unexpected extra argument doesn't repeat the argument, which can be a part of a password.
+- Limits: a key in the path of an address stays. Over MCP and the SDK, an error of the browser driver has the whole
+  address, and so has the daemon's log if the error is one that vb didn't expect, but without a login.
 
 ### feat: unused profiles take less room
 
