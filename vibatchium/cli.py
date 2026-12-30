@@ -109,6 +109,8 @@ def _say_the_rest(result: dict, printed: str) -> None:
                          else "It is not the active one") + f"; `{vb} pages` lists all")
         elif "tab_replaced" in e:
             lines.append(e["tab_replaced"])
+        elif "script_ended" in e or "load_stopped" in e:
+            lines.append(e.get("script_ended") or e["load_stopped"])
         elif "download" in e:
             lines.append(f"a file was downloaded: {e['download']}. `{vb} download save {e.get('index')} PATH` saves it")
     if refused := result.get("refused_fields"):

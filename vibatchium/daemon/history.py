@@ -34,18 +34,20 @@ def empty_error(url: str) -> RuntimeError:
                         f"That is usually a block on automated clients.")
 
 
+async def refuse_if_nowhere(page, delta: int) -> None:
+    """Before anything is done to the page on the tab. The list of the pages comes from the browser, so a
+    page that hangs doesn't hold this up."""
+    async with _Tab(page) as tab:
+        await tab.pages_of_a_step(delta)
+
+
 async def step(page, delta: int, timeout_s: float) -> int | None:
     """Go there and wait until that page has begun. Gives the status of the server's answer, or
     None if there was none: a step within the page, or one of an iframe in it."""
     where = "back" if delta < 0 else "forward"
     end = time.monotonic() + timeout_s
     async with _Tab(page) as tab:
-        here, pages = await tab.history()
-        there = here + delta
-        # The first page of a new tab is Chrome's own empty one.
-        if not 0 <= there < len(pages) or (there == 0 and pages[0]["url"] == "about:blank"):
-            more = "" if len(page.context.pages) < 2 else ". Another tab may have it: `pages` lists them"
-            raise Stayed(f"this tab has no page to go {where} to{more}")
+        here, there, pages = await tab.pages_of_a_step(delta)
         if not await tab.listen(timeout_s):
             raise Stayed(f"the page on this tab hasn't answered within {timeout_s:g}s, so a script of it hangs. vb "
                          f"hasn't begun the step: the tab is still on that page. `go` to another site leaves it")
@@ -103,7 +105,7 @@ async def reload(page, wait_until: str, timeout_s: float) -> None:
             except Exception as exc:
                 if hold.stopped == "POST":
                     raise Stayed("this page is the answer to a form, and loading it again would send the form again. "
-                                 "So vb didn't, and the tab is as it was. `go` with its address opens it without "
+                                 "So vb didn't, and the tab is still on it. `go` with its address opens it without "
                                  "sending") from exc
                 raise
 
@@ -273,6 +275,15 @@ class _Tab:
                     raise RuntimeError("the tab is still changing pages: a script of the page that is left may hang. "
                                        "Ask `url` before you go on") from exc
                 await asyncio.sleep(0.05)
+
+    async def pages_of_a_step(self, delta: int) -> tuple[int, int, list[dict]]:
+        here, pages = await self.history()
+        there = here + delta
+        # The first page of a new tab is Chrome's own empty one.
+        if not 0 <= there < len(pages) or (there == 0 and pages[0]["url"] == "about:blank"):
+            more = "" if len(self.page.context.pages) < 2 else ". Another tab may have it: `pages` lists them"
+            raise Stayed(f"this tab has no page to go {'back' if delta < 0 else 'forward'} to{more}")
+        return here, there, pages
 
     async def is_at(self, index: int) -> bool:
         try:

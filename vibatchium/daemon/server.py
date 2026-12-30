@@ -262,6 +262,18 @@ async def _only_the_tab_closed(entry, page, exc) -> bool:
         return False
 
 
+def _and(pulse, exc: Exception) -> Exception:
+    """What vb did to the page before it failed: the tab may be on that page all the same."""
+    if pulse is not None and pulse.did:
+        exc.also = next(iter(pulse.did.values()))
+    return exc
+
+
+def _said(error: str, exc: Exception) -> str:
+    also = getattr(exc, "also", None)
+    return f"{error.rstrip().rstrip('.')}{chr(10) if chr(10) in error else '. '}{also}" if also else error
+
+
 def _scanned(error: str, mode: str | None) -> str:
     """An error can quote the page: an option, a name, the message of a script."""
     from .. import safety as _safety
@@ -929,10 +941,10 @@ class Daemon:
             # "use vb show" guidance isn't buried behind a type name.
             if isinstance(exc, (SessionNotStarted, HeadedNoDisplayError, Stayed,
                                 _captcha.CaptchaPending)):
-                return {"id": req_id, "ok": False, "error": str(exc)}
+                return {"id": req_id, "ok": False, "error": _said(str(exc), exc)}
             reason = str(exc) if isinstance(exc, MayHaveActed) else explain_action_timeout(exc)
             error = f"TimeoutError: {reason}" if reason else f"{type(exc).__name__}: {exc}"
-            return {"id": req_id, "ok": False, "error": _scanned(error, pre_mode)}
+            return {"id": req_id, "ok": False, "error": _scanned(_said(error, exc), pre_mode)}
         finally:
             if hooked:
                 self._ambient.verb_end(session_name, cmd, args)
@@ -965,9 +977,12 @@ class Daemon:
         # captcha challenge in the way of an input verb (captcha_gate).
         async with _captcha.locked(entry, cmd, name, args) as waited:
             self._refuse_a_repeat(cmd, args, entry)
+            pulse = entry.session.pulse
+            if pulse is not None:
+                pulse.did = None
             if cmd == "go":
                 _fspolicy.check_nav_url(args.get("url"), verb="go")     # a refused one ends no script
-                await self.get_away(entry)
+                await self.get_away(entry, args["url"])
             page = entry.session.page
             try:
                 if _self_heal():
@@ -979,7 +994,10 @@ class Daemon:
                 self._note_if_unheard(cmd, args, entry)
                 raise await self._why(cmd, entry, page, exc) from exc
             except (TimeoutError, PlaywrightTimeoutError) as exc:
-                raise await self._why(cmd, entry, page, exc) from exc
+                raise _and(pulse, await self._why(cmd, entry, page, exc)) from exc
+            except Exception as exc:
+                _and(pulse, exc)
+                raise
             if isinstance(result, dict) and result.get("ok") is False and result.get("recovered") is True:
                 return result       # the page is lost
             return await self._after(cmd, args, entry, _captcha.annotate(result, waited))
@@ -1029,9 +1047,9 @@ class Daemon:
 
     # ─── a page whose script never ends (stuck.py) ───────────────────────
 
-    async def get_away(self, entry) -> None:
-        """Before `go`. The tab can be another one afterwards."""
-        if entry.session.pulse is not None and await entry.session.pulse.get_away():
+    async def get_away(self, entry, url: str) -> None:
+        """Before `go` to this address. The tab can be another one afterwards."""
+        if entry.session.pulse is not None and await entry.session.pulse.get_away(url):
             entry.flags.pop("_buttons_down", None)      # the new page holds no button
 
     async def _why(self, cmd, entry, page, exc: Exception) -> Exception:

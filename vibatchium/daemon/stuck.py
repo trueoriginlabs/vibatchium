@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import logging
 import math
+from urllib.parse import urldefrag
 
 from .settle import bounded
 
@@ -25,6 +26,19 @@ HANGS_AGAIN = ("the page on this tab hangs: a script of it never ends, and start
                "still on that page. `go` gets away from it")
 REPLACED = ("a script of the page before never ended, and started anew when it was stopped. So vb has closed that tab "
             "and opened the address in a new one, which has no pages to go back to")
+# What it did to a page of which nobody knows yet whether the tab leaves it: a download or an empty answer doesn't.
+ENDED = {"script_ended": f"vb ended a script of the page that was on the tab: it hadn't answered for {BUSY_S:g} s"}
+STOPPED = {"load_stopped": f"vb stopped what the tab was loading: it hadn't answered for {BUSY_S:g} s"}
+STAYS = ("this address leads to the page that is on the tab, and that doesn't answer: a script keeps it busy, or the tab "
+         "waits for a server. vb ended nothing. Try again later. `go` to another address gets away, and ends the script")
+
+
+def _stays(here: str, url: str) -> bool:
+    """`go` to this address leaves the page where it is."""
+    if url.strip().lower().startswith("javascript:"):
+        return True
+    (here, part), (there, new) = urldefrag(here), urldefrag(url)
+    return "#" in url and here == there and part != new or url == f"{here}#"
 
 
 class Pulse:
@@ -33,6 +47,7 @@ class Pulse:
     def __init__(self, session) -> None:
         self.session = session
         self._lines: dict = {}      # page -> the task that opens its CDP session
+        self.did: dict | None = None        # to the page, for the command that is under way
 
     def keep_all(self) -> None:
         """For a browser that is vb's own. In an attached one, `keep` follows the tabs that vb uses."""
@@ -80,17 +95,19 @@ class Pulse:
         self.keep(page)
         return self._lines.get(page)
 
-    async def silence(self, page) -> str | None:
+    async def silence(self, page, within_s: float = AGAIN_S) -> str | None:
         """Why the page doesn't answer, or None if it does. It is left as it is: the script may be
         the site's own check."""
         line = self._asks(page)
-        if line is None or await self._answers(line, AGAIN_S):
+        if line is None or await self._answers(line, within_s):
             return None
         watch = self.session.input_watch(page)
         return WAITS if watch and watch.open_for(math.inf, "page") else BUSY
 
     async def wake(self, page, within_s: float = BUSY_S) -> bool:
-        """Before the tab leaves this page: end what keeps it from answering. False if that doesn't help."""
+        """Before the tab leaves this page: end what keeps it from answering. False if that doesn't help.
+        `did` says what it was."""
+        self.did = None
         line = self._asks(page)
         if line is None or await self._answers(line, min(BUSY_S, within_s)):
             return True
@@ -98,8 +115,10 @@ class Pulse:
             return True
         # While a tab waits for a server Chrome passes nothing on to its page, though no script hangs.
         if await self._tell(line, "Page.stopLoading") and await self._answers(line, AGAIN_S):
+            self.did = STOPPED
             return True
         log.warning("a script keeps the page busy for over %gs, and the tab is about to leave it: ending the script", BUSY_S)
+        self.did = ENDED
         await self._tell(line, "Runtime.terminateExecution")
         if not await self._answers(line, AGAIN_S):
             return False
@@ -114,12 +133,26 @@ class Pulse:
             log.debug("%s: %s", method, exc)
             return False
 
-    async def get_away(self) -> bool:
-        """`go` is about to leave the page. True if it hangs for good and there is a new tab in its place."""
+    async def leave(self, page, within_s: float = BUSY_S) -> bool:
+        """`wake`, and the next answer says what it did."""
+        works = await self.wake(page, within_s)
+        if works and self.did and self.session.noticed is not None:
+            self.session.noticed.add(self.did)
+        return works
+
+    async def get_away(self, url: str) -> bool:
+        """`go` is about to leave the page for this address. True if it hangs for good and there is a new
+        tab in its place."""
         s = self.session
         old = s.page
-        if await self.wake(old):
+        self.did = None
+        if _stays(old.url, url):
+            if await self.silence(old, BUSY_S):
+                raise RuntimeError(STAYS)
             return False
+        if await self.leave(old):
+            return False
+        self.did = None         # REPLACED says it
         new = await bounded(s.context.new_page(), "new tab", 10)
         if old.viewport_size and old.viewport_size != new.viewport_size:
             await bounded(new.set_viewport_size(old.viewport_size), "new tab", 5)

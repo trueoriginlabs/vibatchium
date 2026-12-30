@@ -42,6 +42,9 @@ PAGES = {
     "/check": _page("check", "setTimeout(() => {const end = Date.now() + 7000; while (Date.now() < end); document.title = 'checked'}, 300)"),
     "/opens": f"<title>opens</title><a id=a href=/inline target=_blank>open</a>{WORDS}",
     "/link": f"<title>link</title><a id=a href='/doc?ms=9000'>slow</a>{WORDS}",
+    "/order": lambda ask: ask.answer(f"<title>ordered</title>{PARTS}<script>setTimeout(() => {{{LOOP}}}, 300)</script>" if ask.command == "POST"
+                                     else f"<title>shop</title><form method=post><button id=buy>Buy</button></form>{WORDS}"),
+    "/nothing": lambda ask: (ask.send_response(204), ask.end_headers()),
     "/asks-first": _page("asks first", f"addEventListener('click', () => {{setTimeout(() => {{{LOOP}}})}})"),
 }
 
@@ -79,7 +82,8 @@ def test_go_ends_the_script_and_the_tab_stays(vb, name):
     _hangs(vb, f"/{name}?once")
     out, took = _timed(vb, "go", url=vb.site.url + "/two")
     assert out["title"] == "two" and took < 9, (out, took)
-    assert "page_events" not in out
+    [event] = out["page_events"]
+    assert "ended a script" in event["script_ended"]
     # Its pages are there, and so is its sessionStorage: this page hangs only at the first visit.
     out, took = _timed(vb, "back")
     assert out["title"] == name and took < 3 and vb("back")["title"] == "one", (out, took)
@@ -122,7 +126,9 @@ def test_a_tab_that_waits_for_a_server_is_not_replaced(vb):
     vb.go("/link")
     assert vb("click", target="#a", timeout_ms=1500)["still_loading"]
     out, took = _timed(vb, "go", url=vb.site.url + "/two")
-    assert out["title"] == "two" and took < 9 and "page_events" not in out, (out, took)
+    assert out["title"] == "two" and took < 9, (out, took)
+    [event] = out["page_events"]
+    assert "stopped" in event["load_stopped"]
     assert vb("back")["title"] == "link" and vb("back")["title"] == "one"
 
 
@@ -133,11 +139,66 @@ def test_a_refused_address_ends_nothing(vb):
     assert vb("wait_fn", expr="document.title === 'checked'", timeout_ms=12000)
 
 
+def _still_at_work(vb):
+    """The page's own script: nobody ended it."""
+    return vb("wait_fn", expr="document.title === 'checked'", timeout_ms=12000)
+
+
+@pytest.mark.parametrize("address", ["/check#part", "/check#", "javascript:void 0"])
+def test_go_within_a_page_that_is_silent_ends_nothing(vb, address):
+    vb.go("/check")
+    time.sleep(0.8)
+    url = vb.site.url + address if address[0] == "/" else address
+    error, took = _timed(vb.error, "go", url=url)
+    assert "ended nothing" in error and "another address" in error and took < 5, (error, took)
+    assert _still_at_work(vb)
+    assert "error" not in vb("go", url=url if address[0] == "/" else vb.site.url + "/check#x")
+
+
+@pytest.mark.parametrize("way", ["back", "forward"])
+def test_a_step_that_cannot_be_ends_nothing(vb, way):
+    vb.go("/check")
+    time.sleep(0.8)
+    error, took = _timed(vb.error, way)
+    assert f"no page to go {way} to" in error and "script" not in error and took < 1, (error, took)
+    assert _still_at_work(vb)
+
+
+@pytest.mark.parametrize("path", ["/file.txt", "/nothing"])
+def test_the_tab_stays_and_the_script_is_gone(vb, path):
+    """Nobody can know that before. So it is said, in the error and in the next answer."""
+    _hangs(vb, "/once")
+    assert "ended a script of the page" in vb.error("go", url=vb.site.url + path)
+    out = vb("title")
+    assert out["title"] == "once" and "ended a script" in str(out["page_events"]), out
+    assert "page_events" not in vb("title")
+
+
+def test_reload_of_the_answer_to_a_form_says_what_it_did(vb):
+    vb.go("/order")
+    vb("click", target="#buy")
+    time.sleep(0.8)
+    posts = vb.site.posts
+    error = vb.error("reload")
+    assert "the answer to a form" in error and "ended a script of the page" in error and "as it was" not in error, error
+    assert vb.site.posts == posts and vb("title")["title"] == "ordered"
+
+
+def test_the_command_line_says_it_too(monkeypatch):
+    from click.testing import CliRunner
+
+    from vibatchium import cli
+    monkeypatch.setattr(cli, "call", lambda *a, **k: {"url": "u", "page_events": [{"script_ended": "vb ended it"},
+                                                                                 {"load_stopped": "vb stopped it"}]})
+    assert CliRunner().invoke(cli.cli, ["go", "https://a.test/"]).stderr == "vb: vb ended it\nvb: vb stopped it\n"
+
+
 @pytest.mark.parametrize("name", ONCE)
 def test_back_and_reload_end_the_script_too(vb, name):
     _hangs(vb, f"/{name}?once")
     out, took = _timed(vb, "reload")
     assert out["url"].endswith(f"/{name}?once") and took < 9 and "still_rendering" not in out, (out, took)
+    assert "ended a script" in str(out["page_events"])
     _hangs(vb, "/" + name)
     out, took = _timed(vb, "back")
     assert out["title"] == "one" and took < 9, (out, took)
@@ -244,7 +305,10 @@ def test_a_page_that_answers_again_gets_the_ordinary_error(vb):
 
 def test_a_click_that_makes_the_page_hang(vb):
     vb.go("/asks-first")
-    vb("click", target="#b")
+    try:
+        vb("click", target="#b", timeout_ms=3000)
+    except DaemonError as exc:      # it is a race: the page can hang before it has confirmed the click
+        assert "may have gone out" in str(exc) and "a script keeps it busy" in str(exc)
     time.sleep(0.3)
     assert vb("go", url=vb.site.url + "/two")["title"] == "two"
 

@@ -2427,7 +2427,7 @@ def register_all(daemon) -> None:
                 res = await d._handlers["text"](d, {})
                 return res.get("text", "") if isinstance(res, dict) else str(res)
 
-            await d.get_away(d.registry.peek(current_session_ctx.get()))
+            await d.get_away(d.registry.peek(current_session_ctx.get()), url)
             s = _need_session(d)
             waited_ms = 0
             with MainPage(s) as main:
@@ -2964,7 +2964,7 @@ def register_all(daemon) -> None:
 
     async def _stop_its_script(s, limit: float) -> None:
         """For a command that leaves the page, but needs this tab: a new one doesn't have its pages."""
-        if s.pulse is not None and not await s.pulse.wake(s.page, limit):
+        if s.pulse is not None and not await s.pulse.leave(s.page, limit):
             raise _history.Stayed(HANGS_AGAIN)
 
     async def _step(d, args, delta: int) -> dict:
@@ -2973,6 +2973,7 @@ def register_all(daemon) -> None:
         page = s.page
         limit = int(args.get("timeout_ms", 30_000)) / 1000 or 3600.0       # 0 is no limit, as for the driver
         end = time.monotonic() + limit
+        await _history.refuse_if_nowhere(page, delta)
         await _stop_its_script(s, limit)
         async with RequestWatch(page) as watch:
             try:
