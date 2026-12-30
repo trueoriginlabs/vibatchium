@@ -4689,7 +4689,7 @@ def logs(session_filter, tail, since, errors_only):
                 sys.exit(1)
     matched: list[str] = []
     for line in LOG_PATH.read_text(errors="replace").splitlines():
-        if errors_only and "ERROR" not in line:
+        if errors_only and not _re.match(r"[\d-]+ [\d:,]+ \S+ (ERROR|CRITICAL) ", line):     # not a page's words
             continue
         if session_filter and session_filter not in line:
             continue

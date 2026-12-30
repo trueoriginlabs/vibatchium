@@ -42,6 +42,21 @@ def test_logs_reads_daemon_log(local_server):
     assert "vibatchium" in out.stdout.lower()
 
 
+def test_errors_only_goes_by_the_level(tmp_path, monkeypatch):
+    head = "2026-12-30 10:00:00,123 vibatchium.server"
+    shown = [f"{head} ERROR handler go failed (session=a)", f"{head} CRITICAL no place on the disk"]
+    (tmp_path / "daemon.log").write_text("\n".join([
+        f"{head} WARNING go refused or gave up (session=a): Error: Page.goto: net::ERR_SSL_PROTOCOL_ERROR at https://a.test/",
+        shown[0], "Traceback (most recent call last):", "RuntimeError: ERROR",
+        f"{head} WARNING go refused or gave up (session=a): Error: Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://a.test/",
+        f"{head} INFO session ERROR closed", shown[1]]) + "\n")
+    monkeypatch.setattr("vibatchium.daemon.paths.LOG_PATH", tmp_path / "daemon.log")
+    from click.testing import CliRunner
+    from vibatchium import cli
+    out = CliRunner().invoke(cli.cli, ["logs", "--errors-only"], obj={})
+    assert out.stdout.splitlines() == shown
+
+
 def test_logs_session_filter_excludes_unrelated(local_server):
     """--session foo should NOT show lines for session bar."""
     # Trigger an event for the default session so there's something to filter
