@@ -261,3 +261,34 @@ def test_a_real_profile_keeps_its_login_and_its_data():
     finally:
         vb.close()
         site.close()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY") or not sys.platform.startswith("linux"), reason="opens a window")
+def test_a_profile_that_vb_show_is_about_to_open_is_not_unused(tmp_path):
+    """Its Chrome hasn't locked it yet, and the other daemon knows nothing of it."""
+    from .test_slow_start import Rig
+    rig = Rig(tmp_path, None)
+    env = {**os.environ, "HOME": str(rig.daemon.home), "XDG_RUNTIME_DIR": str(rig.daemon.runtime_dir)}
+    vb = [sys.executable, "-m", "vibatchium.cli"]
+    old = _profile(rig.daemon.home / ".config/vibatchium/profiles", "old")
+    (old / "proxy.json").unlink()
+    (old / "Default/Preferences").write_text('{"session": {"restore_on_startup": 1}}')
+    rig.pin("old", rig.hangs)
+    then = time.time() - 30 * DAY
+    for p in (old / "Default/Preferences", old / "browser.json", old / "Default", old):
+        os.utime(p, (then, then))
+    opening = subprocess.Popen([*vb, "show", "old"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        rig.wait_for_a_start()
+        files = _files(old)
+        found = rig("clean", apply=True)["categories"]
+        assert found["profiles"]["count"] == found["profile_caches"]["count"] == 0, found
+        assert _files(old) == files and set(files) >= {*CACHES}
+        # And one that doesn't exist isn't made by that.
+        from vibatchium import login
+        login.look_used(tmp_path / "none")
+        assert not (tmp_path / "none").exists()
+    finally:
+        subprocess.run([*vb, "show", "--close", "old"], env=env, capture_output=True, timeout=60)
+        opening.wait(60)
+        rig.close()

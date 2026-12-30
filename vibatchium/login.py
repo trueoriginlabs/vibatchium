@@ -30,6 +30,7 @@ browser; the orchestrators (`run_login`, `close_login`) do the spawn + RPC.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -262,6 +263,14 @@ def _base_runtime(base_env: Mapping[str, str]) -> str:
     return base_env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 
 
+def look_used(profile_dir: Path) -> None:
+    """Give a profile today's date where `clean`, `session prune` and the daily clearing of caches look for
+    it: until its Chrome has locked it, other daemons go by that alone. Creates nothing."""
+    for path in (profile_dir, profile_dir / "Local State"):
+        with contextlib.suppress(OSError):
+            os.utime(path)
+
+
 def run_login(name: str, *, url: str | None = None,
               base_env: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Open (or reuse) a headed login window for session NAME. Returns a summary
@@ -271,6 +280,7 @@ def run_login(name: str, *, url: str | None = None,
     rt = login_runtime_dir(_base_runtime(base_env), name)
     sock = sock_for_runtime(rt)
     profile_dir = PROFILES_DIR / name
+    look_used(profile_dir)
 
     daemon_up = _sock_alive(sock)
     if not daemon_up:

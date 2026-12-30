@@ -176,6 +176,8 @@ other sessions, `go` gets away from a page whose script never ends, and `reload`
   and does it with `--apply`; `--no-profile-caches` leaves it out there, and `--older-than` sets another age.
 - A profile in use keeps them, also if it is open in a `vb login` window or in another daemon. An isolated daemon
   doesn't do it by itself.
+- `vb clean` and `session prune --older-than` leave a profile alone that `vb show` or `vb login` is just opening.
+- Limit: a daemon doesn't know of a Chrome that another daemon is just starting, except by `vb show` and `vb login`.
 
 ### fix: a shorter list of MCP tools
 
