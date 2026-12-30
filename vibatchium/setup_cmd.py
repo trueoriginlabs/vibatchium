@@ -39,7 +39,7 @@ _DOC_BLOCK_TEMPLATE = """{begin}
 mentions browse / scrape / research / login on a website, shell out:
 
 ```bash
-vb explore <url>        # one-call: text + screenshot, auto-closes
+vb explore <url>        # one-call: text-first, auto-closes (screenshot only as a fallback)
 vb research \\
   --target <url> \\
   --intent "..." --intent "..."

@@ -18,6 +18,7 @@ that has loaded very much no longer slows down the others.
   always been. Wait for something on the page, or for its title or address. Or use the new option `--in-page`
   (`in_page: true` over MCP and in the SDK): then it runs among the page's own scripts. It sees their variables,
   and the page can notice it.
+- For plugins that call the driver themselves: Patchright's argument `isolatedContext` is called `isolated_context` now.
 - `eval` is no longer a user's gesture. So Chrome blocks windows, file dialogs and full screen in it, and also
   `audio.play()`, a running `AudioContext`, `navigator.clipboard.writeText()`, `document.execCommand('copy')` and
   `showPicker()`. They work in an `eval` right after a `click`, `press` or `keys` on that page, but not after Escape.
@@ -37,17 +38,20 @@ that has loaded very much no longer slows down the others.
   So it is faster if a picture is slow or never comes, and slower on light pages: about 1.6 s on one that is already
   there.
 - `go`, `back`, `forward` and `reload` end a script of the page if the page hasn't answered for 3 s, also one that would
-  have come to its end by itself. So does `explore` with `--session`. `page_events` says so. The other commands end none.
+  have come to its end by itself. So does `explore` with the name of a session other than `default`. `page_events` says
+  so. The other commands end none.
 - `reload` is an error on a page that was the answer to a form.
 - `press` is an error on a field that can't be used, because it is in an `inert` part or behind an open modal dialog.
   `select` keeps `timeout_ms`: it used to wait 30 s whatever that said.
-- A second `start` for a session that is just starting is an error, and a start gives up after 90 s. It used to be
-  180 s. A `go` waits for the start and uses the session.
+- A second `start` for a session that is just starting is an error, and a start gives up after about 90 s, or
+  100 s if it had to wait for its turn. It used to be 180 s. A `go` waits for the start and uses the session.
 - `start --profile` with a profile that another session has open, or is about to open, is an error at once, and
   `session list` says who has it (`in_use_by`). The settings of a profile, such as `gpu set` and `proxy set`, can't be
-  changed while a session starts on it. A start that is refused no longer changes them either.
+  changed while a session starts on it. A start that vb refuses at once no longer changes them either: it looks first at
+  what it can know before. One that fails later has saved them, for example if Chrome doesn't come up.
 - `go` and the other commands that open an address refuse one that begins with `//`. Chrome couldn't open it.
-- `vb logs --errors-only` shows only errors that vb didn't expect. A refusal, a time limit or an address that can't be
+- `vb logs --errors-only` shows only errors that vb didn't expect. It goes by the level of a line, not by its words:
+  `net::ERR_SSL_PROTOCOL_ERROR` in a warning isn't one. A refusal, a time limit or an address that can't be
   reached is one line in the log now, a warning without a traceback.
 - With `safety set wrap` or `redact`, the titles in the answers of `go`, `back`, `forward` and some others, and errors
   that quote the page, are treated like its text.
@@ -138,7 +142,8 @@ that has loaded very much no longer slows down the others.
   could open it, and deleting it didn't last. If the daemon ended just then, that Chrome could stay. **Now** the profile
   is in use until that Chrome has gone, and it goes with the daemon.
 - `start --ephemeral` left its profile folder if its Chrome ended at once. **Now** it doesn't, unless a proxy is set
-  there: without it the next try would show the real address.
+  there: without it the next try would show the real address. With the folder go the `geo` and `gpu` settings that were
+  made for this name before.
 - Limits: if the driver is killed just while a Chrome hangs at its start, that Chrome stays. With `--backend nodriver`
   and on systems without `/proc` vb doesn't see that a Chrome has ended. One of `nodriver` can stay if its start fails.
 
@@ -166,13 +171,20 @@ that has loaded very much no longer slows down the others.
   `walled: "kasada"`. vb doesn't get past it, and the advice says so.
 - If a click opened a list that doesn't have the option, `select` says so at its time limit.
 - A command for a session that is just starting said that there is no such session. It says that it is starting.
+- `explore` with the name of a session said nothing of a dialog, a new tab or a download. **Now** it has `page_events`,
+  like the other commands. Without a name it still has none.
 
 ### fix: no login or key in errors on the command line
 
 - An address in an error on stderr has only its site and its path. A login in it and what follows `?` or `#` are left
   out. The error for an unexpected extra argument doesn't repeat the argument, which can be a part of a password.
-- Limits: a key in the path of an address stays. Over MCP and the SDK, an error of the browser driver has the whole
-  address, and so has the daemon's log if the error is one that vb didn't expect, but without a login.
+- A password can have a `/`, `?` or `#` in it, and then nobody can tell where it ends. So if there is a `:` before the
+  first of them, vb takes all up to the last `@` for the login, here and in the log. That can hide too much:
+  `http://localhost:3000/@me` is shown as `http://***@me`. The command in the message of `vb login --check` says
+  `--url URL` then.
+- Limits: a key in the path of an address stays, and so can a part of a login that has a space in it. Over MCP and the
+  SDK, an error of the browser driver has the whole address, and so has the daemon's log if the error is one that vb
+  didn't expect, but without a login.
 
 ### feat: unused profiles take less room
 
