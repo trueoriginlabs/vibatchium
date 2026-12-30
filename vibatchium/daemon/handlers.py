@@ -2534,6 +2534,8 @@ def register_all(daemon) -> None:
         async def _pinned_body():
             await _autostart(d)
             out = await _run_body()
+            if (entry := d.registry.peek(current_session_ctx.get())) is not None:
+                out = d.with_events(entry, out)     # before `stop`: then they are gone
             out["closed"] = False
             # 0.18.13: say which lane ran. Pinning a session on explore is a
             # silent downgrade — the work moves onto the MAX_SESSIONS budget and

@@ -30,6 +30,7 @@ PAGES = {
 <script>setTimeout(()=>{{if(confirm('Delete everything?')){POST}}},900);setTimeout(()=>d.disabled=false,2500)</script>""",
     "/banner-asks": f"""<title>banner</title><button id=d onclick="if(confirm('Buy this?'))fetch('/bought',{{method:'POST'}})">Buy</button>
 <div id=cover style='position:fixed;inset:0;background:#fff'>We use cookies <button onclick="if(confirm('Delete everything?')){POST};cover.remove()">Reject all</button></div>{WORDS}""",
+    "/alert-early": f"<title>early</title>{WORDS}<script>setTimeout(() => alert('Session ends'), 300)</script>",
     "/alert": f"<title>alert</title><button id=d onclick=\"alert('Card declined')\">Pay</button>{WORDS}",
     "/tabs": f"""<title>tabs</title><a id=blank target=_blank href='/doc?ms=1500'>a</a>
 <a id=noopener target=_blank rel=noopener href='/doc?ms=1200'>a</a>
@@ -493,3 +494,28 @@ def test_a_refused_address_starts_no_chrome(vb):
     with pytest.raises(DaemonError, match="refused"):
         vb.daemon.call("go", {"url": "chrome://settings"}, session="never-started")
     assert not [s for s in vb("session_list")["sessions"] if s["name"] == "never-started" and s.get("running")]
+
+
+@pytest.mark.parametrize("keep_open", [True, False])
+def test_an_explore_with_a_session_says_it_too(vb, keep_open):
+    """It ends the session itself, if it isn't kept, and with that nobody could hear it later."""
+    def at(cmd, **args):
+        return vb.daemon.call(cmd, args, session="pinned")
+    out = at("explore", url=vb.site.url + "/alert-early", keep_open=keep_open, skip_verify=True)
+    assert next(iter(out)) == "page_events" and out["closed"] is not keep_open, out
+    assert [(e["dialog"], e["message"]) for e in out["page_events"]] == [("alert", "Session ends")]
+    if keep_open:
+        assert "page_events" not in at("title")
+        at("session_close", name="pinned")
+
+
+def test_after_an_explore_that_failed_the_next_command_says_it(vb):
+    def at(cmd, **args):
+        return vb.daemon.call(cmd, args, session="pinned")
+    at("go", url=vb.site.url + "/tabs")
+    at("eval", expr="void setTimeout(() => alert('Session ends'), 100)")
+    time.sleep(0.6)
+    with pytest.raises(DaemonError, match="ERR_UNSAFE_PORT"):
+        at("explore", url="http://127.0.0.1:9/", skip_verify=True)
+    assert [e["message"] for e in at("url")["page_events"]] == ["Session ends"]
+    at("session_close", name="pinned")

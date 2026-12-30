@@ -322,6 +322,9 @@ def test_a_pinned_explore_gets_away_too(vb):
         time.sleep(0.8)
         out, took = _timed(at, "explore", url=vb.site.url + "/two", keep_open=True)
         assert out["title"] == "two" and "Enough words" in out["text"] and took < limit, (out, took)
+        assert next(iter(out)) == "page_events" and [k for e in out["page_events"] for k in e] == [
+            "script_ended" if name == "once" else "tab_replaced"], out
+        assert "page_events" not in at("title")
     at("session_close", name="pinned")
 
 

@@ -1106,7 +1106,13 @@ class Daemon:
         if (cmd in self.READ_VERBS and not args.get("settle")
                 and (watch := s.input_watch(s.page)) and watch.open_for(OPEN_REQUEST_S)):
             result.setdefault("still_rendering", True)
-        if s.noticed is not None and not _caller.gone() and (happened := s.noticed.take()):
+        return self.with_events(entry, result)
+
+    @staticmethod
+    def with_events(entry, result: dict) -> dict:
+        """The answer with what happened beside it, which nobody hears twice."""
+        noticed = entry.session.noticed
+        if noticed is not None and not _caller.gone() and (happened := noticed.take()):
             # First, because agents often see only the beginning of a long answer.
             result = {"page_events": happened, **result}
         return result
