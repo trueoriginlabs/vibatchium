@@ -2430,10 +2430,12 @@ def uncheck(ctx, target):
 @click.option("--value", default=None)
 @click.option("--label", default=None)
 @click.option("--index", default=None, type=int)
+@click.option("--timeout", "timeout_ms", default=30_000, type=int, help="Timeout in ms.")
 @click.pass_context
-def select(ctx, target, value, label, index):
+def select(ctx, target, value, label, index, timeout_ms):
     """Select an option in a <select> element."""
-    _emit(call("select", {"target": target, "value": value, "label": label, "index": index}),
+    _emit(call("select", {"target": target, "value": value, "label": label, "index": index,
+                          "timeout_ms": timeout_ms}),
           ctx.obj["json"], "selected")
 
 

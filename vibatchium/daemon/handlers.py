@@ -28,7 +28,6 @@ from .action_errors import went_out
 from .browser import PlaywrightTimeoutError, _live_tabs, is_crash_error
 from .checkwait import MainPage
 from .settle import INPUT_TIMEOUT_S, MayHaveActed, RequestWatch, bounded, left_s, picture, wait_settled
-from .stuck import HANGS_AGAIN
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, PROFILES_DIR, get_active_session_name,
     list_session_names, secure_mkdir, secure_write, session_path,
@@ -795,9 +794,9 @@ async def _markdown(html: str, inside: bool, forms) -> tuple[str, dict]:
 
 async def _whole_page(surface, timeout_s: float) -> tuple[str, dict, dict]:
     from ..dom_js import KEEP_FORMS_PAGE
-    html = await asyncio.wait_for(_read_html(surface), timeout_s)
-    md, sig = await _markdown(html, False, lambda: asyncio.wait_for(surface.evaluate(KEEP_FORMS_PAGE), timeout_s))
-    md, seen = await _beside_the_visible_text(md, sig, lambda: asyncio.wait_for(_read_text(surface), timeout_s))
+    html = await bounded(_read_html(surface), "the page's HTML", timeout_s)
+    md, sig = await _markdown(html, False, lambda: bounded(surface.evaluate(KEEP_FORMS_PAGE), "the page's forms", timeout_s))
+    md, seen = await _beside_the_visible_text(md, sig, lambda: bounded(_read_text(surface), "the page's text", timeout_s))
     return md, sig, seen
 
 
@@ -2966,7 +2965,7 @@ def register_all(daemon) -> None:
     async def _stop_its_script(s, limit: float) -> None:
         """For a command that leaves the page, but needs this tab: a new one doesn't have its pages."""
         if s.pulse is not None and not await s.pulse.leave(s.page, limit):
-            raise _history.Stayed(HANGS_AGAIN)
+            raise _history.Stayed(s.pulse.why_stays)
 
     async def _step(d, args, delta: int) -> dict:
         """Answers like `go`."""
@@ -3072,9 +3071,8 @@ def register_all(daemon) -> None:
         s = _need_session(d)
         # content() has no native timeout; bound it so a wedged renderer on the
         # whole-page path also frees the session lock (same goal as the locator
-        # branch). wait_for cancels the call and surfaces a TimeoutError.
-        import asyncio as _asyncio
-        return {"html": await _asyncio.wait_for(s.target.content(), timeout / 1000)}
+        # branch).
+        return {"html": await bounded(s.target.content(), "the page's HTML", timeout / 1000)}
 
     @daemon.handler("extract")
     async def _extract(d, args):
@@ -3099,11 +3097,10 @@ def register_all(daemon) -> None:
         `more_text`: the markdown is short, and the page shows that many characters
         more. `parse_failed`: the HTML parser gave up on the way.
         """
-        import asyncio as _asyncio
         mode = str(args.get("mode") or "markdown").lower()
         timeout = int(args.get("timeout_ms", 30_000))
         sel = args.get("target") or args.get("selector")
-        # Every evaluate/content read below is wrapped in wait_for(timeout) so a
+        # Every evaluate/content read below is bounded by the timeout so a
         # wedged renderer raises TimeoutError, the handler returns, and the
         # session lock is RELEASED (patchright's page.evaluate has no timeout of
         # its own, and JS is single-threaded so an isolated-world eval still
@@ -3117,10 +3114,10 @@ def register_all(daemon) -> None:
             page_fn, el_fn = (LINKS_PAGE, LINKS_EL) if mode == "links" else (ASSETS_PAGE, ASSETS_EL)
             if sel:
                 loc = _resolve_target(d, sel)
-                res = await _asyncio.wait_for(loc.evaluate(el_fn, jarg), timeout / 1000)
+                res = await bounded(loc.evaluate(el_fn, jarg), f"the {mode} of the target", timeout / 1000)
             else:
                 s = _need_session(d)
-                res = await _asyncio.wait_for(s.target.evaluate(page_fn, jarg), timeout / 1000)
+                res = await bounded(s.target.evaluate(page_fn, jarg), f"the {mode} of the page", timeout / 1000)
             res["mode"] = mode
             return res
 
@@ -3136,7 +3133,7 @@ def register_all(daemon) -> None:
                 )
             from ..dom_js import MAIN_PAGE
             s = _need_session(d)
-            picked = await _asyncio.wait_for(s.target.evaluate(MAIN_PAGE), timeout / 1000)
+            picked = await bounded(s.target.evaluate(MAIN_PAGE), "the main part of the page", timeout / 1000)
             raw_html = picked.get("html")
             ratio = picked.get("ratio") or 0
             fallback = (not raw_html) or ratio < _MAIN_MIN_RATIO
@@ -3162,11 +3159,11 @@ def register_all(daemon) -> None:
             loc = _resolve_target(d, sel)
             raw_html = await loc.inner_html(timeout=timeout)
             # `evaluate_all` runs in our own world, and has an answer if the element is gone by now.
-            inside = await _asyncio.wait_for(loc.evaluate_all(
-                "els => els.length === 1 && !!els[0].closest('article, main, section')"), timeout / 1000)
+            inside = await bounded(loc.evaluate_all(
+                "els => els.length === 1 && !!els[0].closest('article, main, section')"), "the target", timeout / 1000)
             url = None
-            md, sig = await _markdown(raw_html, inside, lambda: _asyncio.wait_for(
-                loc.evaluate_all(KEEP_FORMS_ALL), timeout / 1000))
+            md, sig = await _markdown(raw_html, inside, lambda: bounded(
+                loc.evaluate_all(KEEP_FORMS_ALL), "the target's forms", timeout / 1000))
             md, seen = await _beside_the_visible_text(md, sig, lambda: loc.inner_text(timeout=timeout))
         else:
             s = _need_session(d)

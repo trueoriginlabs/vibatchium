@@ -3,7 +3,9 @@ Real Chrome, a private daemon and a local site."""
 from __future__ import annotations
 
 import shutil
+import asyncio
 import time
+import types
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -214,6 +216,15 @@ def test_back_and_reload_stay_if_the_page_hangs_again(vb, way):
     assert vb("go", url=vb.site.url + "/two")["title"] == "two"
 
 
+@pytest.mark.parametrize("args, what", [
+    ({"cmd": "html"}, "the page's HTML"), ({}, "the page's HTML"), ({"mode": "links"}, "the links of the page"),
+    ({"mode": "main"}, "the main part of the page"), ({"mode": "assets", "target": "#b"}, "the assets of the target")])
+def test_html_and_extract_say_what_took_too_long(vb, args, what):
+    _hangs(vb, "/once")
+    error, took = _timed(vb.error, **{"cmd": "extract", "timeout_ms": 1500, **args})
+    assert what in error and "in 1.5s" in error and took < 6, (error, took)
+
+
 LIMIT = {"timeout_ms": 3000}
 COMMANDS = [("click", {"target": "#b"}), ("dblclick", {"target": "#b"}), ("fill", {"target": "#i", "text": "x"}),
             ("type", {"target": "#i", "text": "x"}), ("press", {"target": "#i", "keys": "a"}), ("check", {"target": "#b"}),
@@ -342,3 +353,28 @@ def test_in_an_attached_chrome(vb):
             assert out["title"] == "two" and took < 13, (out, took)
         at("session_close", name="mine")
         assert chrome.poll() is None
+
+
+@pytest.mark.parametrize("needs, works", [(1, True), (2, True), (3, False)])
+async def test_a_script_that_the_first_stop_does_not_end_gets_a_second_one(monkeypatch, needs, works):
+    """Seen once with a real Chrome, and never again: so here with a made-up one."""
+    from vibatchium.daemon import stuck
+    monkeypatch.setattr(stuck, "AGAIN_S", 0.05)
+    monkeypatch.setattr(stuck, "BUSY_S", 0.05)
+    stops = []
+
+    class Line:
+        async def send(self, method, _args=None):
+            if method == "Runtime.terminateExecution":
+                stops.append(method)
+            elif method == "Runtime.evaluate" and len(stops) < needs:
+                await asyncio.Event().wait()
+    class Page:
+        is_closed = staticmethod(lambda: False)
+    page = Page()
+    pulse = stuck.Pulse(types.SimpleNamespace(crashed=()))
+    pulse._lines[page] = line = asyncio.get_running_loop().create_future()
+    line.set_result(Line())
+    assert await pulse.wake(page) is works and len(stops) == min(needs, 2)
+    if not works:
+        assert "couldn't be stopped" in pulse.why_stays and "anew" not in pulse.why_replaced
