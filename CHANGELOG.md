@@ -4,6 +4,93 @@ All notable changes to vibatchium are documented here. Versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0,
 minor bumps may include breaking changes; we'll always call them out here.
 
+## [0.27.0] — not released yet
+
+New is `vb read`: a public page as Markdown, without a session, and without a browser if that does. A click in an
+iframe that isn't drawn yet is no longer lost. `fetch` and `search` check every redirect. Commands that 0.28.0 is to
+remove say so, and what to use instead.
+
+**What may change for your scripts**
+
+- `fetch` never gives more than 50 MB. `max_body` 0 used to mean no limit. The time limit is for the whole answer now.
+- `fetch`, after a redirect: a DELETE or PUT becomes a GET after a 303, a PUT keeps its body after a 301 or 302, and a
+  POST that became a GET has no Content-Type any more. A `Host` header that you gave isn't sent on to another host.
+- 100.64.0.0/10 counts as private for `fetch` and for the proxy of `search`: VPNs between a user's own machines use it.
+- A click in an iframe of another site takes some hundredths of a second longer. If the iframe isn't drawn in time, it is an
+  error, which says that nothing was done. It used to be a success, and the click was lost.
+- An answer can begin with `going_away`: a notice that 0.28.0 is to remove what was used. The command line prints it on
+  stderr instead.
+- On a terminal, control codes in what a page says are left out. Pipes, files and JSON get what they got before.
+- `vb mcp` with `--caps full` has 145 tools instead of 144.
+
+### feat: `vb read`
+
+- **`vb read URL`** prints one public page as Markdown. It asks as nobody in particular: no cookies, no login, no data,
+  no session. First a plain request. If that is refused, or has little text, a throwaway browser opens the page. What
+  else matters goes to stderr: which way it was, the status, the final address, and whether text is missing.
+- Limit: without a browser, a site may send less than a person sees, and `read` can't know that. If you need everything,
+  use `vb explore`. `scripts_ran: false` means that parts of the page may be missing, prices and lists above all.
+- What stands in menus, headers, footers and short buttons is left out and counted (`more_text`). A plain request
+  reads 5 MB at most.
+- If the session that other commands would use has a proxy, `read` stops and asks for one, because the site would see
+  your own address. Of a browser that you attached vb doesn't know that, so there it goes ahead.
+- Private addresses are refused, at redirects and in frames too. Limits: with `--proxy` the proxy decides where a name
+  leads. In the browser, what the scripts of a page ask for isn't checked, so a page can reach your local network that
+  way, and Chrome looks up a name again by itself.
+- **`vb mcp --caps read`** is a set for an agent that should only look: `read`, and a `status` that says the version. It is
+  no barrier for an agent that also has a shell, and opening an address can already change something at a site.
+
+### fix: clicks in an iframe that isn't drawn yet
+
+- Until Chrome has drawn an iframe of another site for the first time, it gives the mouse to the page around it. **Before,**
+  `click`, `dblclick`, `hover` and `mouse` said that it was done, and nothing had happened. Payment fields and consent
+  banners are often such iframes. **Now** vb waits until the iframe gets the mouse, within the limit of the command. `check`,
+  `uncheck`, `dismiss-banners` and dropdowns that a page made itself do the same.
+- Limits: if the page around the iframe keeps the move to itself, or the iframe is in a closed web component, vb can't
+  tell, and the click goes ahead as before. Clicks by a person in the live view don't wait. `mouse click` on an iframe whose
+  script hangs from the start is an error after 30 s, and on one that has crashed it still says that it was done.
+
+### Going in 0.28.0
+
+These commands work as before, and say once per session what to use instead: `act`, `observe`, the vision commands,
+JavaScript handles (`vb handle`), skill notes (`vb skill`), the `profile` commands, `vb research` (on each call) and the
+nodriver backend. If you need one, say so at <https://github.com/trueoriginlabs/vibatchium/issues>. AGENTS.md has a
+table with what to use instead.
+
+- `vb session list`, `new`, `use` and `delete` do what the `profile` commands do. One difference: with `--json`,
+  `profile list` has names, and `session list` has objects with a `name`.
+- What `vb setup` writes for agents, the list of MCP tools and the advice at a bot wall no longer recommend them.
+- Limits: agents that share a session hear it once between them, and a script that throws stderr away doesn't hear it.
+
+### fix: `vb setup` and the files it writes to
+
+- `vb setup` and `vb update` replace exactly what stands between vb's two marks in a file such as `CLAUDE.md`, and keep
+  all the rest and the permissions. If a mark is missing, doubled or in the wrong order, they say so and leave the
+  file alone.
+- **Before,** text of your own between the marks was lost without a word. **Now** vb keeps a copy of the old block and says
+  where. If your own text outside of the block still names a command that is going, vb says so and doesn't touch it.
+- `vb update` shows all notes of the setup. It used to show only the one about `--caps`.
+
+### fix: `fetch` and `search`
+
+- Every redirect is checked like the first address, and the request goes to the address that was checked. **Before,** only
+  the first one was checked.
+- Reading ends at `max_body`. It used to be applied after all of the answer had been read.
+
+### fix: sessions and browsers that stand still
+
+- `session close` on a browser that stands still no longer holds up the other sessions. It could take 13 seconds.
+- `session close` ends a browser that `session new` had started ahead. It used to go on running.
+- `start` no longer takes over a browser that was started ahead and stands still.
+- If a page doesn't answer after vb has told Chrome to end its script, vb tries once more.
+- `select` has a time limit on the command line (`--timeout`) and over MCP (`timeout_ms`), as in the SDK.
+- `html` and `extract` say what they were waiting for when they run out of time.
+
+### docs
+
+- The README says how to use Brave as the browser of a session, and that the answers of `fetch` and `search` are scanned
+  for hidden instructions, with what the scan misses.
+
 ## [0.26.0] — 2026-12-31
 
 vb runs on a newer browser driver. An error that nobody catches in the driver no longer ends all sessions, and a

@@ -28,6 +28,8 @@ If you are a subagent, leave the credit out and pass an update notice on to your
 
 ## The 80% — one-call verbs
 - `vb explore <url>` — look at a page: its text, a screenshot only if there is none, auto-closes.
+- `vb read <url>` — a public page as Markdown, fast, often without a browser. It may get
+  less than a person sees: `vb explore <url>` if you need everything.
 - `vb search "<query>"` — find URLs. No session, no API key, no host budget.
 
 ## Four rules that decide whether this is fast or slow

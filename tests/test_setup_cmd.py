@@ -252,7 +252,7 @@ def test_run_setup_unknown_agent_reports_clearly(monkeypatch, tmp_path):
 def test_doc_block_contains_canonical_commands():
     block = setup_cmd._doc_block("/x/vb")
     assert "vb explore" in block
-    assert "vb verify_url" in block
+    assert "vb read" in block and "vb verify_url" in block
     assert "PEP 668" in block
     assert "/x/vb" in block
 
@@ -288,7 +288,7 @@ def test_claude_skill_frontmatter_and_triggers(tmp_path, monkeypatch):
     assert text.startswith("---\nname: vibatchium\ndescription: ")
     assert "Cloudflare" in text and "SPA" in text and "log into" in text
     # The 80%-case verbs and the "already installed" guardrail.
-    assert "vb explore" in text and "vb --session work map" in text
+    assert "vb explore" in text and "vb read" in text and "vb --session work map" in text
     assert "/opt/vb" in text
     assert "python -m vibatchium" in text  # the do-NOT trap
 

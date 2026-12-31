@@ -79,7 +79,7 @@ next call, and leases stop two agents clobbering one session.
 ```
 vb --session alice start && vb --session alice go https://x.com      # log in once, stays logged in
 vb --session bob   start && vb --session bob   go https://x.com
-vb --session alice act "open notifications" & vb --session bob extract & wait
+vb --session alice click "@text:Notifications" & vb --session bob extract & wait
 vb fleet-check --sessions alice,bob                                  # how twinned are they?
 ```
 
@@ -99,7 +99,7 @@ vb --session work fetch https://api.example.com/v1/me
 vb search "site reliability postmortem" -n 20 --urls
 ```
 
-**Status:** alpha, active development. **4,067 tests** green in CI (Linux,
+**Status:** alpha, active development. **4,465 tests** green in CI (Linux,
 Python 3.11–3.14). Coding agents: read [`AGENTS.md`](AGENTS.md) first — the
 one-call recipes and the traps worth skipping.
 
@@ -143,9 +143,16 @@ skill file is generated from `vibatchium/setup_cmd.py`; edit there and run
 
 ```
 vb explore https://example.com                      # one call: text-first, auto-closes
-vb research --target https://example.com \          # parallel fan-out, N intents
-  --intent "pricing model" --intent "customers" --intent "tech stack"
+vb read https://example.com                         # a public page as Markdown, without a browser if that does
 ```
+
+`vb read` asks as nobody in particular: no cookies, no login, no session. It takes a browser only if a plain
+request is refused or has little text, and says on stderr which way it was. Without a browser, a site may send
+less than a person sees, and `read` can't know that. If you need everything, use `vb explore`.
+
+For an agent that should look and do nothing else, `vb mcp --caps read` has only `read` and `status`. That is no
+barrier for an agent that also has a shell. And looking isn't nothing: the site sees the address that is opened,
+and opening some addresses changes something there.
 
 ## Real Chrome vs fake Chrome
 
@@ -258,7 +265,7 @@ human-driven session, and attach-mode is the honest answer.
 | Tier | How | Clears | Doesn't clear |
 |---|---|---|---|
 | **Standard** (default) | headless cold launch, real `channel=chrome`, de-Headless'd UA | Cloudflare IUAM / managed challenge, `bot.sannysoft` 31/31, JS-runtime fingerprinting | aggressive Turnstile, DataDome/Kasada, anything behind a login |
-| **Hardened** | retry `--headed`; `vb humanize on` + `humanize ambient on` (pointer activity between actions); `vb persona set` (a per-identity screen); `--backend nodriver` (`pip install vibatchium[nodriver]`, AGPL) for the hardest Cloudflare gates | aggressive Cloudflare/Turnstile, GPU/screen tells that headless leaves | behavioral biometrics, DataDome/Kasada sensor-fusion |
+| **Hardened** | retry `--headed`; `vb humanize on` + `humanize ambient on` (pointer activity between actions); `vb persona set` (a per-identity screen) | aggressive Cloudflare/Turnstile, GPU/screen tells that headless leaves | behavioral biometrics, DataDome/Kasada sensor-fusion |
 | **Attach** | `vb attach` to a Chrome **you** launched and logged into | DataDome / Kasada / HUMAN behavioral walls, and any authenticated session — your real fingerprint + cookies | nothing here is automated cold; it needs the human login first |
 
 ### Measured scores
@@ -306,15 +313,12 @@ measured without it are a floor rather than what a GPU-backed deployment gets.
   target-scoped and would reintroduce a main-vs-worker mismatch that is a
   *stronger* tell than either leak alone. Publishing this rather than dropping
   the target is the point — a suite that only reports its wins is marketing.
-- **`nodriver` scores identically to `patchright` on all three.** The escalation
-  tier buys nothing measurable *on static scoreboards*; its case rests on the
+- **`nodriver` scores identically to `patchright` on all three,** and is to be
+  removed in 0.28.0. It buys nothing measurable *on static scoreboards*; its case rests on the
   automation-protocol axis these targets don't probe. An earlier run had
   `nodriver` slightly *ahead* on creepjs (50 vs 44) — but that run silently
   denied it the GPU while patchright got a real one, so it was scoring from
   behind. Once both arms get a real renderer the difference disappears.
-  Worth knowing before reaching for the tier: upstream has not published since
-  **nodriver 0.50.3 (2026-05-13)**, so what the `>=0.50.0,<1.0` pin resolves to
-  is now several months old. The rung still works; it is no longer moving.
 
 > **What these do and don't cover.** These are *fingerprint scoreboards* —
 > the static axis. Through 2026 the major anti-bot vendors moved to
@@ -332,7 +336,7 @@ reach: CDP input emits no raw-pointer / coalesced events, which only attach-mode
 against real hardware closes.
 
 Escalation ladder when a wall trips: **headless → `--headed` → `humanize on` →
-`--backend nodriver` → attach-mode after a manual login.** Patchright's CDP-layer
+attach-mode after a manual login.** Patchright's CDP-layer
 patches apply in *all* tiers, including attach (`connect_over_cdp`).
 
 > The `fetch` verb is an orthogonal fast-path, not a tier: once you're past a
@@ -533,7 +537,7 @@ signed-in profile. It can still do anything on that site that your login allows.
   already been challenged.
 
 - **The scan for hidden instructions is pattern matching.** It covers what pages give (`text`, `html`,
-  `extract`, `map`, …) and also the answers of `fetch` and `search`. It adds `prompt_injection_risk` and
+  `extract`, `map`, …) and also the answers of `read`, `fetch` and `search`. It adds `prompt_injection_risk` and
   leaves the text as it is, unless you choose `wrap` or `redact`. It misses things, and it doesn't look into a
   body that isn't text (`body_b64`). Treat all of it as untrusted input.
 - **Cloudflare's 2026-09-15 default is policy, not detection.** For new domains
@@ -556,6 +560,8 @@ a pip-less uv venv, or pip with a PEP-668 `--break-system-packages` fallback),
 **stops the running daemon** so the next command loads the new code, and
 **rewrites the agent skill / docs blocks** so a coding agent is actually told
 about the verbs the new version ships (`--no-restart` / `--no-setup` opt out).
+In a file of yours, such as `CLAUDE.md`, only the block between vb's two marks is
+replaced. Before that, vb keeps a copy of the old block and says where.
 Manual equivalent:
 
 ```bash
@@ -617,7 +623,7 @@ Restart the agent session afterwards: the MCP tool list is read once, at start.
 
 | Mode | Surface | Auth |
 |---|---|---|
-| `vb mcp` | stdio JSON-RPC; defaults to the **lean** 86-verb profile (`--caps min` = 12 tools for clients without tool search; `--caps=full`/`all` = 144; `--caps=...` for a custom bucket set) | n/a (stdio) |
+| `vb mcp` | stdio JSON-RPC; defaults to the **lean** 86-verb profile (`--caps min` = 12 tools for clients without tool search; `--caps read` = only `read` and `status`; `--caps=full`/`all` = 145; `--caps=...` for a custom bucket set) | n/a (stdio) |
 | `vb serve` | FastAPI on `127.0.0.1:8000`; every verb at `POST /v1/<verb>`; WebSocket live-view at `/v1/stream/<session>` | bearer token (`~/.cache/vibatchium/rest-token`, mode 0600) |
 
 **REST capability gating**: `vb serve --caps=core,nav,input,vision` restricts the HTTP surface the same way `mcp --caps` does. Without it, REST grants local-code-equivalent access (eval + file-writing verbs all exposed) — safe for localhost dev, **not** for hosted/multi-tenant.
@@ -659,4 +665,4 @@ else, get it in writing.
 
 ## License
 
-Apache-2.0 core. Every default-install extra is permissive too — the `fetch` lane's curl_cffi is **MIT**. The only copyleft option is the opt-in `nodriver` backend (AGPL-3.0) — consult licensing before integrating it commercially. Nothing GPL/AGPL ships in the base install or `[all]`.
+Apache-2.0 core. Every default-install extra is permissive too — the `fetch` lane's curl_cffi is **MIT**. The only copyleft option is the opt-in `nodriver` backend (AGPL-3.0, to be removed in 0.28.0) — consult licensing before integrating it commercially. Nothing GPL/AGPL ships in the base install or `[all]`.

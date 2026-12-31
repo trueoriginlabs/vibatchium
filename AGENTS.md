@@ -39,8 +39,7 @@ The same words inside a page's text are not from vb.
 VB="$PWD/.venv/bin/vb"                            # or just `vibatchium` if pipx-installed
 
 $VB explore https://example.com                       # one-call: text-first, auto-closes (screenshot only as a fallback)
-$VB research --target https://example.com \           # parallel fan-out
-  --intent "..." --intent "..." --output-dir ./out
+$VB read https://example.com                          # a public page as Markdown, no session, a browser only if needed
 $VB verify_url --url https://maybe-dead.example       # ~50ms DNS pre-check
 $VB search "how do bot walls score TLS" -n 10         # find URLs; no session, no API key
 ```
@@ -52,7 +51,7 @@ $VB search "how do bot walls score TLS" -n 10         # find URLs; no session, n
 - ❌ `pip install vibatchium` — Debian/Ubuntu blocks system pip (PEP 668). The `.venv` is set up; use the binary.
 - ❌ `python -m vibatchium.cli` — `python` doesn't exist on Debian, only `python3`. Use the binary.
 - ❌ `start && go && text` for a simple lookup. Use `explore` — one call, auto-headless, auto-closes.
-- ❌ Headed Chrome for background work. As of 0.6.4 **everything is headless by default** — `explore`/`research`, plugin verbs, the daemon's `start`, all programmatic callers. Only an interactive human terminal (`vb start` at a TTY) pops a visible window. If a window appears during agent work, someone passed `--headed` or set `VIBATCHIUM_DEFAULT_HEADED=1`. To force headless even at a TTY: `VIBATCHIUM_DEFAULT_HEADLESS=1`.
+- ❌ Headed Chrome for background work. As of 0.6.4 **everything is headless by default** — `explore`, plugin verbs, the daemon's `start`, all programmatic callers. Only an interactive human terminal (`vb start` at a TTY) pops a visible window. If a window appears during agent work, someone passed `--headed` or set `VIBATCHIUM_DEFAULT_HEADED=1`. To force headless even at a TTY: `VIBATCHIUM_DEFAULT_HEADLESS=1`.
 - ❌ Direct domain probes without `verify_url`. A bad URL guess burns 30s of nav timeout; `verify_url` is 50ms.
 
 ## Traps — things that look like vb being broken
@@ -120,24 +119,18 @@ vb extract "a[href*='/item/']" --mode links   # ✗ yields 0
 `--max-links 0` silently means 500. Raising it only matters if you got back
 exactly `max_links` results.
 
-### `act` is free and lexical — phrase the intent in the button's own words
+### A click in an iframe of another site
 
-```bash
-vb --session work observe "accept the cookie banner"   # plan only
-vb --session work act "accept the cookie banner"       # plan + execute
-vb --session work act "fill Email with a@b.co"         # or: select Texas in State
-```
+Until Chrome has drawn such an iframe for the first time, it gives the mouse to the page around it. Payment
+fields and consent banners are often such iframes. vb moves the mouse there first and presses only when the
+iframe gets it, within the limit of the command. If the time is up first, the error says that nothing was
+done. Limits:
 
-The default backend is heuristic: **no API key, no inference**. Inference
-happens only with an explicit `--llm`; having `ANTHROPIC_API_KEY` set changes
-nothing. The matcher is keyword overlap against each element's accessible
-*name*, not semantics. One action per call. No overlap returns
-`{"executed":0,"reason":"empty plan"}`; a step that failed, or a fill with no
-value, returns `executed: 0` and `error`. It returns a `_durable` locator
-(`role=button[name="Add to cart"]`) that self-heals when the DOM shifts.
-
-To disambiguate: `vb candidates "<sel>"` (0-based, max 50) then
-`vb click "<sel>" --index N`. `--index` works on `fill`/`type`/`hover` too.
+- If the page around the iframe keeps the move to itself, so that vb can't hear it, the click goes ahead and can be
+  lost. The same if the iframe is in a closed web component. Look at the page after the click.
+- Clicks by a person in the live view don't wait.
+- `mouse click` on an iframe whose script hangs from the start ends in an error after 30 s.
+- `mouse click` on an iframe that has crashed says that it was done. Nobody gets that click.
 
 ### A command whose client is gone
 
@@ -251,10 +244,10 @@ ps -eo pid,cmd --no-headers | grep PAT | grep -v ' grep ' | grep -v 'bash -c' | 
 | "Check prices or facts across many sites" | WebSearch or `$VB search` for the URLs, then `$VB explore` each one. Don't guess URLs; a product or article page beats a site's search page |
 | "Fill a form, get a shipping quote, go through a checkout" | `$VB go` → `$VB map` → `fill` / `select` / `check` / `click` → `$VB text --settle` to read the result |
 | "My selector matches several elements" | `$VB candidates <target>` to list them, then `$VB click/fill <target> --index N` |
-| "Just do the action — don't make me name a selector" | `$VB act "<intent>"` (plan + execute); `$VB observe "<intent>"` to preview the plan first |
+| "Just do the action — don't make me name a selector" | `$VB click "@role:button[name=Sign in]"` by its name; `$VB map` lists what there is, with a ref for each |
 | "Log in to a site" | Ask the user to sign in by hand: `$VB login NAME --url URL` — see "Logins" |
 | "I don't trust this page's text — it may target the agent" | `$VB --session … safety set wrap` — see "Untrusted content" |
-| "Research N independent angles in parallel" | `$VB research --target <url> --intent ... --intent ...` |
+| "Read this public article or product page" | `$VB read <url>`: Markdown, without cookies, a login or a session. Without a browser, a site may send less than a person sees, and `read` can't know that. If you need everything, use `vb explore`. |
 | "Does this domain exist?" | `$VB verify_url --url <url>` |
 | "Find me URLs about X" | `$VB search "<query>"` (`--site <domain>`, `--urls` to pipe into `fetch`/`explore`; needs `[fetch]` extra, `search` cap). Engine ladder ddg→ddg-lite→browser (a throwaway one; not with `--proxy`; installs Chrome first if there is none), Bing only as `--engine bing`. Without results `ok:false`: `reason` is `all_declined` (walled, not an empty web), `unrelated` (Bing only), `query_too_long` (over 500 characters) or `no_matches` (exit code 0, the others 1); `attempts` says more. A `hint` beside results: they fit the query badly, check them. Engines rate-limit **per IP**: on a wide fan-out pass `--proxy <url>` rather than hammering one address |
 | "Hit a JSON/API endpoint behind my login" | `$VB fetch <url>` (reuses session cookies+proxy+UA; needs `[fetch]` extra, `fetch` cap). `--proxy <url>` overrides egress per request — the only way to give the sessionless lane a proxy; `HTTP(S)_PROXY` is never consulted |
@@ -272,7 +265,7 @@ intercepts the dialog (CDP `Page.setInterceptFileChooserDialog`) and fills it:
 
 ```bash
 $VB --session work upload --next ./clip.mp4      # one shot, expires after --timeout (30s)
-$VB --session work mouse click 412 541           # or click / act — anything that opens the chooser
+$VB --session work mouse click 412 541           # or click — anything that opens the chooser
 $VB --session work upload --status               # waits up to --wait (3s): {"consumed": true, ...}
 ```
 
@@ -357,7 +350,7 @@ unsolved.
 
 ## Multi-step interactive
 
-When `explore`/`research` aren't enough:
+When `explore` isn't enough:
 
 ```bash
 $VB session new mywork
@@ -390,20 +383,28 @@ what you know about the element:
 
 **Pattern**: try visible text or label FIRST (`click "Sign Up"` or `type @label:Email "test@x.com"`). Only fall back to `html | grep` for CSS IDs when text/label/role don't disambiguate. With these selectors, an agent task that had taken nearly 8 minutes took about 30 seconds.
 
-## The agent loop — observe / act
-
-When you'd rather name the *goal* than the selector, let vibatchium pick the verb:
+## Banners
 
 ```bash
-$VB --session work observe "accept the cookie banner"   # plan only → {verb, @eN target, rationale}
-$VB --session work act "accept the cookie banner"       # observe + execute in one shot
-$VB --session work dismiss-banners                      # heuristic cookie/consent/newsletter sweep
+$VB --session work dismiss-banners                   # cookie/consent/newsletter sweep; prefers "Reject all"
+$VB --session work dismiss-banners --prefer accept   # takes "Accept all"
 ```
 
-`observe` is **disk-cached per (url, intent)** so a repeat is free (`--force` to
-bypass; `vb observe-clear-cache` wipes the cache). With `--llm` + `ANTHROPIC_API_KEY`
-it plans with Claude; otherwise a keyword-overlap heuristic. The cache key keeps
-the URL's hash-router fragment, so a cached plan won't replay on the wrong SPA view.
+## Going in 0.28.0
+
+These still work, and say so once per session. If you or your user needs one, say so at
+<https://github.com/trueoriginlabs/vibatchium/issues>.
+
+| Going | Instead |
+|-|-|
+| `act` | `click "@role:button[name=Sign in]"`, `fill "@role:textbox[name=Email]" TEXT`, `dismiss-banners --prefer accept` |
+| `observe`, `observe-clear-cache` | `map`, then `click @e3` |
+| `research` | `read URL` or `explore URL` for each page. `research` marks suspicious text in what it saves, these two only report it |
+| `vision-click`, `vision-find`, `vision-type`, `vision ...` | `screenshot -o page.png`, look at it, `mouse click X Y` |
+| `handle ...` (`eval_handle`, `handle_*`) | one `eval` that finds the element and uses it |
+| `skill ...`, `VIBATCHIUM_SKILLS` | your agent's own instructions. The notes are Markdown files in `~/.config/vibatchium/skills` |
+| `profile list / new / use / delete` | `session list / new / use / delete`. With `--json`, `session list` has objects with a `name` where `profile list` has names |
+| `start --backend nodriver` | `start` |
 
 ## Logins
 
@@ -488,8 +489,8 @@ $VB evals run --min-score 80     # fingerprint scoreboard matrix per backend —
 $VB bench run --live --targets-file t.json   # cold pass-rate against real Cloudflare/DataDome/PerimeterX walls
 ```
 
-`oracle`/`evals`/`bench`/`gpu`/`persona`/`fleet-check` are **CLI-only** (measurement + host tuning), like
-`research`. `oracle` grades against *our model* of human (literature bands until
+`oracle`/`evals`/`bench`/`gpu`/`persona`/`fleet-check` are **CLI-only** (measurement + host tuning).
+`oracle` grades against *our model* of human (literature bands until
 you record an operator baseline via `vb oracle record` + `vb oracle ingest`) — it
 measures the axis vendors now score, it doesn't claim to beat a named one. The raw
 pointer-event stream (`pointerrawupdate`, coalesced samples) is unreachable via
@@ -660,7 +661,8 @@ not a native window.
 - `back` and `forward` → like `go`: `{url, title, status, still_rendering?, blocked?, …}`, or an error if the tab has no such page, if it doesn't load, or if it was the answer to a form that Chrome hasn't kept (`go` with its address opens it without sending; `reload` refuses such a page too). Another page is loaded again: what its scripts held is gone, and if it sends something by itself when it loads, it sends it again. After 30 s without an answer it is an error, and the tab stays on its page (what that page was still loading is stopped too), unless the error says that it may still move. After `attach`, Chrome may show a page it has kept instead, as it was, with `status: null`. Iframes that such a page adds while it comes back, as pages with ads do, can be missing, and `wait load` and `wait url` can run into their limit, until you `reload`.
 - `type` and `press` → an error if the keys would go elsewhere: it names what has the keyboard. Target the field itself, or its label. They first wait 5 s for a field that is hidden, disabled or (`type`) read-only.
 - `expect` (MCP and SDK, no `vb` command) → `{passed, failures[]}`. Waits up to `timeout_ms` (10 s) until the element, the text and the address are as asked.
-- `research` → per-thread markdown + landing screenshots + `index.md` in `--output-dir`.
+- `read` → `{markdown, url, status, title, via, scripts_ran, why_browser?, chars, truncated?, total_chars?, incomplete?, more_text?, hidden_chars?, forms_left_out?, plain_text?, parse_failed?, structure_loss?, still_rendering?}`. One public page, asked as nobody: GET, no cookies, headers, data or login, and it uses no session. First a plain request; a throwaway browser if that is refused or has little text (`via`, `why_browser`). **Without a browser, a site may send less than a person sees, and `read` can't know that. If you need everything, use `vb explore`.** With `scripts_ran: false` parts of the page may be missing, prices and lists above all. `more_text: N`: N characters were left out, mostly from menus, headers, footers or buttons. A plain request reads 5 MB at most (`incomplete`). If the session that other commands would use has a proxy, it is an error without `--proxy`, because the site would see your own address; of a browser that you attached vb doesn't know that, so there `read` goes ahead without an error. Private addresses are refused, at redirects and in frames too. Limits: with `--proxy` the proxy decides where a name leads; in the browser vb checks the pages and frames that open, not what the scripts of a page ask for, so such a page can reach your local network; and Chrome looks a name up again.
+- A command that the next version removes → `going_away`, first in the answer: what to use instead. Once per session, or once a day without an open one. The CLI prints it on stderr.
 - `screenshot` → PNG via `--path`. `text`/`html`/`content` → stdout. `--tiles` slices a full-page capture into fixed-height (`--tile-height`, default 1024px) PNG tiles written to disk (0600) — returns `{tiles:[paths], count}`, never base64 — for layout-heavy pages a vision-capable agent then reads tile-by-tile. The session's real viewport is used (no exotic fixed width — that's a fingerprint signal). Needs Pillow (the `[annotate]` extra). Output is 1 image pixel per CSS pixel unless the session was started with `--scale N` (see *Retina / 2× captures*), which multiplies every capture path — plain, `--full-page`, `--tiles`, `--annotate` — by N.
 - `extract` → `{markdown, chars, url?, title?, truncated?, structure_loss?, structure_signals?, forms?, forms_hint?, plain_text?, more_text?, parse_failed?}`. Clean Markdown of the page (or a `target` subtree) with boilerplate stripped — the drop-in for "scrape this authenticated page to Markdown" that Crawl4AI/Firecrawl can't reach. Always text, never base64; `max_chars` (default 40000) caps it. Sets `structure_loss` when it had to flatten multi-column tables or drop `<svg>`/`<canvas>` charts — the cue to `screenshot --tiles` and read the tiles with your own vision. Reports `forms` (dropped from markdown, unless they hold the content) so you know to `map`/`extract_fields` them. `plain_text: true`: the Markdown had no text or isn't complete (`parse_failed`), so the visible text follows it. `more_text: N`: the Markdown is short, and the page shows N more characters, mostly menus (`text` reads them). `mode` (default `markdown`) also does `links` (deduped `{url,text}`, absolute post-hydration URLs), `assets` (`{url,type,rel?}`, `data:` dropped), and `main` (main-content only via a text-density scorer, whole-page fallback).
 - `extract_fields` → `{fields, matched, misses, errors}`. Declarative structured extract: a `{name: selector}` map → one JSON object of values in ONE call, against the real authenticated Chrome DOM. Grammar: `name[]`=array, `sel@attr`=attribute, `sel@html`=innerHTML, bare=text; optional `target` scopes selectors to a subtree. `misses` (matched nothing) + `errors` (bad selector → `null`) let you fix a selector without re-reading the page. Reads text/attr/innerHTML only — never input values (retry-safe). Selectors are parsed in Python and passed as a serialized arg, never interpolated into JS. In the lean `content` bucket.
@@ -924,7 +926,7 @@ VIBATCHIUM_FILE_ROOTS=<a>:<b>   # daemon env: every caller path must resolve ins
 
 **MCP output limits.** `text`, `html`, `map`, `map_compact` and `explore` return at most 40,000 characters over MCP, with `truncated: true` and `total_chars`; pass `max_chars` for more. The CLI is uncapped.
 
-**MCP tool surface (0.8.0).** `vb mcp` exposes the **lean** profile (86 verbs — the 80%-case: browse, extract, interact, screenshot, tabs, multi-session, the agent loop incl. `explore`/`expect`) by default, not all 144. Pass `vb mcp --caps=full` (or `all`) for everything, or a custom bucket CSV. The long tail (network, devtools incl. `console_*`, safety, liveview, storage, **and plugin verbs**) is one re-registration away — note the lean default also hides dotted plugin verbs, so pass `--caps=full` or `--caps=lean,plugins` if an agent needs them over MCP.
+**MCP tool surface (0.8.0).** `vb mcp` exposes the **lean** profile (86 verbs — the 80%-case: browse, extract, interact, screenshot, tabs, multi-session, the agent loop incl. `explore`/`expect`) by default, not all 145. Pass `vb mcp --caps=full` (or `all`) for everything, or a custom bucket CSV. The long tail (network, devtools incl. `console_*`, safety, liveview, storage, **and plugin verbs**) is one re-registration away — note the lean default also hides dotted plugin verbs, so pass `--caps=full` or `--caps=lean,plugins` if an agent needs them over MCP.
 
 **Not in the default tools:** `clean`, `session_close_all`, `session_delete` and
 `profile_delete`, because they reach other agents' sessions and saved logins. If a user wants
@@ -933,7 +935,7 @@ an agent to have them, add the bucket: `--caps lean,cleanup`.
 **`--caps min` — for clients without tool search.** Claude Code defers MCP tools
 behind tool search, so `lean` costs it little. A client that loads every schema
 on every turn pays for all 86 — about 52 KB, ~13.1k tokens of `tools/list`
-(`full`: 144 tools, ~86 KB, ~21.4k). `vb mcp --caps min` (or `vb setup --caps
+(`full`: 145 tools, ~88 KB, ~22k). `vb mcp --caps min` (or `vb setup --caps
 min`) exposes 12 tools in ~14 KB, ~3.4k tokens: `explore`, `go`, `extract`,
 `screenshot`, `text`, `map_compact`, `click`, `fill`, `press`, `expect`,
 `session_close` and the always-on `status`. That covers reading a walled page and a short
@@ -941,6 +943,12 @@ form or search flow. `go` auto-starts the session, `expect` does the waiting, an
 `session_close` gives the Chrome back. Each verb's reason is in `caps.py`.
 `min` composes like a bucket (`--caps min,search`), works on a `--caps`
 REST shim too, and is a subset of `lean`.
+
+**`--caps read` — for an agent that should only look.** Two tools: `read`, and a `status` that says the version.
+No session, no cookies, no clicks, and arguments that aren't in the schema are refused. That
+holds for `read` alone: with another bucket beside it, the tools of that one are there too. `vb serve` refuses `read` alone. Limits: it is no barrier for an agent that also has a shell, since that
+can run `vb`. The site sees which address is opened, so an address can carry something out, and opening some
+addresses changes something there. In the browser, the scripts of a page run.
 
 ## Plugins — extend the verb surface
 

@@ -47,6 +47,8 @@ mentions browse / scrape / research / login on a website, shell out:
 
 ```bash
 vb explore <url>        # one-call: text-first, auto-closes (screenshot only as a fallback)
+vb read <url>           # a public page as Markdown, fast, often without a browser;
+                              # it may get less than a person sees: then vb explore
 vb verify_url --url <url>
                               # ~50ms DNS pre-check (skip dead URLs)
 ```
@@ -121,6 +123,8 @@ free slot.
 
 ## The 80% — one-call verbs
 - `vb explore <url>` — look at a page: its text, a screenshot only if there is none, auto-closes.
+- `vb read <url>` — a public page as Markdown, fast, often without a browser. It may get
+  less than a person sees: `vb explore <url>` if you need everything.
 - `vb search "<query>"` — find URLs. No session, no API key, no host budget.
 
 ## Four rules that decide whether this is fast or slow
