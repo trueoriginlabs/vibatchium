@@ -149,6 +149,13 @@ def test_a_long_address_is_not_repeated_for_ever(base):
     assert md.startswith("[word](http://shop.test/x") and md.count("word") == 20_000 and len(md) < 12_000_000
 
 
+def test_a_small_page_does_not_become_a_huge_text():
+    a = time.perf_counter()
+    out = read.page("<p>first</p>" + "<ol>" * 32 + "<li>" * 1_200_000, U)
+    assert out.signals["parse_failed"] and out.markdown.startswith("first") and len(out.markdown) < 10_200_000
+    assert time.perf_counter() - a < 8
+
+
 def test_a_list_goes_so_deep():
     lines = read.page("<ul><li>x" * 40 + "</ul>" * 40, U).markdown.splitlines()
     assert lines[31] == "  " * 31 + "- x" and {len(line) for line in lines[32:]} <= {len(lines[31]), len(lines[31]) + 2}

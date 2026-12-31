@@ -32,6 +32,8 @@ _BOXES = {"div", "dl", "dt", "dd", "main", "figcaption", "details", "summary", "
           "legend", "hgroup", "search", "menu", "dialog", "center", "dir", "listing", "xmp", "marquee"}
 # Lists in lists are indented so many times and no more: each level makes each of its lines longer.
 _DEEPEST = 31
+# Reading ends when so much text has come out: a small page can be written to become a huge one.
+_LONGEST = 10_000_000
 _HEADINGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 
 # An svg this small in BOTH dimensions is a decorative icon (chevron, glyph,
@@ -57,6 +59,10 @@ def _svg_is_icon(attrs) -> bool:
     return w is not None and h is not None and w <= _ICON_SVG_MAX_PX and h <= _ICON_SVG_MAX_PX
 
 
+class TooLong(Exception):
+    """The text of this page has no end that anybody could use."""
+
+
 class _MarkdownExtractor(HTMLParser):
     def __init__(self, *, keep_forms=(), inside_content: bool = False) -> None:
         super().__init__(convert_charrefs=True)
@@ -68,6 +74,7 @@ class _MarkdownExtractor(HTMLParser):
         self._in_form = False
         self.outside_chars = self.form_chars = 0
         self._out: list[str] = []
+        self._length = 0
         self._skip_depth = 0          # >0 ⇒ inside a dropped subtree
         self._list_stack: list[list] = []   # each: [kind, counter]
         self._a_href: str | None = None
@@ -93,6 +100,10 @@ class _MarkdownExtractor(HTMLParser):
 
     # ── emit helpers ────────────────────────────────────────────────────
     def _emit(self, text: str) -> None:
+        self._length += len(text)
+        if self._length > _LONGEST:
+            self._length = 0        # said once: what ends the last link may still come
+            raise TooLong
         if self._a_href is not None:
             self._a_text.append(text)
         else:
@@ -445,6 +456,9 @@ def _parse(html: str, **how) -> tuple[_MarkdownExtractor, bool]:
     try:
         parser.feed(html)
         parser.close()
+    except TooLong:
+        log.warning("the text of this page is too long; what comes after %d characters is missing", _LONGEST)
+        return parser, True
     except Exception:  # noqa: BLE001 — never let a malformed page raise; best-effort
         log.warning("the HTML parser failed; the text after that point is missing", exc_info=True)
         return parser, True
