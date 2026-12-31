@@ -56,6 +56,8 @@ class Guard:
         else:
             found = await _f.look_up(host)
             inside = _f.leads_inside(found)
+            if any(name.startswith("-") for name in found):     # to curl, such a pin takes one away
+                raise ValueError(f"{self.verb} can't open {url[:200]}: a host name doesn't begin with a -")
         if inside:
             raise ValueError(f"{self.verb} refuses {way}an internal/loopback/link-local target ({host}) "
                              f"— SSRF guard{self.hint}")

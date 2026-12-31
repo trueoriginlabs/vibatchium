@@ -339,6 +339,12 @@ async def test_a_target_without_a_host_is_an_error_at_once(servers, get, to, ins
     assert not out["ok"] and len(servers[0].asked) == 1, out
 
 
+@pytest.mark.parametrize("host", ["-a.test", "%2da.test"])
+async def test_a_host_that_begins_with_a_hyphen_is_refused(get, monkeypatch, host):
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("127.0.0.1", 0))])
+    assert "begin with a -" in (await get(f"http://{host}/"))["error"]
+
+
 # ─── what a redirect gets ─────────────────────────────────────────────────
 @pytest.fixture
 def send(servers, monkeypatch):
