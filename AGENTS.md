@@ -712,7 +712,7 @@ A command whose page crashes ends when Chrome reports the crash, or up to 2 seco
 **Limits:** `console start` on a crashed page
 never returns, `wait response` and plugin commands aren't covered, and with `VIBATCHIUM_SELF_HEAL=0` none of this applies: a command can then run on
 past its time limit.
-`vb status` and `vb session list --json` carry a per-session `recovered` count.
+`vb status` and `vb --json session list` carry a per-session `recovered` count.
 
 **Session leases** coordinate concurrent clients sharing one session name. A
 holder takes an advisory, TTL-bounded lease; non-holders get a clean `busy`

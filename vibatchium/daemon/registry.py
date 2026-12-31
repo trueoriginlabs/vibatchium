@@ -435,7 +435,7 @@ class SessionEntry:
     ephemeral: bool = False
     # 0.7.0 self-heal: how many times this session auto-recovered from a Chrome
     # renderer crash / context death (page-revive OR full relaunch), and when.
-    # Surfaced via `vb status` + `vb session list --json` for operator debugging.
+    # Surfaced via `vb status` + `vb --json session list` for operator debugging.
     recovered: int = 0
     last_recovered_at: float | None = None
     # The blank tab that took the place of a lost page, and the error to give until it has

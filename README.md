@@ -436,6 +436,36 @@ Four things worth knowing:
 With a browser session, `vb proxy set` also wires the **WebRTC leak guard** — a
 tunnelled HTTP request still leaks the real IP via STUN without it.
 
+## Brave instead of Chrome
+
+Brave works as the browser of a session. Install it, then start the session with it:
+
+```bash
+vb --session work start --browser-binary "$(command -v brave-browser)"
+vb --session work go https://example.com
+```
+
+The answer to `start` says which browser runs (`browser_binary`, `browser_version`). The session keeps the
+choice. To go back to Chrome, clear it, then close the session and start it again:
+
+```bash
+vb --session work start --browser-binary ""
+vb session close work
+vb --session work start
+```
+
+To use Brave for every session without a choice of its own, and for `explore`, set it where the daemon starts.
+A daemon that is already running doesn't see it:
+
+```bash
+VIBATCHIUM_BROWSER_BINARY="$(command -v brave-browser)" vb daemon start
+```
+
+- **Brave isn't a way past bot checks.** Some sites refuse it, as some refuse Chrome.
+- **Logins can end with the session.** Brave deletes cookies that have no expiry date when it closes, and vb
+  can't stop that as it does in Chrome.
+- An agent can't choose the browser over MCP. Only you can, on the command line or in the daemon's environment.
+
 ## Attach mode — the practical Cloudflare workaround
 
 For DataDome / Kasada / hardened auth that walls cold-launch automation:
@@ -502,10 +532,10 @@ signed-in profile. It can still do anything on that site that your login allows.
   never share a profile between identities, and don't reuse a profile that has
   already been challenged.
 
-- **The `fetch` and `search` lanes are outside prompt-injection scanning.** The
-  scanner covers page-content verbs (`text`, `html`, `extract`, `map`, …). SERP
-  titles and fetched bodies are third-party text going straight into an agent's
-  context and are *not* scanned today. Treat them as untrusted input.
+- **The scan for hidden instructions is pattern matching.** It covers what pages give (`text`, `html`,
+  `extract`, `map`, …) and also the answers of `fetch` and `search`. It adds `prompt_injection_risk` and
+  leaves the text as it is, unless you choose `wrap` or `redact`. It misses things, and it doesn't look into a
+  body that isn't text (`body_b64`). Treat all of it as untrusted input.
 - **Cloudflare's 2026-09-15 default is policy, not detection.** For new domains
   and free-plan zones, Cloudflare now blocks *Training* and *Agent* crawlers by
   default on ad-monetized pages. It targets crawlers that **declare themselves**
