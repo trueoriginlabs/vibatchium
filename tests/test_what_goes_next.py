@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import subprocess
 import sys
@@ -203,6 +204,26 @@ def test_without_a_copy_nothing_is_replaced(docs, monkeypatch, tmp_path):
     assert res.docs == "failed" and now == OLD
 
 
+def test_a_file_that_is_read_only_is_left(docs, tmp_path):
+    path = tmp_path / "CLAUDE.md"
+    path.write_text(OLD)
+    path.chmod(0o444)
+    if os.access(path, os.W_OK):
+        pytest.skip("this user may write everything")
+    res = setup_cmd.SetupResult("claude")
+    setup_cmd._write_docs(res, path, "/x/vb", False)
+    assert res.docs == "failed" and "Permission denied" in res.notes[0] and len(res.notes) == 1
+    assert path.read_text() == OLD and not list((tmp_path / "state").rglob("*.md"))
+
+
+def test_two_setups_at_once_keep_both_copies_and_say_it_once_each(docs, monkeypatch):
+    monkeypatch.setattr(setup_cmd.time, "strftime", lambda *a: "20260101-000000")
+    assert len(docs(OLD)[0].notes) == 1
+    assert not docs(setup_cmd._doc_block("/x/vb"))[0].notes
+    res, _, copies = docs(OLD.replace(MINE, "Other words.\n"))
+    assert len(res.notes) == 1 and len(copies) == 2
+
+
 def test_old_text_outside_of_the_block_is_named_and_left(docs):
     theirs = "Use `vb research --target X` and vb --session s act \"y\".\n"
     res, now, _ = docs(theirs)
@@ -218,6 +239,38 @@ def test_an_update_from_the_old_version_can_load_the_new_setup():
             "sys.modules['vibatchium.gone'] = old; from vibatchium.setup_cmd import run_setup; "
             "from vibatchium.daemon import backends")
     subprocess.run([sys.executable, "-c", code], check=True, timeout=50)
+
+
+_OLD_UPDATE = """if True:
+    import sys, pathlib, vibatchium
+    from vibatchium import cli
+    vibatchium.__version__ = sys.argv[1]
+    if sys.argv[2] == "old":           # what that one says of the notes
+        def refresh():
+            from vibatchium.setup_cmd import run_setup
+            for r in run_setup(agents=["claude"])["results"]:
+                for note in r["notes"]:
+                    if "--caps" in note:
+                        print(f"[!] {r['agent']}: {note}", file=sys.stderr)
+        cli._refresh_agent_integration = refresh
+    else:
+        from vibatchium import setup_cmd
+        run = setup_cmd.run_setup
+        setup_cmd.run_setup = lambda: run(agents=["claude"])
+    cli._refresh_agent_integration()
+    """
+
+
+@pytest.mark.parametrize("version,kind", [("0.9.5", "old"), ("0.26.0", "old"), ("0.27.0", "new"), ("0.100.0", "new")])
+@pytest.mark.parametrize("text,said", [(OLD, "was replaced"), (OLD + setup_cmd._BLOCK_END, "was left as it is")])
+def test_an_update_says_once_what_it_did_to_the_file(tmp_path, version, kind, text, said):
+    """An old version shows few of the notes, and `vb update` runs on in its process."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "CLAUDE.md").write_text(text)
+    env = {"HOME": str(tmp_path), "PATH": "/nowhere", "PYTHONPATH": str(Path(cli.__file__).parents[1])}
+    r = subprocess.run([sys.executable, "-c", _OLD_UPDATE, version, kind], capture_output=True, text=True, timeout=50, env=env)
+    assert r.returncode == 0 and r.stderr.count(said) == 1, r.stderr
+    assert not r.stdout
 
 
 def test_an_update_passes_the_notes_on(monkeypatch, capsys):

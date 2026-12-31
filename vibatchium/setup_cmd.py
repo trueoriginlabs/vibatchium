@@ -10,6 +10,7 @@ cloning per agent.
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -21,6 +22,8 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import vibatchium
 
 from .daemon.paths import STATE_DIR, secure_write
 
@@ -493,9 +496,17 @@ def _marked_span(existing: bytes, path: Path) -> tuple[int, int] | None:
     return start, stop + len(end)
 
 
+def _writable(path: Path) -> Path:
+    """Where the file really is. One that is read-only could be replaced all the same, but isn't meant to be."""
+    path = Path(os.path.realpath(path))
+    if not os.access(path, os.W_OK):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+    return path
+
+
 def _replace_file(path: Path, content: bytes) -> None:
     """In one go: whoever reads it, and a crash, find the old text or the new one. A link stays a link."""
-    path = Path(os.path.realpath(path))
+    path = _writable(path)
     fd, new = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as f:
@@ -529,6 +540,7 @@ def ensure_md_block(path: Path, block: str, dry_run: bool = False, keep: Path | 
         if new == existing:
             return "unchanged"
         if not dry_run:
+            _writable(path)
             if span and keep:
                 secure_write(keep, existing[span[0]:span[1]] + b"\n")
             _replace_file(path, new)
@@ -550,7 +562,8 @@ _GOES_RE = re.compile(r"\b(?:vb|vibatchium) (?:--session \S+ )?(?:research|act|o
 
 def _write_docs(res: SetupResult, path: Path, binary: str, dry_run: bool) -> None:
     """vb's block in the agent's own instructions, and a word on the rest of that file, which is the user's."""
-    keep = STATE_DIR / "setup-replaced" / f"{res.agent}-{time.strftime('%Y%m%d-%H%M%S')}.md"
+    keep = STATE_DIR / "setup-replaced" / f"{res.agent}-{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09}.md"
+    known = len(res.notes)
     try:
         res.docs = ensure_md_block(path, _doc_block(binary), dry_run=dry_run, keep=keep)
         if keep.exists():
@@ -565,6 +578,10 @@ def _write_docs(res: SetupResult, path: Path, binary: str, dry_run: bool) -> Non
     except (OSError, MarkersError) as e:
         res.docs = "failed"
         res.notes.append(f"{path.name} write failed: {e}")
+    if [int(n) for n in re.findall(r"\d+", vibatchium.__version__)[:2]] < [0, 27]:
+        # `vb update` runs on in the process of the old version, and that shows hardly any note.
+        for note in res.notes[known:]:
+            print(f"[!] {res.agent}: {note}", file=sys.stderr)
 
 
 def _registered_caps(cli: str, name: str) -> str | None:
