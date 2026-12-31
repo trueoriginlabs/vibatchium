@@ -110,6 +110,7 @@ for (const what of ['checkVisibility', 'closest', 'matches']) {{ const real = El
     "/buttons": f"""<title>bt</title><nav><ul>{MENU}</ul></nav><main><p>Pick a size.</p>{BUTTONS}</main>""",
     "/only-buttons": f"""<title>bt</title><p>Something about us</p><main>{BUTTONS}</main>""",
     "/short": "<title>s</title><nav>Home About</nav><p>Only a few words here.</p>",
+    "/left-open": f"<title>l</title><div id=all><p>The beginning.</p><div><button>press</div>{LONG}<div><button />press</div><p>The end.</p></div>",
     "/article": f"<title>a</title><article id=a><header><h1>Headline</h1></header>{LONG}</article>{WORDS}",
 }
 
@@ -185,6 +186,14 @@ def test_the_visible_text_follows_if_the_markdown_has_none(vb):
     out = vb("extract", target="aside")
     assert out["plain_text"] is True and "Pay" in out["markdown"]
     assert "left out" not in out["forms_hint"] and "without" not in out["forms_hint"]       # all of it is there
+
+
+@pytest.mark.parametrize("args", [{}, {"target": "#all"}, {"mode": "main"}])
+def test_what_is_never_closed_does_not_take_the_rest(vb, args):
+    """The HTML of a part is written by the browser too, with every end tag."""
+    vb.go("/left-open")
+    md = vb("extract", **args)["markdown"]
+    assert md.startswith("The beginning.") and md.endswith("The end.") and "press" not in md
 
 
 def test_main_does_not_give_the_whole_page_for_a_short_block(vb):
