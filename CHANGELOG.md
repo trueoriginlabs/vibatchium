@@ -36,7 +36,8 @@ iframe that isn't drawn yet is no longer lost. Commands that 0.28.0 is to remove
 - `--timeout-ms` is for the plain request and for reading what came. If a site sends nothing of a page for 10 seconds,
   the browser takes over. It gets 45 seconds more than `--timeout-ms`, after up to 60 seconds of waiting for a place.
 - If the session that other commands would use has a proxy, `read` stops and asks for one, because the site would see
-  your own address. Of a browser that you attached vb doesn't know that, so there it goes ahead.
+  your own address. Of a browser that you attached vb doesn't know that, so there it goes ahead. A proxy that is set
+  in the environment isn't used, as with `fetch` and `search`.
 - Private addresses are refused, at redirects and in frames too. `fetch` and `search` are as before: they check only
   the address that you give, not where it redirects to. Limits: with `--proxy` the proxy decides where a name
   leads. In the browser, the images, stylesheets, scripts and other things that a page asks for aren't checked, so a

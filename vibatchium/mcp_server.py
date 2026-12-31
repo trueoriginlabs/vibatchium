@@ -599,8 +599,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
          "allow_internal": _bool("Permit loopback/link-local/private addresses — for the "
                                  "TARGET url and for the `proxy` (SSRF guard off).", False),
          "timeout_ms": _int("Request timeout in ms.", 30_000),
-         "max_body": _int("Stop reading the response body after this many bytes, counted unpacked. "
-                          "At most 50,000,000, which is also what 0 means.", 5_000_000),
+         "max_body": _int("Cap the response body bytes read.", 5_000_000),
      }, "required": ["url"]},
      "fetch", None),
     ("read",
@@ -615,7 +614,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      {"type": "object", "properties": {
          "url": _str("Address of the page, http or https."),
          "proxy": _str("Proxy for this page (scheme://[user:pass@]host:port). Without one it is an error if "
-                       "the session that other commands would use has a proxy."),
+                       "the session that other commands would use has a proxy. One in the environment isn't used."),
          "allow_internal": _bool("Allow a PROXY at a private address. The page itself is never one."),
          "max_chars": _int("Longest Markdown to return.", 40_000),
          "timeout_ms": _int("Time for the plain request, and for reading what came. The browser gets 45 s more than this, after up to 60 s of waiting for a place.", 30_000)},

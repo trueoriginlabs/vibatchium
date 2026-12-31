@@ -2031,6 +2031,8 @@ def read(ctx, url, proxy, allow_internal, max_chars, timeout_ms):
     everything, use `vb explore`. The text of iframes is left out, by `vb explore` too, and that of web
     components can be.
 
+    A proxy that is set in the environment isn't used: name it with --proxy.
+
     \b
     For a page behind a login: vb go URL, then vb extract.
     For an address in your own network: vb explore URL.
