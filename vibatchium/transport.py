@@ -7,8 +7,10 @@ step at a time and does what curl would do between them.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
-from urllib.parse import unquote, urljoin, urlsplit
+import re
+from urllib.parse import unquote, urlsplit
 
 from . import fetch as _f
 
@@ -73,9 +75,35 @@ class Guard:
                 for name, ips in found.items() if ":" not in name for n in (name.rstrip("."), name.rstrip(".") + ".")]
 
 
+def _target(url: str, headers) -> str:
+    """Where the redirect that `url` answered with leads, "" if nowhere. curl knows it too, but not
+    before the whole body is there, and that depends on how the packets arrive. This does what
+    curl does, except that it leaves the host as it is, for `Guard` to judge."""
+    to = next((v.strip() for k, v in headers.raw if k.lower() == b"location" and v and v.strip()), b"")
+    path, mark, query = to.partition(b"?")
+    # In a host, a character that isn't ASCII or a space must not become something else.
+    host = re.match(rb"(?:[a-z][a-z0-9+.-]*:)?//[^/?#]*|", path, re.I)[0]
+    path = path[len(host):].replace(b" ", b"%20")
+    rest = re.sub(rb"[^\x21-\x7e]", lambda m: b"%%%02X" % ord(m[0]), path + mark + query.replace(b" ", b"+"))
+    to = host.decode("utf-8", "replace") + rest.decode("ascii")
+    if re.match("[a-z][a-z0-9+.-]*:", to, re.I):
+        return re.sub("^(https?):/{1,3}(?=[^/])", r"\1://", to, flags=re.I)
+    base = url.partition("#")[0]
+    scheme, site, at = re.match("([^:]*:)/{1,3}([^/?]*)([^?]*)", base).groups()
+    site = "//" + site
+    if to.startswith("//"):
+        return scheme + re.sub("^///(?=[^/])", "//", to)
+    before = {"": "", "/": scheme + site, "?": scheme + site + at, "#": base}
+    return before.get(to[:1], scheme + site + at[:at.rfind("/") + 1].rstrip("/") + "/") + to
+
+
 def _origin(url: str) -> tuple:
     u = urlsplit(url)
     return u.scheme.lower(), (u.hostname or "").rstrip("."), u.port or {"http": 80, "https": 443}.get(u.scheme.lower())
+
+
+def _login(url: str) -> str:
+    return urlsplit(url).netloc.rpartition("@")[0]
 
 
 async def request(cc, method: str, url: str, *, guard: Guard, pins: list[str], timeout_s: float,
@@ -84,7 +112,7 @@ async def request(cc, method: str, url: str, *, guard: Guard, pins: list[str], t
     """`pins` is what `guard.check(url)` gave. `cookies` are a browser's: a redirect gets those of
     them that were meant for the first address and fit the new one too."""
     limit = min(max_bytes, CEILING) if max_bytes > 0 else CEILING
-    first, login, send = url, urlsplit(url), headers or {}
+    first, login, send = url, _login(url), headers or {}
     async with cc.AsyncSession(trust_env=False) as sess:
         if jar := _f.cookies_for_url(cookies, url):
             sess.cookies = jar      # so that a cookie which a redirect changes stays changed
@@ -93,17 +121,29 @@ async def request(cc, method: str, url: str, *, guard: Guard, pins: list[str], t
             async with asyncio.timeout(timeout_s or None):         # 0: no limit
                 for _ in range(MAX_REDIRECTS + 1):
                     sess.curl_options = _curl_options(pins, url is not first, impersonate)
-                    resp = await sess.request(
-                        method, url, impersonate=impersonate, headers=send or None, timeout=timeout_s,
-                        proxies=proxies or DIRECT, allow_redirects=False, stream=True, **more, **body)
+                    broken = None
                     try:
-                        to = resp.redirect_url if allow_redirects and 300 <= resp.status_code < 400 else ""
-                        content, cut = await _read(resp, 65_536 if to else limit)
+                        resp = await sess.request(
+                            method, url, impersonate=impersonate, headers=send or None, timeout=timeout_s,
+                            proxies=proxies or DIRECT, allow_redirects=False, stream=True, **more, **body)
+                    except cc.RequestsError as exc:
+                        if exc.code != 61:
+                            raise
+                        broken, resp = exc, exc.response    # can't be unpacked: that doesn't matter for a redirect
+                    try:
+                        to = _target(url, resp.headers) if allow_redirects and 300 <= resp.status_code < 400 else ""
+                        if broken and not to:
+                            raise broken
+                        if not to:
+                            content, cut = await _read(resp, limit)
+                            return Reply(str(resp.url), resp.status_code, dict(resp.headers), content, cut)
+                        # Nobody needs this body. Read to its end, the connection can be used again.
+                        with contextlib.suppress(Exception):
+                            async with asyncio.timeout(1):
+                                await _read(resp, 65_536)
                     finally:
                         await resp.aclose()
-                    if not to:
-                        return Reply(str(resp.url), resp.status_code, dict(resp.headers), content, cut)
-                    url = urljoin(url, to)
+                    url = to
                     if urlsplit(url).scheme not in ("http", "https"):
                         raise ValueError(f"{guard.verb} doesn't follow a redirect to {url[:200]}")
                     pins = await guard.check(url, redirected=True)
@@ -115,9 +155,10 @@ async def request(cc, method: str, url: str, *, guard: Guard, pins: list[str], t
                     at_home = _origin(url) == _origin(first)
                     more = {"quote": False}             # as curl gave it
                     if not at_home:
-                        login = urlsplit("")
-                    elif login.username is not None and "@" not in urlsplit(url).netloc:
-                        more["auth"] = (unquote(login.username), unquote(login.password or ""))
+                        login = ""
+                    elif login and not _login(url):
+                        name, _, password = login.partition(":")
+                        more["auth"] = (unquote(name), unquote(password))
                     send = {k: v for k, v in (headers or {}).items()
                             if at_home or k.lower() not in ("authorization", "cookie", "host")}
                 raise ValueError(f"{guard.verb} gave up after {MAX_REDIRECTS} redirects, the last one to {url[:200]}")
