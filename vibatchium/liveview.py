@@ -42,6 +42,7 @@ regardless of viewer count (broadcast model).
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import secrets
@@ -102,13 +103,25 @@ async function refresh() {
   const r = await fetch('/sessions.json' + Q);
   const data = await r.json();
   const ul = document.getElementById('sessions');
-  if (data.sessions.length === 0) {
-    ul.innerHTML = '<li class="empty">no sessions running — try `vb session new foo && vb --session foo start`</li>';
-    return;
+  // Names and addresses are text from elsewhere, so they go in as text.
+  const put = (to, tag, cls, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    el.textContent = text;
+    to.append(el);
+    return el;
+  };
+  ul.replaceChildren();
+  if (data.sessions.length === 0)
+    put(ul, 'li', 'empty', 'no sessions running — try `vb session new foo && vb --session foo start`');
+  for (const s of data.sessions) {
+    const li = put(ul, 'li', '', '');
+    put(li, 'a', '', s.name).href = '/viewer/' + encodeURIComponent(s.name) + Q;
+    li.append(' ');
+    put(li, 'span', 'tag', s.backend || 'patchright');
+    li.append(' ');
+    put(li, 'span', 'meta', s.url || '(blank)');
   }
-  ul.innerHTML = data.sessions.map(s =>
-    `<li><a href="/viewer/${s.name}${Q}">${s.name}</a> <span class="tag">${s.backend || 'patchright'}</span> <span class="meta">${s.url || '(blank)'}</span></li>`
-  ).join('');
 }
 refresh();
 setInterval(refresh, 5000);
@@ -256,8 +269,8 @@ VIEWER_HTML = VIEWER_HTML.replace("__FAVICON__", _FAVICON)
 
 def _render_viewer(name: str, takeover: bool) -> str:
     return VIEWER_HTML.format(
-        name=name,
-        name_json=json.dumps(name),
+        name=html.escape(name),
+        name_json=json.dumps(name).replace("<", "\\u003c"),     # it stands in a script
         takeover='true' if takeover else 'false',
         cursor='crosshair' if takeover else 'default',
     )
