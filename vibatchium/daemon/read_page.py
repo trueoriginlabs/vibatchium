@@ -9,10 +9,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from urllib.parse import urlsplit
 
 from .. import extract, fetch as _f, read as _r, transport as _t
+from ..dom_js import KEEP_FORMS_PAGE
 from . import caller
+from .browser import is_crash_error
 from .settle import bounded
 
 log = logging.getLogger("vibatchium.read")
@@ -106,8 +109,91 @@ def _refuse_past_a_proxy(d) -> None:
                      f"Name the proxy (--proxy URL, or `proxy`), or another session (--session)")
 
 
-async def _quick(url: str, pins: list[str], guard: _Guard, proxies, timeout_s: float) -> tuple[dict | None, str]:
+async def _in_a_thread(d, timeout_s: float, job, *args, **how):
+    """Reading a page takes a processor for up to seconds, so there are two threads for it, and it ends when its
+    time is over, its caller has gone or the daemon stops. The page is then what was read until there."""
+    end, given_up = time.monotonic() + timeout_s, False
+
+    def over() -> bool:
+        return given_up or d._stopping.is_set() or time.monotonic() > end
+
+    def run():
+        nonlocal end
+        end = max(end, time.monotonic() + 1)        # it may have waited for a thread all the time
+        return job(*args, **how, until=over)
+    work = asyncio.get_running_loop().run_in_executor(d._read_pool, run)
+    try:
+        while not (await asyncio.wait({work}, timeout=0.25))[0]:
+            caller.stop_if_gone("read")
+        return work.result()
+    finally:
+        given_up = True
+        work.cancel()
+
+
+# All of it from one moment: another page can come at any time.
+_TAKE_JS = """([what, limit]) => {
+  const out = {url: document.URL, title: document.title, kind: document.contentType, frames: !!document.querySelector('frameset')};
+  const root = document.body || document.documentElement;
+  const text = what === 'html' ? document.documentElement.outerHTML : what === 'text' ? root.innerText ?? root.textContent : '';
+  return {...out, text: text.slice(0, limit), cut: text.length > limit};
+}"""
+_FORMS_JS = "() => ({url: document.URL, forms: (" + KEEP_FORMS_PAGE + ")()})"
+
+
+class _Seen:
+    """What the page in the browser holds, each piece only if the address that it is from may be read. Chrome
+    can open a page ahead without asking `_Documents`, and shows that one later."""
+
+    def __init__(self, page, documents: _Documents) -> None:
+        self.page, self.documents, self.missing, self.cut = page, documents, False, False
+
+    async def _take(self, frame, js: str, *args) -> dict:
+        got = await bounded(frame.evaluate(js, *args), "the page's text", 30)
+        url = got["url"]
+        if re.match(r"https?:", url):
+            try:
+                await self.documents.guard.check(url)
+            except PrivateAddress as exc:
+                self.documents.refused = exc
+                raise
+        elif not re.match(r"(?:about|blob|data):", url):
+            raise self.documents.refused or RuntimeError("the page led to another one that didn't open")
+        return got
+
+    async def about(self) -> dict:
+        return await self._take(self.page.main_frame, _TAKE_JS, ["", 0])
+
+    async def forms(self) -> list:
+        return (await self._take(self.page.main_frame, _FORMS_JS))["forms"]
+
+    async def all(self, what: str) -> str:
+        return "\n".join(await self._of(self.page.main_frame, what, _MAX_BYTES))
+
+    async def _of(self, frame, what: str, left: int) -> list[str]:
+        got = await self._take(frame, _TAKE_JS, [what, left])
+        if not got["frames"]:
+            self.cut |= got["cut"]
+            return [got["text"]]
+        out: list[str] = []         # a frameset has no text of its own
+        for child in frame.child_frames:
+            try:
+                out += await self._of(child, what, left - sum(map(len, out)))
+            except Exception as exc:  # noqa: BLE001 — refused, gone or hanging: the others are still worth something
+                if is_crash_error(exc):
+                    raise
+                self.missing = True
+        if self.missing and not any(out) and self.documents.refused:
+            raise self.documents.refused
+        return out
+
+    def more(self) -> dict:
+        return {"incomplete": True} if self.cut or self.missing else {}
+
+
+async def _quick(d, url: str, pins: list[str], guard: _Guard, proxies, timeout_s: float) -> tuple[dict | None, str]:
     """The answer, or why it takes a browser."""
+    end = time.monotonic() + timeout_s
     from .backends import is_walled
     from .handlers import BLOCK_STATUSES
     try:
@@ -138,7 +224,7 @@ async def _quick(url: str, pins: list[str], guard: _Guard, proxies, timeout_s: f
         out["incomplete"] = True
     if kind not in _HTML:
         return {**out, "content_type": kind, "markdown": text.strip()}, ""
-    page = await asyncio.to_thread(_r.quick_page, text, got.url, xml=kind != "text/html")
+    page = await _in_a_thread(d, end - time.monotonic(), _r.quick_page, text, got.url, xml=kind != "text/html")
     if headers.get("cf-mitigated") == "challenge" or is_walled(page.title, got.status):
         return None, "the site checks its visitors first"
     if page.thin:
@@ -168,14 +254,13 @@ def _of(page: _r.Page) -> dict:
 
 
 async def _in_a_browser(d, url: str, guard: _Guard, proxy: str | None, timeout_s: float) -> dict:
-    from ..dom_js import KEEP_FORMS_PAGE
-    from .browser import GO_DIRECT
-    from .handlers import BLOCK_STATUSES, _beside_the_visible_text, _read_html, _read_text
+    from .browser import GO_DIRECT, NOTHING_AHEAD
+    from .handlers import BLOCK_STATUSES, _beside_the_visible_text
     from .registry import current_session_ctx, get_max_ephemeral
     if get_max_ephemeral() <= 0:
         raise RuntimeError("it takes a browser, and VIBATCHIUM_MAX_EPHEMERAL=0 allows none for a single page")
     documents = _Documents(guard)
-    direct = GO_DIRECT.set(not proxy)
+    direct, ahead = GO_DIRECT.set(not proxy), NOTHING_AHEAD.set(True)
     try:
         async with d.one_shot(_QUEUE_S, proxy) as queued_ms:
             caller.stop_if_gone("read")
@@ -187,28 +272,29 @@ async def _in_a_browser(d, url: str, guard: _Guard, proxy: str | None, timeout_s
                 await documents.watch(s.context.browser)
 
                 async def read():
-                    kind = await bounded(s.page.evaluate("document.contentType"), "the kind of the page", 10)
+                    seen_page = _Seen(s.page, documents)
+                    top = await seen_page.about()
+                    kind = top["kind"]
                     if kind not in _HTML:
                         if not _TEXT.match(kind):
-                            raise ValueError(_no_text(kind, s.page.url))
-                        return kind, await bounded(_read_text(s.page), "the text of the page", 30), {}, 0
-                    html, where = await bounded(_read_html(s.page), "the page's HTML", 30), s.page.url
-                    page = await asyncio.to_thread(_r.page, html, where)
+                            raise ValueError(_no_text(kind, top["url"]))
+                        return top, await seen_page.all("text"), seen_page.more(), 0
+                    html, where = await seen_page.all("html"), top["url"]
+                    page = await _in_a_thread(d, timeout_s, _r.page, html, where)
                     if page.signals["form_chars"] > page.signals["words"]:
-                        forms = await bounded(s.page.evaluate(KEEP_FORMS_PAGE), "the page's forms", 10)
-                        if keep := extract.forms_to_keep(page.signals, forms):
-                            page = await asyncio.to_thread(_r.page, html, where, keep_forms=keep)
+                        if keep := extract.forms_to_keep(page.signals, await seen_page.forms()):
+                            page = await _in_a_thread(d, timeout_s, _r.page, html, where, keep_forms=keep)
                     md, seen = await _beside_the_visible_text(
-                        page.markdown, page.signals, lambda: bounded(_read_text(s.page), "the page's text", 30))
-                    more = {**_of(page), **seen}
+                        page.markdown, page.signals, lambda: seen_page.all("text"))
+                    more = {**_of(page), **seen, "title": top["title"], **seen_page.more()}
                     if seen.get("plain_text"):      # nothing is left out of that
                         more.pop("more_text", None)
                     elif page.left_out > seen.get("more_text", 0):
                         more["more_text"] = page.left_out
-                    return kind, md, more, page.prose
+                    return top, md, more, page.prose
 
                 async with asyncio.timeout(timeout_s + 45):     # a check takes up to 20 s, and a page some to settle
-                    said, (kind, md, more, prose), waited_ms, _ = await d.open_and_read(url, read)
+                    said, (top, md, more, prose), waited_ms, _ = await d.open_and_read(url, read)
             finally:
                 entry.inflight -= 1
     except Exception:
@@ -217,16 +303,15 @@ async def _in_a_browser(d, url: str, guard: _Guard, proxy: str | None, timeout_s
         raise
     finally:
         GO_DIRECT.reset(direct)
-    if said["url"].startswith("chrome-error:"):
-        raise documents.refused or RuntimeError("the page led to another one that didn't open")
+        NOTHING_AHEAD.reset(ahead)
     status = said.get("status")
     if status in BLOCK_STATUSES or said.get("walled") and prose < _r.THIN:
         raise RuntimeError("the site refused the browser too" + (f", with status {status}" if status else "")
                            + (f" ({said['walled']})" if said.get("walled") else ""))
-    out = {"url": said["url"], "title": said["title"], "status": status, "via": "browser", "scripts_ran": True,
+    out = {"url": top["url"], "title": top["title"], "status": status, "via": "browser", "scripts_ran": True,
            **more, "markdown": md}
-    if kind not in _HTML:
-        out["content_type"] = kind
+    if top["kind"] not in _HTML:
+        out["content_type"] = top["kind"]
     if said.get("still_rendering"):
         out["still_rendering"] = True
     for key, ms in (("check_waited_ms", waited_ms), ("queued_ms", queued_ms)):
@@ -249,7 +334,7 @@ def register(daemon, proxy_arg) -> None:
         limit = max(1, int(args.get("max_chars") or 40_000))
         guard = _Guard("read", proxied=proxies is not None)
         pins = await guard.check(url)
-        out, why = await _quick(url, pins, guard, proxies, timeout_s)
+        out, why = await _quick(d, url, pins, guard, proxies, timeout_s)
         if out is None:
             caller.stop_if_gone("read")
             log.info("read takes a browser: %s", why)

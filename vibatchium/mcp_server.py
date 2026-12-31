@@ -608,7 +608,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "headers, data or a login, and without any session. First a plain request; if that is refused or has "
      "little text, a throwaway browser. The answer says which it was (`via`), whether the page's scripts "
      "ran (`scripts_ran`; without a browser, a site may send less than a person sees, prices and lists above "
-     "all, and `read` can't know that), "
+     "all, and `read` can't know that; the text of iframes is never in it), "
      "the final `url`, the `status`, and whether text is missing (`truncated`, `incomplete`, `more_text` for "
      "what was left out, mostly from menus, headers, footers or buttons, `hidden_chars`, `parse_failed`, `structure_loss` for tables and charts, "
      "`still_rendering`). For a page behind a login use `go` and `extract`; if you need everything, `explore`.",
@@ -618,7 +618,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
                        "the session that other commands would use has a proxy."),
          "allow_internal": _bool("Allow a PROXY at a private address. The page itself is never one."),
          "max_chars": _int("Longest Markdown to return.", 40_000),
-         "timeout_ms": _int("Time for the plain request, and again for the browser.", 30_000)},
+         "timeout_ms": _int("Time for the plain request, and for reading what came. The browser gets 45 s more than this, after up to 60 s of waiting for a place.", 30_000)},
       "required": ["url"]},
      "read", None),
     ("search",

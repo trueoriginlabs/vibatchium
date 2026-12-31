@@ -487,6 +487,8 @@ class Daemon:
         self._told: set = set()         # see _with_what_goes
         self._scan_pool = concurrent.futures.ThreadPoolExecutor(
             max_workers=4, thread_name_prefix="vb-scan")
+        # The same for `read`, which makes text of a page: see read_page.py.
+        self._read_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="vb-read")
         # 0.9.1 singleton + idle reaper: the held flock fd (None until acquired)
         # and a monotonic activity stamp the reaper uses to decide idleness.
         self._lock_fd: int | None = None
@@ -1703,6 +1705,8 @@ class Daemon:
         # Drop queued scans: their replies have nowhere to go. A scan already
         # running can't be interrupted and finishes on its own.
         self._scan_pool.shutdown(wait=False, cancel_futures=True)
+        self._stopping.set()        # ends what is being read
+        self._read_pool.shutdown(wait=False, cancel_futures=True)
         with contextlib.suppress(Exception):
             await self.registry.end_starts()
         with contextlib.suppress(Exception):

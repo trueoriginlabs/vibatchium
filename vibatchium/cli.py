@@ -2018,7 +2018,7 @@ def fetch(ctx, url, method, headers, data, impersonate, no_cookies, user_agent, 
 @click.option("--allow-internal", is_flag=True, help="Allow a PROXY at a private address. The page itself is never one.")
 @click.option("--max-chars", type=int, default=40000, show_default=True, help="Longest Markdown to print.")
 @click.option("--timeout-ms", type=int, default=30000, show_default=True,
-              help="Time for the plain request, and again for the browser.")
+              help="Time for the plain request, and for reading what came. The browser gets 45 s more than this, after up to 60 s of waiting for a place.")
 @click.pass_context
 def read(ctx, url, proxy, allow_internal, max_chars, timeout_ms):
     """Print a public web page as Markdown.
@@ -2028,7 +2028,8 @@ def read(ctx, url, proxy, allow_internal, max_chars, timeout_ms):
     the status, the final address, and whether text is missing.
 
     Without a browser, a site may send less than a person sees, and `read` can't know that. If you need
-    everything, use `vb explore`.
+    everything, use `vb explore`. The text of iframes is left out, by `vb explore` too, and that of web
+    components can be.
 
     \b
     For a page behind a login: vb go URL, then vb extract.
@@ -2059,7 +2060,7 @@ def _about_a_reading(result: dict) -> list[str]:
     if result.get("truncated"):
         lines.append(f"these are the first {result['chars']} of {result['total_chars']} characters; --max-chars gives more")
     if result.get("incomplete"):
-        lines.append("the page is longer than 5 MB, and vb read only the beginning")
+        lines.append("the page is longer than 5 MB and vb read only the beginning, or one of its frames could not be read")
     if result.get("parse_failed"):
         lines.append("vb could not read all of this page's HTML, so a part of the text may be missing")
     if result.get("plain_text"):

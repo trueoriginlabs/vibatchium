@@ -3,16 +3,19 @@ counts as public, and `open.test` leads there; 127.0.0.1 stays private, and `ins
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from vibatchium import caps, mcp_server
 from vibatchium.client import DaemonError
+from vibatchium.daemon import read_page
 
 from .local_site import LONG, Site, Vb
 
@@ -68,7 +71,8 @@ SHELL = "<title>shell</title><div id=app></div><script>document.querySelector('#
 @pytest.fixture(scope="module")
 def inside():
     """What nobody may reach."""
-    site = Site({"/in": page("inside", LONG)})
+    site = Site({"/in": page("inside", LONG),
+                 "/words": lambda ask: ask.answer("inside " * 200, kind="text/plain")})
     yield site
     site.close()
 
@@ -92,7 +96,22 @@ def pages(inside):
             ask.end_headers()
         return answer
     shell = lambda ask: ask.answer(SHELL)           # noqa: E731
+
+    def ahead(kind, url, then="", first=""):
+        """Has Chrome open the page before anybody goes there. Such a request asks nobody of us."""
+        rules = json.dumps({kind: [{"source": "list", "urls": [url], "eagerness": "immediate"}]})
+        go = f"<script>setTimeout(() => {{ location = '{url}' }}, 900)</script>"
+        return f"<title>s</title>{first}<script type=speculationrules>{rules}</script>{then or go}"
+    into_frame = f"<script>setTimeout(() => {{ frames[1].location = '{inside.url}/in' }}, 30)</script>"
     return {
+        "/ahead-prefetch": ahead("prefetch", inside.url + "/in"), "/ahead-prerender": ahead("prerender", inside.url + "/in"),
+        "/ahead-hop": ahead("prefetch", "/hop"), "/hop": to(inside.url + "/in"),
+        "/ahead-text": ahead("prefetch", inside.url + "/words"),
+        "/frames": f"<title>both</title><frameset cols='*,*'><frame src=/plain><frame src='{inside.url}/in'></frameset>",
+        "/frames-late": f"<head><title>both</title>{into_frame}</head><frameset cols='*,*'><frame src=/plain><frame src=/hop2></frameset>",
+        "/hop2": page("second", LONG),
+        "/big-in-the-browser": "<title>big</title><div id=app></div><script>app.innerHTML = '<p>' + 'many words '.repeat(600000)</script>",
+        "/slow-to-read": "<title>slow</title>" + LONG + "<ul><li><b><i>x</i></b></li></ul>" * 110_000,
         "/plain": page("plain", LONG), "/shell": SHELL,
         "/set": lambda ask: ask.answer(page("set", LONG), Set_Cookie="login=yes; Max-Age=9999; Path=/"),
         "/away": to(inside.url + "/in"), "/away-by-name": to("http://inside.test:1/in"),
@@ -469,6 +488,32 @@ def test_nor_a_frame_or_window_of_the_page(vb, inside, path):
     assert out["via"] == "browser" and "ordinary words" in out["markdown"] and not inside.hits, (out, inside.hits)
 
 
+@pytest.mark.parametrize("path", ["/ahead-prefetch", "/ahead-prerender", "/ahead-hop", "/ahead-text"])
+def test_nor_a_page_that_the_browser_opened_ahead(vb, inside, path):
+    error = _refused(vb, path)
+    assert "internal" in error and "ordinary words" not in error and not inside.hits, (error, inside.hits)
+
+
+@pytest.mark.parametrize("path", ["/frames", "/frames-late"])
+def test_a_frameset_without_the_frame_that_is_refused(vb, inside, path):
+    out = _read(vb, path)
+    said = json.dumps(out)
+    assert out["title"] == "both" and "ordinary words" in out["markdown"] and out.get("incomplete") is True, out
+    assert "inside" not in said and "ERR_" not in said and "blocked" not in said and "chrome-error" not in said, said
+
+
+def test_a_big_page_in_the_browser(vb):
+    out = _read(vb, "/big-in-the-browser", max_chars=9_000_000)
+    assert out["via"] == "browser" and out["incomplete"] is True and 4_900_000 < len(out["markdown"]) <= 5_000_000
+
+
+def test_reading_ends_at_the_limit(vb):
+    a = time.monotonic()
+    out = _read(vb, "/slow-to-read", timeout_ms=1000)
+    assert out["parse_failed"] is True and "ordinary words" in out["markdown"]
+    assert time.monotonic() - a < 4
+
+
 @pytest.mark.parametrize("path", ["/away", "/away-localhost"])
 def test_a_redirect_through_a_private_proxy(vb, inside, proxy, path):
     """`allow_internal` is about the proxy. It says nothing about where a page may lead."""
@@ -563,6 +608,45 @@ def test_rest_does_not_offer_the_look_only_set(spec):
     build_app(require_auth=False, caps="read,search")
 
 
+class _Daemon:
+    def __init__(self):
+        self._stopping = asyncio.Event()
+        self._read_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+
+
+@pytest.mark.parametrize("ends", ["the time", "the caller", "the daemon", "the command"])
+async def test_what_ends_the_reading_of_a_page(monkeypatch, ends):
+    d, state = _Daemon(), {"turns": 0, "over": False}
+
+    def job(until):
+        while not until():
+            state["turns"] += 1
+            time.sleep(0.01)
+        state["over"] = True
+        return "what there is"
+    monkeypatch.setattr(read_page.caller, "gone", lambda: ends == "the caller" and state["turns"] > 5)
+    work = asyncio.ensure_future(read_page._in_a_thread(d, 1.2 if ends == "the time" else 60, job))
+    await asyncio.sleep(0.1)
+    assert not state["over"]
+    if ends == "the daemon":
+        d._stopping.set()
+    elif ends == "the command":
+        work.cancel()
+    said = (await asyncio.wait_for(asyncio.gather(work, return_exceptions=True), 3))[0]
+    assert said == "what there is" if ends in ("the time", "the daemon") else isinstance(said, BaseException), said
+    d._read_pool.shutdown(wait=True)
+    assert state["over"]
+
+
+async def test_a_page_that_waited_for_a_thread_is_still_read():
+    d = _Daemon()
+    slow = [asyncio.ensure_future(read_page._in_a_thread(d, 1.5, lambda until: [time.sleep(0.01) for _ in iter(until, True)]))
+            for _ in range(2)]
+    await asyncio.sleep(0.05)
+    assert await read_page._in_a_thread(d, 0.1, lambda until: until()) is False
+    await asyncio.gather(*slow)
+
+
 def test_its_texts_state_the_limit(monkeypatch):
     import asyncio
 
@@ -572,6 +656,7 @@ def test_its_texts_state_the_limit(monkeypatch):
     monkeypatch.setattr(mcp_server, "_plugin_tools", list)
     limit = "a site may send less than a person sees"
     said = " ".join(CliRunner().invoke(cli.cli, ["read", "--help"], obj={}).output.split())
+    assert "45 s more" in said and "text of iframes" in said and "waiting for a place" in said
     assert limit in said and "`read` can't know that. If you need everything, use `vb explore`" in said
     for active, other in ((None, True), ({"read"}, False)):
         monkeypatch.setattr(mcp_server, "_ACTIVE_CAPS", active)

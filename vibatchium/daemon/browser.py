@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import json
 import logging
 import os
 import re
@@ -23,6 +24,7 @@ from . import file_chooser as _file_chooser
 from . import file_guard as _file_guard
 from . import starting as _starting
 from .noticed import Noticed, short
+from .paths import secure_write
 from .settle import RequestWatch, bounded
 from .stuck import Pulse
 
@@ -33,6 +35,9 @@ WATCH_FOR_S = 60.0
 # A Chrome that starts while this is set ignores the proxy of the daemon's environment or of the
 # desktop. Not an argument of `start`, so that no client can set it.
 GO_DIRECT: contextvars.ContextVar[bool] = contextvars.ContextVar("go_direct", default=False)
+# For `read`: Chrome's own setting "No preloading". It opens no page before somebody goes there. Such a request
+# goes past what `read` checks. A page sees the same from anybody who has that setting.
+NOTHING_AHEAD: contextvars.ContextVar[bool] = contextvars.ContextVar("nothing_ahead", default=False)
 
 _driver_guard.install()
 
@@ -716,6 +721,8 @@ async def launch_session(profile_dir: Path, headless: bool = False,
             extra_args = list(extra_args) + [f"--user-agent={clean_ua}"]
     if GO_DIRECT.get():
         extra_args = [*extra_args, "--no-proxy-server"]
+    if NOTHING_AHEAD.get():
+        secure_write(profile_dir / "Default" / "Preferences", json.dumps({"net": {"network_prediction_options": 2}}))
     # Wave 6.2a: WebRTC leak guard when a proxy is configured.
     if proxy:
         from ..proxy import webrtc_leak_guard_args
