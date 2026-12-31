@@ -24,8 +24,8 @@ _HTML = ("text/html", "application/xhtml+xml")
 _TEXT = re.compile(r"^(?:text/|application/(?:[\w.+-]*[+])?(?:json|xml|yaml|toml|javascript|x-ndjson)$)")
 
 
-class _Private(ValueError):
-    """Where nobody goes, whichever way."""
+class PrivateAddress(ValueError):
+    """Where nobody goes, whichever way. The user reads this name in front of the error."""
 
 
 class _Guard(_t.Guard):
@@ -33,7 +33,7 @@ class _Guard(_t.Guard):
         try:
             return await super().check(url, redirected)
         except ValueError as exc:
-            raise _Private(str(exc)) from None
+            raise PrivateAddress(str(exc)) from None
 
 
 class _Documents:
@@ -59,7 +59,7 @@ class _Documents:
         try:
             await self.guard.check(event["request"]["url"])
         except Exception as exc:  # noqa: BLE001 — what can't be checked isn't opened
-            if isinstance(exc, _Private):
+            if isinstance(exc, PrivateAddress):
                 self.refused = exc
             order, answer = "Fetch.failRequest", {**answer, "errorReason": "AccessDenied"}
         else:
@@ -248,7 +248,7 @@ def register(daemon, proxy_arg) -> None:
             log.info("read takes a browser: %s", why)
             try:
                 out = await _in_a_browser(d, url, guard, proxy, timeout_s)
-            except (_Private, caller.NotDone):
+            except (PrivateAddress, caller.NotDone):
                 raise
             except Exception as exc:  # noqa: BLE001
                 said = "the page wasn't done in time" if isinstance(exc, TimeoutError) and not str(exc) else str(exc).partition("\n")[0]

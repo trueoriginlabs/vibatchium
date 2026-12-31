@@ -4,6 +4,7 @@ page counts everything that vb's and the driver's scripts use, over every comman
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 from urllib.parse import unquote
@@ -11,6 +12,8 @@ from urllib.parse import unquote
 import pytest
 
 from vibatchium import signin
+from vibatchium.daemon import read_page
+from vibatchium.daemon.registry import current_session_ctx
 from vibatchium.daemon.server import Daemon
 
 from tests.local_site import WORDS, Site
@@ -128,7 +131,6 @@ LEFT_OUT = {
     "asks Claude, with a key; its pictures and clicks are those of `screenshot` and `mouse`": {
         "vision_budget", "vision_clear_cache", "vision_click", "vision_find", "vision_stats", "vision_type"},
     "opens public test pages": {"fingerprint", "search"},
-    "opens public pages only, in a browser of its own": {"read"},      # test_read.py: the session's page isn't touched
     "a person's own Chrome, with the same commands": {"attach"},
     "a picture stream for a person": {"liveview_start", "liveview_stop", "liveview_url"},
     "asks the browser, not the page": {
@@ -147,7 +149,7 @@ LEFT_OUT = {
 }
 # Those that open a page: it counts from its first moment on.
 OPENS = {"go", "content", "explore", "checkpoint_load", "storage_restore", "reload", "back", "forward"}
-BESIDE = {"fetch", "humanize_ambient", "login_check", "storage_export"}
+BESIDE = {"fetch", "humanize_ambient", "login_check", "read", "storage_export"}
 LEFT = set().union(*LEFT_OUT.values())
 VERBS = sorted(Daemon.PAGE_VERBS - LEFT - OPENS)
 CHANGES_NOTHING = Daemon.READ_VERBS - {"frame"}
@@ -317,6 +319,39 @@ def test_a_page_does_not_notice_a_sign_in_check(own, monkeypatch):
         assert own.wait_for("/noticed")
         assert [unquote(h) for h in own.hits if h.startswith("/noticed")] == ["/noticed?{}"]
     _run(own, monkeypatch, steps)
+
+
+@pytest.mark.parametrize("aloud", [False, True], ids=["as it is", "where the page can see it"])
+@pytest.mark.parametrize("place", PLACES)
+def test_a_page_does_not_notice_that_it_is_read(own, monkeypatch, place, aloud):
+    """`read` in its browser, asked right before that is closed. And the same with a reading that is noticed."""
+    async def allowed(*_):
+        return []
+
+    async def no(*_):
+        return None, "this test wants the browser"
+    monkeypatch.setattr(read_page._Guard, "check", allowed)
+    monkeypatch.setattr(read_page, "_quick", no)
+    seen = []
+
+    async def steps(do, entry):
+        d = entry.daemon
+        one_shot = d.one_shot
+
+        @contextlib.asynccontextmanager
+        async def watched(*args):
+            async with one_shot(*args) as waited:
+                yield waited
+                there = d.registry.peek(current_session_ctx.get())
+                if aloud:
+                    await there.session.page.evaluate("document.body.innerText", isolated_context=False)
+                seen.append(await _noticed(there))
+                await _ready(there)
+        monkeypatch.setattr(d, "one_shot", watched)
+        out = await do("read", url=f"{own.url}/{place}")
+        assert out["ok"] and out["result"]["via"] == "browser" and "words" in out["result"]["markdown"].lower(), out
+    _run(own, monkeypatch, steps)
+    assert len(seen) == 1 and (seen[0]["page"]["innerText"] == 1 if aloud else seen == [{}]), seen
 
 
 def test_a_page_does_not_notice_what_goes_on_beside(own, monkeypatch, tmp_path):

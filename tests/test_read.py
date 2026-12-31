@@ -431,6 +431,7 @@ def test_a_private_address(vb, inside, url):
     before = _browsers_started(vb)
     error = _refused(vb, url.format(inside.url, port=inside.url.rsplit(":", 1)[1]))
     assert "internal" in error and not inside.hits and _browsers_started(vb) == before, error
+    assert error.removeprefix("DaemonError: ").startswith("PrivateAddress: read refuses"), error
 
 
 @pytest.mark.parametrize("path", ["/away", "/away-by-name", "/away-localhost"])
