@@ -99,7 +99,7 @@ vb --session work fetch https://api.example.com/v1/me
 vb search "site reliability postmortem" -n 20 --urls
 ```
 
-**Status:** alpha, active development. **4,650 tests** green in CI (Linux,
+**Status:** alpha, active development. **4,636 tests** green in CI (Linux,
 Python 3.11–3.14). Coding agents: read [`AGENTS.md`](AGENTS.md) first — the
 one-call recipes and the traps worth skipping.
 
@@ -435,7 +435,8 @@ Four things worth knowing:
 - **The proxy address is SSRF-guarded** like the target URL, with
   `--allow-internal` to opt in to a proxy on your own LAN. An unguarded proxy
   reaches internal services and returns their response bodies, not just
-  connection errors.
+  connection errors. Limit: `fetch` and `search` check the address that you give, not where it
+  redirects to. `read` checks each redirect.
 - **A bad proxy is an error, never a fallback.** Silently egressing from the host
   IP when you asked for a specific one is worse than failing, because the whole
   point of asking was that the host IP must not be used. Proxy URLs are redacted

@@ -9,21 +9,10 @@ minor bumps may include breaking changes; we'll always call them out here.
 Security: two smaller holes, in the live view and in `verify_url`. If you use the live view, update.
 
 New is `vb read`: a public page as Markdown, without a session, and without a browser if that does. A click in an
-iframe that isn't drawn yet is no longer lost. `fetch` and `search` check every redirect. Commands that 0.28.0 is to
-remove say so, and what to use instead.
+iframe that isn't drawn yet is no longer lost. Commands that 0.28.0 is to remove say so, and what to use instead.
 
 **What may change for your scripts**
 
-- `fetch` never gives more than 50 MB. `max_body` 0 used to mean no limit.
-- `fetch` and `search` say it in other words when the time is up: `TimeoutError`, "had no complete answer within 5 s".
-- `fetch`, after a redirect: after a 303, every method but HEAD becomes a GET. After a 301 or 302, only POST does; the
-  others keep their body and its headers. A POST that became a GET no longer has the Content-Type that vb had added
-  itself. One that you gave as a header is still sent. A `Host` header that you gave isn't sent on to another host.
-- `fetch` with a login in the address (`https://name:password@…`) sends it again if a redirect stays at the same scheme,
-  host and port. It isn't sent anywhere else.
-- `fetch` sends the session's cookies of `localhost` to it. It used to leave them out.
-- `fetch` and `search` look up names with the system, as other programs do. A site that has both kinds of address now
-  always sees your IPv6 address, if you have one. It used to depend on which answer of the name server came first.
 - 100.64.0.0/10 counts as private for `fetch` and for the proxy of `search`: VPNs between a user's own machines use it.
 - A click in an iframe of another site takes some hundredths of a second longer. If the iframe isn't drawn in time, it is an
   error, which says that nothing was done. It used to be a success, and the click was lost.
@@ -44,11 +33,12 @@ remove say so, and what to use instead.
 - A page made of frames (`<frameset>`) is read as its frames, in a browser. If one is refused, or is still loading, the
   answer says so (`incomplete`); if none has given any text yet, it is an error.
 - The text of iframes isn't in it, and `explore` doesn't have it either. That of web components can be missing.
-- `--timeout-ms` is for the plain request and for reading what came. The browser gets 45 seconds more than that, after
-  up to 60 seconds of waiting for a place.
+- `--timeout-ms` is for the plain request and for reading what came. If a site sends nothing of a page for 10 seconds,
+  the browser takes over. It gets 45 seconds more than `--timeout-ms`, after up to 60 seconds of waiting for a place.
 - If the session that other commands would use has a proxy, `read` stops and asks for one, because the site would see
   your own address. Of a browser that you attached vb doesn't know that, so there it goes ahead.
-- Private addresses are refused, at redirects and in frames too. Limits: with `--proxy` the proxy decides where a name
+- Private addresses are refused, at redirects and in frames too. `fetch` and `search` are as before: they check only
+  the address that you give, not where it redirects to. Limits: with `--proxy` the proxy decides where a name
   leads. In the browser, the images, stylesheets, scripts and other things that a page asks for aren't checked, so a
   page can send requests into your local network that way. Chrome looks up a name again by itself. And a service in
   your network that lets every website read it can be read by the scripts of such a page, which can put what they
@@ -99,15 +89,6 @@ table with what to use instead.
   recognizes it, and doesn't touch it.
 - `vb update` also shows these notes. It used to show only the one about `--caps`.
 - A file that you made read-only is left as it is.
-
-### fix: `fetch` and `search`
-
-- Every redirect is checked like the first address, and the request goes to the address that was checked. **Before,** only
-  the first one was checked.
-  That was a stated limit: only the address you give was checked. If an agent of yours fetches addresses that it found
-  on pages, update.
-- A host name that begins with a hyphen is refused.
-- Reading ends at `max_body`. It used to be applied after all of the answer had been read.
 
 ### fix: sessions and browsers that stand still
 
