@@ -98,6 +98,56 @@ def test_ensure_md_block_unchanged_when_identical(tmp_path):
     assert result == "unchanged"
 
 
+@pytest.mark.parametrize("before, after", [
+    (b"", b""), (b"# mine\r\n\r\n\r\n\t", b"   \r\n\n\n  more\xff\xfe"), (b"\xef\xbb\xbfmine ", b" same line")])
+def test_only_the_marked_part_changes(tmp_path, before, after):
+    p = tmp_path / "AGENTS.md"
+    p.write_bytes(before + _block("v1").strip().encode() + after)
+    p.chmod(0o640)
+    assert setup_cmd.ensure_md_block(p, _block("v2")) == "updated"
+    assert p.read_bytes() == before + _block("v2").strip().encode() + after
+    assert p.stat().st_mode & 0o777 == 0o640 and [f.name for f in tmp_path.iterdir()] == ["AGENTS.md"]
+    assert setup_cmd.ensure_md_block(p, _block("v2")) == "unchanged"
+
+
+@pytest.mark.parametrize("before, gap", [(b"mine  ", b"\n\n"), (b"mine\n", b"\n"), (b"mine\n\n\n", b""), (b"", b"")])
+def test_a_new_block_goes_after_what_is_there(tmp_path, before, gap):
+    p = tmp_path / "AGENTS.md"
+    p.write_bytes(before)
+    setup_cmd.ensure_md_block(p, _block("v1"))
+    assert p.read_bytes() == before + gap + _block("v1").encode()
+
+
+@pytest.mark.parametrize("text", ["{b}\nmine\n", "mine\n{e}\n", "{e}\nmine\n{b}\n", "{b}\n1\n{e}\nmine\n{b}\n2\n{e}\n",
+                                  "{b}\nmine\n{b}\n2\n{e}\n"])
+def test_unclear_markers_are_left_alone(tmp_path, monkeypatch, text):
+    """What stands between two of them could be the user's own."""
+    monkeypatch.setattr(setup_cmd.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(setup_cmd.shutil, "which", lambda _: None)
+    p = tmp_path / ".codex" / "AGENTS.md"
+    p.parent.mkdir()
+    text = text.format(b=setup_cmd._BLOCK_BEGIN, e=setup_cmd._BLOCK_END)
+    p.write_text(text)
+    res = setup_cmd.setup_codex("/x/vb")
+    assert res.docs == "failed" and "left as it is" in res.notes[-1] and p.read_text() == text
+
+
+def test_a_linked_file_stays_a_link_and_a_failed_write_changes_nothing(tmp_path, monkeypatch):
+    real, link = tmp_path / "dotfiles" / "agents.md", tmp_path / "AGENTS.md"
+    real.parent.mkdir()
+    real.write_text("mine\n" + _block("v1"))
+    link.symlink_to(real)
+    assert setup_cmd.ensure_md_block(link, _block("v2")) == "updated"
+    assert link.is_symlink() and "v2" in real.read_text()
+
+    def full(*_):
+        raise OSError("disk full")
+    monkeypatch.setattr(setup_cmd.os, "replace", full)
+    with pytest.raises(OSError):
+        setup_cmd.ensure_md_block(link, _block("v3"))
+    assert "v2" in real.read_text() and [f.name for f in real.parent.iterdir()] == ["agents.md"]
+
+
 def test_ensure_md_block_dry_run_never_writes(tmp_path):
     p = tmp_path / "AGENTS.md"
     # Create case

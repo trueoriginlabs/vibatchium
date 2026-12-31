@@ -11,9 +11,12 @@ cloning per agent.
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -495,30 +498,61 @@ def resolve_vibatchium_binary() -> str:
     return "vb"
 
 
+class MarkersError(ValueError):
+    """The user's file has the markers of vb's block, but not one pair of them."""
+
+
+def _marked_span(existing: bytes, path: Path) -> tuple[int, int] | None:
+    """Where vb's block is, its markers included."""
+    begin, end = _BLOCK_BEGIN.encode(), _BLOCK_END.encode()
+    counts = existing.count(begin), existing.count(end)
+    if counts == (0, 0):
+        return None
+    start, stop = existing.find(begin), existing.find(end)
+    if counts != (1, 1) or stop < start:
+        raise MarkersError(f"{path} was left as it is: it should have one `{_BLOCK_BEGIN}` and after it one "
+                           f"`{_BLOCK_END}`, with vb's text between them, but they are there {counts[0]} and {counts[1]} "
+                           f"times{' and in the wrong order' if counts == (1, 1) else ''}. Remove them and what vb wrote "
+                           f"there, then run `vb setup` again")
+    return start, stop + len(end)
+
+
+def _replace_file(path: Path, content: bytes) -> None:
+    """In one go: whoever reads it, and a crash, find the old text or the new one. A link stays a link."""
+    path = Path(os.path.realpath(path))
+    fd, new = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(content)
+            os.fchmod(f.fileno(), stat.S_IMODE(path.stat().st_mode))
+        os.replace(new, path)
+    except BaseException:
+        os.unlink(new)
+        raise
+
+
 def ensure_md_block(path: Path, block: str, dry_run: bool = False) -> str:
     """Write `block` (already wrapped in markers) into `path`. Idempotent:
-    if a block with the same markers exists, replace it. Otherwise append.
+    if there is one with these markers, exactly that is replaced. Otherwise append.
+    Every other byte of the file stays.
 
     Returns: "created" | "updated" | "unchanged" (or "would-X" in dry-run).
+    Raises MarkersError if it isn't clear what is vb's.
     """
     def _label(action: str) -> str:
         return f"would-{action}" if dry_run else action
     if path.exists():
-        existing = path.read_text()
-        if _BLOCK_BEGIN in existing and _BLOCK_END in existing:
-            # Replace existing block
-            before, _, rest = existing.partition(_BLOCK_BEGIN)
-            _, _, after = rest.partition(_BLOCK_END)
-            new = before.rstrip() + ("\n\n" if before.strip() else "") + block + after.lstrip()
-            if new == existing:
-                return "unchanged"
-            if not dry_run:
-                path.write_text(new)
-            return _label("updated")
-        # Append (preserve existing content)
-        new = existing.rstrip() + "\n\n" + block
+        existing = path.read_bytes()
+        span = _marked_span(existing, path)
+        if span:
+            new = existing[:span[0]] + block.strip("\n").encode() + existing[span[1]:]
+        else:
+            gap = "" if not existing or existing.endswith(b"\n\n") else "\n" if existing.endswith(b"\n") else "\n\n"
+            new = existing + (gap + block).encode()
+        if new == existing:
+            return "unchanged"
         if not dry_run:
-            path.write_text(new)
+            _replace_file(path, new)
         return _label("updated")
     # Create fresh
     if not dry_run:
@@ -645,7 +679,7 @@ def setup_codex(binary: str, dry_run: bool = False,
         try:
             res.docs = ensure_md_block(Path.home() / ".codex" / "AGENTS.md",
                                        _doc_block(binary), dry_run=dry_run)
-        except OSError as e:
+        except (OSError, MarkersError) as e:
             res.docs = "failed"
             res.notes.append(f"AGENTS.md write failed: {e}")
     # Codex's auto-discovery surface is AGENTS.md (the doc block above); it has
@@ -664,7 +698,7 @@ def setup_claude(binary: str, dry_run: bool = False,
         try:
             res.docs = ensure_md_block(Path.home() / ".claude" / "CLAUDE.md",
                                        _doc_block(binary), dry_run=dry_run)
-        except OSError as e:
+        except (OSError, MarkersError) as e:
             res.docs = "failed"
             res.notes.append(f"CLAUDE.md write failed: {e}")
         # The auto-discoverable skill — what makes Claude reach for vb unprompted.

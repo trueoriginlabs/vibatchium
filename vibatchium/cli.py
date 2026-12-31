@@ -41,6 +41,32 @@ def _emit(result, json_mode: bool, fallback_key: str | None = None):
     click.echo(result)
 
 
+# All but the tab and the line break.
+_CONTROL_CODES = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+class _Terminal:
+    """Standard output that is a terminal. A page chooses its text, title and addresses, and a terminal
+    obeys the control codes in them: they can move the cursor, hide text or set the clipboard. Whatever
+    vb prints there goes through here. A pipe or a file gets the text as it is."""
+
+    def __init__(self, stream) -> None:
+        self._stream = stream
+
+    def write(self, text: str) -> int:
+        self._stream.write(_CONTROL_CODES.sub(" ", text.replace("\r\n", "\n")))
+        return len(text)
+
+    def writelines(self, lines) -> None:
+        for line in lines:
+            self.write(line)
+
+    def __getattr__(self, name: str):
+        if name == "buffer":        # what is written there would go past `write`
+            raise AttributeError(name)
+        return getattr(self._stream, name)
+
+
 def _no_line_of_its_own(error: str) -> str:
     """An error can quote the page, for one what `eval` throws: no control codes, and what looks
     like a line of vb begins with spaces."""
@@ -392,6 +418,8 @@ def cli(ctx: click.Context, json_mode: bool, session_name: str | None,
     """
     import os as _os
     ctx.ensure_object(dict)
+    if _tty(sys.stdout) and not isinstance(sys.stdout, _Terminal):
+        sys.stdout = _Terminal(sys.stdout)
     ctx.obj["json"] = json_mode
     # Export the chosen session via env so client.call() picks it up without
     # every subcommand needing to thread `session=` explicitly. Done before
