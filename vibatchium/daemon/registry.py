@@ -1561,17 +1561,21 @@ class SessionRegistry:
         entry = self._entries.pop(name, None)
         if entry is None:
             if (note := self._starting.get(name)) is None:
-                # One that was started ahead, if there is one. If it stands still, others needn't wait for its end.
-                async with self.mutate_lock.given_back() if self.mutate_lock.mine() else contextlib.nullcontext():
-                    return await self.cancel_prewarm(name)
+                async with self._others_go_on():
+                    return await self.cancel_prewarm(name)      # one that was started ahead, if there is one
             log.info("session %s closed while its browser is starting", name)
             note.close()        # whoever starts it sees to the rest
             return True
         if (note := self._relaunches.get(name)) is not None:
             note.close()
             self._starting[name] = note
-        await self._shut(name, entry)
+        async with self._others_go_on():
+            await self._shut(name, entry)
         return True
+
+    def _others_go_on(self):
+        """A browser that stands still takes some seconds to end. Nobody else needs to wait for that."""
+        return self.mutate_lock.given_back() if self.mutate_lock.mine() else contextlib.nullcontext()
 
     @staticmethod
     async def _answers(sess: BrowserSession) -> bool:

@@ -465,6 +465,31 @@ def test_the_lock_is_free_while_close_ends_a_wedged_browser(wedged):
     assert len(_browsers(wedged, "acct")) == ("started" in again)
 
 
+def test_the_lock_is_free_while_close_ends_the_wedged_browser_of_a_session(rig):
+    rig("start", "acct", headless=True)
+    pids = _browsers(rig, "acct")
+    for pid in pids:
+        os.kill(pid, signal.SIGSTOP)
+    close = rig.later("session_close", name="acct")
+    time.sleep(0.3)
+    _, listed = rig.later("session_list").result(40)
+    out, took = rig.later("start", "new", headless=True).result(40)
+    assert listed < 1 and out["started"] and took < 5 and not close.done(), (listed, out, took)
+    # The same session waits for the end of its own browser: two of them never have the profile.
+    again = rig.later("start", "acct", headless=True)
+    assert close.result(40)[0]["closed"] is True and not set(pids) & set(_browsers(rig, "acct"))
+    assert again.result(40)[0]["started"] and len(_browsers(rig, "acct")) == 1
+
+
+def test_a_start_beside_a_close_still_waits_for_it(rig):
+    """They used to come one after the other."""
+    rig("start", "acct", headless=True)
+    close = rig.later("session_close", name="acct")
+    time.sleep(0.01)
+    again, _ = rig.later("start", "acct", headless=True).result(60)
+    assert close.result(40)[0]["closed"] is True and "started" in again, again
+
+
 def test_the_daemon_ends_beside_a_wedged_browser(wedged):
     wedged("shutdown")
     wedged.daemon._proc.wait(40)
