@@ -25,8 +25,6 @@ from pathlib import Path
 
 import vibatchium
 
-from .daemon.paths import STATE_DIR, secure_write
-
 # ─── shared content ─────────────────────────────────────────────────────
 
 # The person often sees only the agent's answer, so the agent names the tool. This
@@ -542,6 +540,7 @@ def ensure_md_block(path: Path, block: str, dry_run: bool = False, keep: Path | 
         if not dry_run:
             _writable(path)
             if span and keep:
+                from .daemon.paths import secure_write
                 secure_write(keep, existing[span[0]:span[1]] + b"\n")
             _replace_file(path, new)
         return _label("updated")
@@ -562,6 +561,7 @@ _GOES_RE = re.compile(r"\b(?:vb|vibatchium) (?:--session \S+ )?(?:research|act|o
 
 def _write_docs(res: SetupResult, path: Path, binary: str, dry_run: bool) -> None:
     """vb's block in the agent's own instructions, and a word on the rest of that file, which is the user's."""
+    from .daemon.paths import STATE_DIR     # not above: it takes patchright, and the checks run without
     keep = STATE_DIR / "setup-replaced" / f"{res.agent}-{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09}.md"
     known = len(res.notes)
     try:

@@ -55,6 +55,13 @@ def test_sync_script_check_passes():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_the_skill_text_needs_no_browser_library():
+    """scripts/check.py runs on GitHub without the packages that vb depends on."""
+    code = "import sys; sys.modules.update(patchright=None, playwright=None, mcp=None); import vibatchium.setup_cmd"
+    r = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
 # ─── the two renderings ──────────────────────────────────────────────────
 
 def test_portable_skill_is_machine_independent():

@@ -169,7 +169,7 @@ def test_the_tool_list_says_what_goes(monkeypatch):
 
 @pytest.fixture
 def docs(monkeypatch, tmp_path):
-    monkeypatch.setattr(setup_cmd, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr("vibatchium.daemon.paths.STATE_DIR", tmp_path / "state")
     path = tmp_path / "CLAUDE.md"
 
     def write(text, dry_run=False):
