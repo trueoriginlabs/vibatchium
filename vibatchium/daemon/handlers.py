@@ -601,15 +601,15 @@ def _of_command(exc: Exception, until: _Until, ms: int) -> Exception:
     return until.of_all(type(exc)(said), ms) if isinstance(exc, PlaywrightTimeoutError) else type(exc)(said)
 
 
-async def _reached(page, loc, left: int, until: _Until, *, beside: bool = True) -> int:
+async def _reached(page, loc, left: int, until: _Until, *, beside: bool = True) -> tuple[int, dict]:
     """If the target is in an iframe of another site: wait until the mouse reaches it (reach.py).
-    Returns the time that is left."""
+    Returns the time that is left, and what the click needs."""
     end = time.monotonic() + left / 1000
     try:
-        await _reach.reach(page, loc, until.what, left, across=until.across, limit_ms=until.limit_ms, beside=beside)
+        sure = await _reach.reach(page, loc, until.what, left, across=until.across, limit_ms=until.limit_ms, beside=beside)
     except PlaywrightTimeoutError as exc:
         raise _of_command(exc, until, left) from exc
-    return max(200, int((end - time.monotonic()) * 1000))
+    return max(200, int((end - time.monotonic()) * 1000)), {"force": True} if sure else {}
 
 
 async def _hear_refused(loc, *, by_key: bool):
@@ -3485,13 +3485,13 @@ def register_all(daemon) -> None:
                 if pos is not None:
                     set_cursor(entry, pos, entry.session.page)
                 more["delay"] = sample_dwell_ms()
-            left = await _reached(page, loc, left, until, beside=not humanize)     # else it was there just now
+            left, how = await _reached(page, loc, left, until, beside=not humanize)    # else it was there just now
             heard = await _hear_refused(loc, by_key=False) if refuses else None
             try:
                 _caller.stop_if_gone("click")
                 # Only now: the page may ask something of its own before, and a banner too.
                 s.noticed.accept_from = page if args.get("accept_dialog") else None
-                out = await _act_once(lambda ms: loc.click(timeout=ms, **more), left, until)
+                out = await _act_once(lambda ms: loc.click(timeout=ms, **more, **how), left, until)
             finally:
                 s.noticed.accept_from = None
                 refused = await _heard_refused(heard)
@@ -3528,8 +3528,8 @@ def register_all(daemon) -> None:
         loc = await _resolve_action_target(d, args)
         until = _Until("dblclick", args)
         left, _ = await _until_ready(loc, until)
-        left = await _reached(_need_session(d).page, loc, left, until)
-        return {"dblclicked": args["target"], **await _act_once(lambda ms: loc.dblclick(timeout=ms), left, until)}
+        left, how = await _reached(_need_session(d).page, loc, left, until)
+        return {"dblclicked": args["target"], **await _act_once(lambda ms: loc.dblclick(timeout=ms, **how), left, until)}
 
     @daemon.handler("fill")
     async def _fill(d, args):
@@ -3637,11 +3637,11 @@ def register_all(daemon) -> None:
     async def _set_checked(d, args, what, state):
         loc = _resolve_target(d, args["target"])
         until = _Until(what, args)
-        left, _ = await _until_ready(loc, until, checked=state)
+        (left, _), how = await _until_ready(loc, until, checked=state), {}
         if until.across and await bounded(loc.is_checked(), what, left / 1000) != state:
-            left = await _reached(_need_session(d).page, loc, left, until)
+            left, how = await _reached(_need_session(d).page, loc, left, until)
         act = loc.check if state else loc.uncheck
-        if await _act_once(lambda ms: act(timeout=ms), left, until):
+        if await _act_once(lambda ms: act(timeout=ms, **how), left, until):
             raise until.may_have_acted()    # clicked, but the page didn't say what the box is now
 
     @daemon.handler("select")
@@ -3668,8 +3668,8 @@ def register_all(daemon) -> None:
             page = _need_session(d).page
             button = await loc.element_handle(timeout=until.at_least_ms())
             frame = await _frame_of(page, button)
-            await _reach.reach(page, loc, "select", until.at_least_ms(), limit_ms=until.limit_ms)
-            await loc.click(timeout=until.at_least_ms())
+            sure = await _reach.reach(page, loc, "select", until.at_least_ms(), limit_ms=until.limit_ms)
+            await loc.click(timeout=until.at_least_ms(), force=sure)
             try:
                 option, text = await _custom_option(frame, str(wanted), until)
             except Exception:

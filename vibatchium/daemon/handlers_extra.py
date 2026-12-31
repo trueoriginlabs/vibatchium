@@ -1801,8 +1801,7 @@ def register_extra(daemon) -> None:
         for cand in candidates[:max_clicks]:
             try:
                 loc = elements.resolve(s.page, snap, cand["ref"])
-                await reach(s.page, loc, "click", 5_000)
-                await loc.click(timeout=5_000)
+                await loc.click(force=await reach(s.page, loc, "click", 5_000), timeout=5_000)
                 clicked.append(cand)
             except Exception as exc:  # noqa: BLE001
                 cand["error"] = f"{type(exc).__name__}: {exc}"

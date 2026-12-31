@@ -169,6 +169,7 @@ _AROUND = {
     "clipped": "<div style='width:120px;height:80px;overflow:hidden;position:relative'><div style='position:absolute;left:-20px;top:-20px'>{}</div></div>",
     "covered": "{}<div style='position:absolute;left:0;top:0;width:310px;height:30px;background:#eee'></div>"
                "<div style='position:absolute;left:0;top:100px;width:310px;height:120px;background:#eee'></div>",
+    "over": "{}<div style='position:absolute;left:0;top:0;width:310px;height:210px;background:#eee'></div>",
     "outside": "<div style='position:absolute;left:-25px;top:-25px'>{}</div>", "below": "<div style='height:3000px'></div>{}"}
 
 
@@ -177,7 +178,7 @@ def shapes():
     def outer(ask):
         name = ask.path.partition("?")[2]
         there = f"http://{ask.headers['Host']}".replace("127.0.0.1", "localhost")
-        inside = {"nested": "/between", "full": "/full", "menu": "/menu", "more": "/more"}.get(name, "/in")
+        inside = {"nested": "/between", "full": "/full", "menu": "/menu", "more": "/more", "off": "/off", "over": "/full"}.get(name, "/in")
         ask.answer("<body style='margin:0'>" + _AROUND.get(name, "{}").format(
             f"<iframe name=one src='{there}{inside}' style='border:0;width:300px;height:200px'></iframe>"))
     site = Site({
@@ -185,7 +186,9 @@ def shapes():
         "/between": lambda ask: ask.answer(
             f"<body style='margin:0'><iframe name=two src='http://127.0.0.1:{ask.headers['Host'].split(':')[1]}/in' "
             "style='border:0;width:250px;height:150px'></iframe>"),
-        "/full": _RESTLESS.replace("<button id=buy class=r", "<button id=buy style='position:fixed;inset:0;width:100%'"),
+        "/full": _NOTES + _RESTLESS.replace("<button id=buy", "<button id=buy style='position:fixed;inset:0;width:100%'"),
+        "/off": f"""<button id=buy style='position:fixed;inset:0;width:100%' onmouseenter="this.disabled = true;
+          setTimeout(() => {{ this.disabled = false }}, 700)" onclick="{_DID}">Buy</button>""",
         "/more": _RESTLESS + f"""<input type=checkbox id=box class=r onchange="{_DID}">
           <div id=own class=r role=combobox tabindex=0 style='width:90px' onclick="list.hidden = false">Choose</div>
           <div id=list role=listbox hidden><div role=option onclick="own.textContent = 'Red'; {_DID}">Red</div></div>
@@ -235,6 +238,23 @@ def test_the_other_verbs_on_a_restless_target(shapes, verb, args):
     said = vb(verb, **args)
     _until(lambda: site.posts)
     assert site.posts == (2 if verb == "dblclick" else 1), said
+
+
+def test_a_button_that_the_mouse_disables_for_a_while(shapes):
+    show, site = shapes
+    vb = show("off")
+    vb("click", target="#buy", timeout_ms=5000)
+    _until(lambda: site.posts)
+    time.sleep(0.1)
+    assert site.posts == 1
+
+
+def test_a_button_that_fills_an_iframe_under_something_else(shapes):
+    show, site = shapes
+    vb = show("over")
+    assert "is covering" in vb.error("click", target="#buy", timeout_ms=1500)
+    time.sleep(0.2)
+    assert not site.posts
 
 
 def test_a_menu_that_is_open_stays_open(shapes):
