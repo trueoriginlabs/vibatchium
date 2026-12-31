@@ -89,3 +89,9 @@ def test_no_page_has_a_tag_in_its_address(view, path):
         time.sleep(0.5)
     urls = json.dumps(vb("pages", _session="c"))
     assert "<i>" not in urls and "data:" not in urls, urls
+
+
+@pytest.mark.parametrize("url", ["file://localhost/etc/passwd", "file://localhost/nothing-there", "ftp://localhost/x"])
+def test_verify_url_asks_only_the_web(view, url):
+    vb = view[0]
+    assert "http:// or https://" in vb.error("verify_url", url=url, check_http=True)

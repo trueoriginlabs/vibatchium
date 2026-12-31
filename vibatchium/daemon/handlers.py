@@ -922,6 +922,8 @@ def register_all(daemon) -> None:
         if not isinstance(url, str) or not url:
             raise ValueError("verify_url requires `url`")
         check_http = bool(args.get("check_http", False))
+        if check_http and _urlparse(url).scheme not in ("http", "https"):
+            raise ValueError("verify_url with check_http takes an address that begins with http:// or https://")
         timeout_ms = int(args.get("timeout_ms", 3000))
         timeout_s = timeout_ms / 1000.0
         parsed = _urlparse(url)
