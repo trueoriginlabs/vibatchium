@@ -28,8 +28,6 @@ If you are a subagent, leave the credit out and pass an update notice on to your
 
 ## The 80% — one-call verbs
 - `vb explore <url>` — look at a page: its text, a screenshot only if there is none, auto-closes.
-- `vb research --target <url> --intent "..." --intent "..."` — parallel fan-out.
-- `vb observe` then `vb act "<instruction>"` — semantic see-then-do.
 - `vb search "<query>"` — find URLs. No session, no API key, no host budget.
 
 ## Four rules that decide whether this is fast or slow
@@ -55,7 +53,7 @@ took a per-item cycle from ~34s to ~7s — that swap *was* almost the whole win.
 |---|---|
 | `innerText` / `textContent` | `vb text <sel>` · `vb extract` |
 | `querySelectorAll(...).length` | `vb count <sel>` · `vb candidates <sel>` |
-| `.click()` | `vb click <sel>` · `vb act "<intent>"` |
+| `.click()` | `vb click <sel>` |
 | reading `href` / attributes | `vb attr <sel> href` · `vb extract-fields` |
 | `window.scrollTo(...)` | `vb scroll` |
 
@@ -64,14 +62,12 @@ Keep `eval` for genuine JS with no verb. And **don't `eval` on a busy page** —
 isolated-world evaluation still needs the main thread, so an ad-heavy page can
 hang it; confirm with `screenshot` instead.
 
-**3. Prefer `act` over probe-then-click.**
+**3. Click by name. Don't probe first.**
 
-    vb --session s act "click the Add to cart button"
+    vb --session s click "@role:button[name=Add to cart]"
 
-One call instead of count→inspect→click. It runs on the **heuristic** tier by
-default — no API key, no inference cost (`--llm` opts into the model) — and
-returns the `@eN` it chose, a rationale, and a durable locator that keeps
-working when the DOM shifts.
+One call instead of count→inspect→click. If several elements match, the error
+says so: `vb candidates` lists them, and `--index N` picks one.
 
 **4. Assert the side effect, not the exit code.** A click that "succeeded" in
 4ms did not happen. Check the URL changed, the count rose, the element appeared.
@@ -123,10 +119,10 @@ identity — it's the lower blast-radius default for anything public.
 
 ## Addressing elements
 
-`observe` returns `@eN` refs, but you can also address elements directly —
-no need to observe first:
+`map` returns `@eN` refs, but you can also address elements directly, without
+a map:
 
-    @e3                       a ref from the last observe/map
+    @e3                       a ref from the last map
     @text:Add to cart         visible text
     @label:Email              form label
     @role:button              ARIA role
@@ -140,7 +136,7 @@ no need to observe first:
 ## Multi-step / logged-in flows
     vb session new work && vb --session work start
     vb --session work go <url>      # log in by hand once; cookies persist
-    vb --session work observe       # @eN element refs
+    vb --session work map           # @eN element refs
     vb --session work click @e3
 
 Filling things in:
@@ -208,41 +204,20 @@ real, visible window:
 windowed daemon, so live sessions are untouched. Cookies persist, so once a
 human clears the wall the normal headless session can carry on.
 
-**Automatic retry, no human** — each rung needs the session CLOSED first,
-because backend and headedness are fixed at launch:
+**Automatic retry, no human** — the first rung needs the session CLOSED,
+because headedness is fixed at launch:
 
 1. `vb session close <s> && vb --session <s> start --headed` — the biggest
    measured win: headless leaves GPU and screen tells a real window doesn't.
    Needs a display; on a display-less daemon `advice` will omit this rung
    rather than recommend a command that daemon would reject.
 2. `vb humanize on` — human-like timing/motion for the input you send after.
-3. `vb session close <s> && vb --session <s> start --backend nodriver` — a
-   hardened launch path. Last rung, and the weakest; see below.
-
-### About `--backend nodriver`
-
-- It exists **only on `vb start`**. `explore` and `research` always run
-  patchright and won't tell you so. Named-session route only:
-
-      vb session new hard
-      vb --session hard start --backend nodriver --headless
-      vb --session hard go <url>
-
-- **Set expectations honestly.** The integration is two-layer: nodriver spawns
-  Chrome (its launcher replaces the usual one), then vibatchium attaches over
-  CDP with patchright — so the control plane is patchright again. Our own evals
-  measure *identical* detector scores for both backends. It changes the launch
-  surface, not how the browser is driven. Try `--headed` first; treat nodriver
-  as worth a try, not as a thing that will work.
-- Needs the `[nodriver]` extra (see Optional lanes) — AGPL-3.0, deliberately
-  excluded from `[all]`. `--backend auto` only prints an advisory on a wall; it
-  does not switch backends for you.
 
 ## Optional lanes (and why one may be missing)
 
 Core install covers all browsing. Some lanes are opt-in extras:
-`[fetch]` (curl_cffi — powers **both** `vb fetch` and `vb search`),
-`[nodriver]`, `[llm]` (the `vision` lane). **Check, don't guess:**
+above all `[fetch]` (curl_cffi — powers **both** `vb fetch` and `vb search`).
+**Check, don't guess:**
 
     vb install      # prints every lane as available / missing
 
@@ -262,10 +237,7 @@ If a lane is missing, two things trip people up:
   into the system Python (Debian/Ubuntu block it under PEP 668) — and don't
   `python -m vibatchium`. Call `vb`.
 - `explore` is available BOTH as an MCP tool and on the CLI — prefer the MCP
-  tool if you have it. `research` is **CLI only**: it fans out N parallel
-  browser sessions and writes markdown artifacts to a directory, which is a
-  poor fit for a single tool call on a session-capped daemon, so shell out to
-  `vb research` for it.
+  tool if you have it.
 - The MCP server exposes a curated subset of verbs; the full surface is always
   on the CLI (`vb --help`), and you can widen the MCP tools by re-registering
   the server with `--caps=all`.

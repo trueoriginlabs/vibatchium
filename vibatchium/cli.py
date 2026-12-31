@@ -17,10 +17,25 @@ from urllib.parse import urlsplit
 import click
 
 from . import __version__, updates
-from .gone import GONE, USE_SECRET
-from .client import call, daemon_is_running, DaemonError, DaemonNotRunning
+from .gone import GOING, GONE, USE_SECRET
+from .client import call as _ask, daemon_is_running, DaemonError, DaemonNotRunning
 from .daemon.paths import PROFILES_DIR
 from .proxy import cut_login
+
+
+def call(cmd: str, args: dict | None = None, **options):
+    """A command to the daemon. The notice that a later version removes it goes to stderr, so whatever
+    reads the output finds what it always found."""
+    result = _ask(cmd, args, **options)
+    if isinstance(result, dict) and (notice := result.pop("going_away", None)):
+        # The threads of `research` have no context: it says it once itself.
+        if click.get_current_context(silent=True):
+            _say_it_goes(notice)
+    return result
+
+
+def _say_it_goes(notice: str) -> None:
+    click.echo(f"vb: {notice}", err=True)
 
 
 def _emit(result, json_mode: bool, fallback_key: str | None = None):
@@ -467,8 +482,8 @@ def _cli_resolve_headless(explicit, *, isatty: bool) -> bool:
 @click.option("--backend", default="patchright",
               type=click.Choice(["patchright", "nodriver", "auto"]),
               help="Stealth backend. patchright (default) = current Patchright stack. "
-                   "nodriver = hardened launch via nodriver lib (needs vibatchium[nodriver]); "
-                   "better on Cloudflare Turnstile interactive challenges per 2026 benchmark. "
+                   "nodriver = launch via the nodriver library (needs vibatchium[nodriver]); "
+                   "to be removed in 0.28.0. "
                    "auto = start with patchright, advisory on first wall.")
 @click.option("--ephemeral", is_flag=True,
               help="Delete this session's profile dir when it closes. For one-shot "
@@ -1708,10 +1723,10 @@ def _refresh_agent_integration() -> None:
     for r in changed:
         click.echo(f"refreshed {r['agent']} integration "
                    f"(docs={r['docs']}, skill={r.get('skill')})", err=True)
-    # Cap drift is the one thing the refresh cannot fix on its own.
+    # What the refresh can't fix on its own, or did to a file of the user.
     for r in res["results"]:
         for note in r["notes"]:
-            if "--caps" in note:
+            if not note.startswith("Cursor:"):
                 click.echo(f"[!] {r['agent']}: {note}", err=True)
     if changed:
         click.echo("restart any agent CLI sessions to pick this up.", err=True)
@@ -3103,6 +3118,7 @@ def dismiss_banners(ctx, prefer, dry_run, max_clicks):
 @click.pass_context
 def observe_clear_cache(ctx):
     """Delete the on-disk observe→act plan cache."""
+    _say_it_goes(GOING["observe"])
     from .daemon.paths import CACHE_DIR
     cache = CACHE_DIR / "observe-cache.json"
     if cache.exists():
@@ -4532,6 +4548,7 @@ def research(ctx, target, intents, threads, output_dir, headless, safety,
         output_dir = f"./vibatchium-research-{stamp}"
     out = _P(output_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    _say_it_goes(GOING["research"])
     click.echo(f"output → {out}", err=True)
 
     # Pre-check target URL (one call shared across threads; if it's dead,

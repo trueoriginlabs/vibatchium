@@ -12,13 +12,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .daemon.paths import STATE_DIR, secure_write
 
 # ─── shared content ─────────────────────────────────────────────────────
 
@@ -43,10 +47,6 @@ mentions browse / scrape / research / login on a website, shell out:
 
 ```bash
 vb explore <url>        # one-call: text-first, auto-closes (screenshot only as a fallback)
-vb research \\
-  --target <url> \\
-  --intent "..." --intent "..."
-                              # parallel fan-out, writes per-intent markdown
 vb verify_url --url <url>
                               # ~50ms DNS pre-check (skip dead URLs)
 ```
@@ -121,8 +121,6 @@ free slot.
 
 ## The 80% — one-call verbs
 - `vb explore <url>` — look at a page: its text, a screenshot only if there is none, auto-closes.
-- `vb research --target <url> --intent "..." --intent "..."` — parallel fan-out.
-- `vb observe` then `vb act "<instruction>"` — semantic see-then-do.
 - `vb search "<query>"` — find URLs. No session, no API key, no host budget.
 
 ## Four rules that decide whether this is fast or slow
@@ -148,7 +146,7 @@ took a per-item cycle from ~34s to ~7s — that swap *was* almost the whole win.
 |---|---|
 | `innerText` / `textContent` | `vb text <sel>` · `vb extract` |
 | `querySelectorAll(...).length` | `vb count <sel>` · `vb candidates <sel>` |
-| `.click()` | `vb click <sel>` · `vb act "<intent>"` |
+| `.click()` | `vb click <sel>` |
 | reading `href` / attributes | `vb attr <sel> href` · `vb extract-fields` |
 | `window.scrollTo(...)` | `vb scroll` |
 
@@ -157,14 +155,12 @@ Keep `eval` for genuine JS with no verb. And **don't `eval` on a busy page** —
 isolated-world evaluation still needs the main thread, so an ad-heavy page can
 hang it; confirm with `screenshot` instead.
 
-**3. Prefer `act` over probe-then-click.**
+**3. Click by name. Don't probe first.**
 
-    vb --session s act "click the Add to cart button"
+    vb --session s click "@role:button[name=Add to cart]"
 
-One call instead of count→inspect→click. It runs on the **heuristic** tier by
-default — no API key, no inference cost (`--llm` opts into the model) — and
-returns the `@eN` it chose, a rationale, and a durable locator that keeps
-working when the DOM shifts.
+One call instead of count→inspect→click. If several elements match, the error
+says so: `vb candidates` lists them, and `--index N` picks one.
 
 **4. Assert the side effect, not the exit code.** A click that "succeeded" in
 4ms did not happen. Check the URL changed, the count rose, the element appeared.
@@ -216,10 +212,10 @@ identity — it's the lower blast-radius default for anything public.
 
 ## Addressing elements
 
-`observe` returns `@eN` refs, but you can also address elements directly —
-no need to observe first:
+`map` returns `@eN` refs, but you can also address elements directly, without
+a map:
 
-    @e3                       a ref from the last observe/map
+    @e3                       a ref from the last map
     @text:Add to cart         visible text
     @label:Email              form label
     @role:button              ARIA role
@@ -233,7 +229,7 @@ no need to observe first:
 ## Multi-step / logged-in flows
     vb session new work && vb --session work start
     vb --session work go <url>      # log in by hand once; cookies persist
-    vb --session work observe       # @eN element refs
+    vb --session work map           # @eN element refs
     vb --session work click @e3
 
 Filling things in:
@@ -301,41 +297,20 @@ real, visible window:
 windowed daemon, so live sessions are untouched. Cookies persist, so once a
 human clears the wall the normal headless session can carry on.
 
-**Automatic retry, no human** — each rung needs the session CLOSED first,
-because backend and headedness are fixed at launch:
+**Automatic retry, no human** — the first rung needs the session CLOSED,
+because headedness is fixed at launch:
 
 1. `vb session close <s> && vb --session <s> start --headed` — the biggest
    measured win: headless leaves GPU and screen tells a real window doesn't.
    Needs a display; on a display-less daemon `advice` will omit this rung
    rather than recommend a command that daemon would reject.
 2. `vb humanize on` — human-like timing/motion for the input you send after.
-3. `vb session close <s> && vb --session <s> start --backend nodriver` — a
-   hardened launch path. Last rung, and the weakest; see below.
-
-### About `--backend nodriver`
-
-- It exists **only on `vb start`**. `explore` and `research` always run
-  patchright and won't tell you so. Named-session route only:
-
-      vb session new hard
-      vb --session hard start --backend nodriver --headless
-      vb --session hard go <url>
-
-- **Set expectations honestly.** The integration is two-layer: nodriver spawns
-  Chrome (its launcher replaces the usual one), then vibatchium attaches over
-  CDP with patchright — so the control plane is patchright again. Our own evals
-  measure *identical* detector scores for both backends. It changes the launch
-  surface, not how the browser is driven. Try `--headed` first; treat nodriver
-  as worth a try, not as a thing that will work.
-- Needs the `[nodriver]` extra (see Optional lanes) — AGPL-3.0, deliberately
-  excluded from `[all]`. `--backend auto` only prints an advisory on a wall; it
-  does not switch backends for you.
 
 ## Optional lanes (and why one may be missing)
 
 Core install covers all browsing. Some lanes are opt-in extras:
-`[fetch]` (curl_cffi — powers **both** `vb fetch` and `vb search`),
-`[nodriver]`, `[llm]` (the `vision` lane). **Check, don't guess:**
+above all `[fetch]` (curl_cffi — powers **both** `vb fetch` and `vb search`).
+**Check, don't guess:**
 
     vb install      # prints every lane as available / missing
 
@@ -353,10 +328,7 @@ If a lane is missing, two things trip people up:
 ## Notes
 - {install_note}
 - `explore` is available BOTH as an MCP tool and on the CLI — prefer the MCP
-  tool if you have it. `research` is **CLI only**: it fans out N parallel
-  browser sessions and writes markdown artifacts to a directory, which is a
-  poor fit for a single tool call on a session-capped daemon, so shell out to
-  `vb research` for it.
+  tool if you have it.
 - The MCP server exposes a curated subset of verbs; the full surface is always
   on the CLI (`vb --help`), and you can widen the MCP tools by re-registering
   the server with `--caps=all`.
@@ -531,10 +503,11 @@ def _replace_file(path: Path, content: bytes) -> None:
         raise
 
 
-def ensure_md_block(path: Path, block: str, dry_run: bool = False) -> str:
+def ensure_md_block(path: Path, block: str, dry_run: bool = False, keep: Path | None = None) -> str:
     """Write `block` (already wrapped in markers) into `path`. Idempotent:
     if there is one with these markers, exactly that is replaced. Otherwise append.
-    Every other byte of the file stays.
+    Every other byte of the file stays. The block it replaces is written to `keep` first:
+    the user may have added text between the markers.
 
     Returns: "created" | "updated" | "unchanged" (or "would-X" in dry-run).
     Raises MarkersError if it isn't clear what is vb's.
@@ -552,6 +525,8 @@ def ensure_md_block(path: Path, block: str, dry_run: bool = False) -> str:
         if new == existing:
             return "unchanged"
         if not dry_run:
+            if span and keep:
+                secure_write(keep, existing[span[0]:span[1]] + b"\n")
             _replace_file(path, new)
         return _label("updated")
     # Create fresh
@@ -559,6 +534,33 @@ def ensure_md_block(path: Path, block: str, dry_run: bool = False) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(block)
     return _label("created")
+
+
+# Here and not from gone.py: `vb update` loads this file into the process of the old version, whose
+# gone.py doesn't know the name.
+_GOING_IN = "0.28.0"
+# What a block from before the markers, or the user's own text, may still tell an agent to use.
+_GOES_RE = re.compile(r"\b(?:vb|vibatchium) (?:--session \S+ )?(?:research|act|observe|vision-\w+|handle|skill|profile)\b"
+                      r"|--backend nodriver")
+
+
+def _write_docs(res: SetupResult, path: Path, binary: str, dry_run: bool) -> None:
+    """vb's block in the agent's own instructions, and a word on the rest of that file, which is the user's."""
+    keep = STATE_DIR / "setup-replaced" / f"{res.agent}-{time.strftime('%Y%m%d-%H%M%S')}.md"
+    try:
+        res.docs = ensure_md_block(path, _doc_block(binary), dry_run=dry_run, keep=keep)
+        if keep.exists():
+            res.notes.append(f"vb's block in {path} was replaced. If you had added text of your own between its "
+                             f"markers, it is in {keep}: put it back outside of them")
+        text = path.read_bytes() if path.exists() else b""
+        if span := _marked_span(text, path):
+            text = text[:span[0]] + text[span[1]:]
+        if old := sorted({m[0] for m in _GOES_RE.finditer(text.decode(errors="replace"))}):
+            res.notes.append(f"{path} still names {', '.join(f'`{o}`' for o in old)} outside of vb's block, to be "
+                             f"removed in {_GOING_IN}. That text isn't vb's to change: please edit it yourself")
+    except (OSError, MarkersError) as e:
+        res.docs = "failed"
+        res.notes.append(f"{path.name} write failed: {e}")
 
 
 def _registered_caps(cli: str, name: str) -> str | None:
@@ -676,12 +678,7 @@ def setup_codex(binary: str, dry_run: bool = False,
     _register_mcp_cli(res, "codex", binary, ["vibatchium"], caps,
                       dry_run=dry_run, force=force)
     if write_docs:
-        try:
-            res.docs = ensure_md_block(Path.home() / ".codex" / "AGENTS.md",
-                                       _doc_block(binary), dry_run=dry_run)
-        except (OSError, MarkersError) as e:
-            res.docs = "failed"
-            res.notes.append(f"AGENTS.md write failed: {e}")
+        _write_docs(res, Path.home() / ".codex" / "AGENTS.md", binary, dry_run)
     # Codex's auto-discovery surface is AGENTS.md (the doc block above); it has
     # no separate skill file, so `skill` stays "skipped" for codex.
     return res
@@ -695,12 +692,7 @@ def setup_claude(binary: str, dry_run: bool = False,
                       ["--scope", "user", "vibatchium"], caps,
                       dry_run=dry_run, force=force)
     if write_docs:
-        try:
-            res.docs = ensure_md_block(Path.home() / ".claude" / "CLAUDE.md",
-                                       _doc_block(binary), dry_run=dry_run)
-        except (OSError, MarkersError) as e:
-            res.docs = "failed"
-            res.notes.append(f"CLAUDE.md write failed: {e}")
+        _write_docs(res, Path.home() / ".claude" / "CLAUDE.md", binary, dry_run)
         # The auto-discoverable skill — what makes Claude reach for vb unprompted.
         try:
             res.skill = write_claude_skill(binary, dry_run=dry_run)

@@ -252,7 +252,6 @@ def test_run_setup_unknown_agent_reports_clearly(monkeypatch, tmp_path):
 def test_doc_block_contains_canonical_commands():
     block = setup_cmd._doc_block("/x/vb")
     assert "vb explore" in block
-    assert "vb research" in block
     assert "vb verify_url" in block
     assert "PEP 668" in block
     assert "/x/vb" in block
@@ -289,7 +288,7 @@ def test_claude_skill_frontmatter_and_triggers(tmp_path, monkeypatch):
     assert text.startswith("---\nname: vibatchium\ndescription: ")
     assert "Cloudflare" in text and "SPA" in text and "log into" in text
     # The 80%-case verbs and the "already installed" guardrail.
-    assert "vb explore" in text and "vb research" in text and "vb observe" in text
+    assert "vb explore" in text and "vb --session work map" in text
     assert "/opt/vb" in text
     assert "python -m vibatchium" in text  # the do-NOT trap
 
@@ -509,8 +508,8 @@ def test_skill_advertises_search(monkeypatch):
 def test_skill_teaches_the_wall_escalation_ladder():
     md = setup_cmd._skill_md("/x/vb")
     assert "vb show" in md, "the human-solves-it path is the first thing to try"
-    assert "--headed" in md and "--backend nodriver" in md
-    # Headedness/backend are fixed at launch, so every rung needs a close first.
+    assert "--headed" in md
+    # Headedness is fixed at launch, so that rung needs a close first.
     assert "session close" in md
 
 
@@ -544,13 +543,6 @@ def test_skill_warns_extras_belong_to_the_daemon_venv():
     assert "vb shutdown" in md, "installing without a bounce doesn't take effect"
 
 
-def test_skill_says_explore_cannot_use_nodriver():
-    """explore's ephemeral auto-start passes no backend — silently patchright.
-    Guarded here because an agent that assumes otherwise debugs the wrong thing."""
-    md = setup_cmd._skill_md("/x/vb")
-    assert "only on `vb start`" in md
-
-
 # ─── the measured anti-patterns the skill exists to prevent ─────────────
 
 def test_skill_teaches_wait_over_blind_sleep():
@@ -570,11 +562,9 @@ def test_skill_redirects_eval_to_cheaper_verbs():
     assert "busy page" in md, "eval-on-a-busy-page trap must be stated"
 
 
-def test_skill_prefers_act_and_says_no_api_key_needed():
-    """act went unused partly because agents assumed it cost inference."""
+def test_skill_says_click_by_name():
     md = setup_cmd._skill_md("/x/vb")
-    assert "act" in md and "heuristic" in md
-    assert "no API key" in md
+    assert '"@role:button[name=Add to cart]"' in md and "vb candidates" in md
 
 
 def test_skill_documents_selector_grammar():

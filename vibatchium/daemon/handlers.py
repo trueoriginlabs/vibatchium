@@ -2853,7 +2853,7 @@ def register_all(daemon) -> None:
     @daemon.handler("go")
     async def _go(d, args):
         """Navigate. Wave 5.4: detect Cloudflare/DataDome walls and surface
-        an advisory in the response so callers can switch backends.
+        an advice in the response.
 
         Wave 7.7.5 ergonomic: if no session is running for the current
         session-name, auto-spawn one (headless by default for `go`-first
@@ -2933,8 +2933,6 @@ def register_all(daemon) -> None:
             log.info("walled-page detected session=%s defender=%s url=%s "
                      "status=%s title=%r",
                      name, wall, s.page.url, status, title[:80])
-            # Hint backend swap if we're still on patchright (nodriver beats
-            # patchright on hardest Cloudflare gates per 2026 benchmark).
             entry = d.registry.get(name)
             current_backend = entry.flags.get("backend") if entry else None
             if wall in ("cloudflare", "reddit", "kasada"):
@@ -2942,12 +2940,8 @@ def register_all(daemon) -> None:
                     wall, url=s.page.url, name=name, title=title,
                     prof=entry.profile_dir.name if entry else name)
             elif current_backend in (None, "patchright"):
-                # Two escalation levers, both keep cookies (same persistent
-                # profile): (1) posture — headed drops the headless screen/
-                # GPU/scrollbar tells the UA override can't reach, often enough
-                # on its own and cheaper than a backend swap; (2) backend —
-                # nodriver beats patchright on the hardest Cloudflare gates
-                # (2026 benchmark). Suggest headed first, nodriver if it holds.
+                # Headed drops the headless screen/GPU/scrollbar tells the UA
+                # override can't reach, and keeps the cookies (same profile).
                 # Copy-paste-safe URL (walled URLs carry bare `&`/`?`), and point
                 # `vb show` at the session's REAL profile dir — a session started
                 # with a divergent `--profile` has name != profile, so hardcoding
@@ -2955,28 +2949,21 @@ def register_all(daemon) -> None:
                 # profile this session never reads.
                 url_q = shlex.quote(s.page.url)
                 prof = entry.profile_dir.name if entry else name
-                # Path (2) headed evasion needs a display; on a display-less daemon
+                # Headed evasion needs a display; on a display-less daemon
                 # the cold-launch guard would REFUSE `start --headed`, so only offer
                 # it when a display (e.g. Xvfb) is actually present — else the advice
                 # would recommend a command this same daemon rejects.
-                if os.environ.get("DISPLAY"):
-                    auto = (f"go headed `vb session close {name} && vb --session "
-                            f"{name} start --headed` (renders off-screen — evasion, "
-                            f"not viewing), or swap backend `vb --session {name} "
-                            f"start --backend nodriver`")
-                else:
-                    auto = (f"swap backend `vb --session {name} start --backend "
-                            f"nodriver` (headed evasion needs a display this daemon "
-                            f"lacks)")
                 out["advice"] = (
-                    f"page looks {wall}-walled. TWO paths: "
-                    f"(1) a HUMAN solves it (captcha/challenge) — open the "
-                    f"profile in a REAL, visible window: `vb session close "
+                    f"page looks {wall}-walled. A HUMAN can solve it (captcha/challenge): "
+                    f"open the profile in a REAL, visible window: `vb session close "
                     f"{name} && vb show {prof} --url {url_q}` (alias of "
                     f"`vb login`; a separate windowed daemon, other sessions "
-                    f"untouched; close with `vb show --close {prof}`). "
-                    f"(2) AUTOMATIC stealth retry, no human (after close): {auto}."
+                    f"untouched; close with `vb show --close {prof}`)."
                 )
+                if os.environ.get("DISPLAY"):
+                    out["advice"] += (
+                        f" Or an AUTOMATIC retry with a headed browser, no human: `vb session close {name} "
+                        f"&& vb --session {name} start --headed` (renders off-screen: evasion, not viewing).")
         # Skills: surface per-host field-notes (opt-in via VIBATCHIUM_SKILLS).
         # Best-effort — a skills-store hiccup must never break navigation.
         try:

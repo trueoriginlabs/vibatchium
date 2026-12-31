@@ -17,9 +17,8 @@ The two backends ALWAYS produce the same `BrowserSession` object, so every
 existing handler keeps working unchanged — the difference is in *how* Chrome
 was launched, not the API surface.
 
-`Backend.auto` picks `patchright` by default and surfaces an advisory in the
-response when a Cloudflare wall is detected (status 403 / "Just a moment"
-title) suggesting the user re-launch with `--backend nodriver`.
+`Backend.auto` picks `patchright` by default and never switches by itself.
+The nodriver backend is to be removed in 0.28.0 (see gone.py).
 """
 from __future__ import annotations
 
@@ -77,8 +76,7 @@ def is_walled(title: str, status: int | None) -> str | None:
     """Return a defender name if the response looks like a bot wall, else None.
 
     Used by `_go` to surface `cloudflare_walled: <defender>` in the result
-    when a navigation seems blocked. Caller can then advise switching to the
-    nodriver backend (which sometimes gets through where patchright doesn't).
+    when a navigation seems blocked.
 
     Detection is TITLE-ONLY by design (status 403/429 alone is too noisy to be
     conclusive — many legit responses use them). That makes this a best-effort
@@ -166,10 +164,10 @@ def nodriver_library():
     try:
         import nodriver
     except ImportError as exc:
+        from ..gone import GOING      # here: a daemon from before an update may load this file
         raise RuntimeError(
-            "nodriver backend requires `pip install vibatchium[nodriver]`. "
-            f"(import error: {exc})"
-        ) from exc
+            f"nodriver backend requires `pip install vibatchium[nodriver]`. {GOING['nodriver']} "
+            f"(import error: {exc})") from exc
     return nodriver
 
 

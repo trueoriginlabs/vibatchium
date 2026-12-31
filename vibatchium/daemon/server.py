@@ -50,7 +50,7 @@ from . import lease as _lease
 from .. import fspolicy as _fspolicy
 from ..proxy import short_address
 from .. import updates as _updates
-from ..gone import GONE
+from ..gone import GOING, GONE, going
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, LOCK_PATH, LOG_PATH, NO_DISPLAY_FLAG,
     PID_PATH, PROFILES_DIR, SOCK_PATH, STATE_DIR, _LOG_SUFFIX, drop_display_if_flagged, get_active_session_name,
@@ -484,6 +484,7 @@ class Daemon:
         # Prompt-injection scans run here, not in asyncio's default executor:
         # a dozen big pages scanned at once would take every default worker,
         # and verify_url's DNS lookup (3 s budget) runs there too.
+        self._told: set = set()         # see _with_what_goes
         self._scan_pool = concurrent.futures.ThreadPoolExecutor(
             max_workers=4, thread_name_prefix="vb-scan")
         # 0.9.1 singleton + idle reaper: the held flock fd (None until acquired)
@@ -945,7 +946,7 @@ class Daemon:
                     snapshot = copy.deepcopy(result)
                     result = await asyncio.get_running_loop().run_in_executor(
                         self._scan_pool, _safety.scan_response, cmd, snapshot, mode)
-            return {"id": req_id, "ok": True, "result": result}
+            return {"id": req_id, "ok": True, "result": self._with_what_goes(cmd, args, result, session_name)}
         except _caller.NotDone as exc:
             log.info("%s (session=%s)", exc, session_name)
             return {"id": req_id, "ok": False, "error": str(exc)}
@@ -1129,6 +1130,22 @@ class Daemon:
                 and (watch := s.input_watch(s.page)) and watch.open_for(OPEN_REQUEST_S)):
             result.setdefault("still_rendering", True)
         return self.with_events(entry, result)
+
+    def _with_what_goes(self, cmd, args, result, session_name: str):
+        """The answer, with a notice if the next version removes what was used. Once per session, and
+        once a day for a command without an open one."""
+        if not isinstance(result, dict) or not (what := going(cmd, args, result)) or _caller.gone():
+            return result
+        entry = self.registry.peek(session_name)
+        if entry is not None:
+            told, key = entry.told, what
+        else:
+            told, key = self._told, (time.strftime("%Y%m%d"), what)
+            told.intersection_update({k for k in told if k[0] == key[0]})
+        if key in told:
+            return result
+        told.add(key)
+        return {"going_away": GOING[what], **result}
 
     @staticmethod
     def with_events(entry, result: dict) -> dict:

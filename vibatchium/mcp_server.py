@@ -25,7 +25,7 @@ from mcp.server.models import InitializationOptions
 from mcp.server.stdio import stdio_server
 
 from . import __version__, updates
-from .gone import refusal
+from .gone import GOING_IN, going, refusal
 from .client import Line, call as daemon_call, daemon_is_running, spawn_daemon
 from .setup_cmd import SAY_IT_ONCE
 
@@ -77,8 +77,8 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
          "headless": _bool("Headless mode — the MCP default. UA is de-Headless'd "
                            "automatically; headed clears residual GPU/screen tells "
                            "and is worth a retry on hard walls."),
-         "backend": _str("Stealth backend: patchright (default) | nodriver | auto. "
-                         "nodriver needs `pip install vibatchium[nodriver]`."),
+         "backend": _str("patchright (default) | nodriver | auto. "
+                         "nodriver is to be removed in 0.28.0."),
          "ephemeral": _bool("Delete this session's profile dir on close — for "
                             "one-shot work that shouldn't leave login state on "
                             "disk. Prevents profile bloat from per-run sessions.",
@@ -266,7 +266,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
          "target": _str("@eN / @text: / @label: / CSS."),
      }, "required": ["target"]},
      "value", None),
-    ("eval", "Evaluate a JS expression in the page (isolated context per Patchright default — `window.X = ...` mutations are NOT visible to page JS; use `eval_handle` to retain references).",
+    ("eval", "Evaluate a JS expression in the page (isolated context per Patchright default — `window.X = ...` mutations are NOT visible to page JS).",
      {"type": "object", "properties": {
          "expr": _str("JS expression."),
          "timeout_ms": _int("Give up after this long — a busy page starves "
@@ -1386,7 +1386,7 @@ async def list_tools() -> list[types.Tool]:
                            inputSchema=_look_only_schema(t[0]), annotations=_annotations_for(t[0]))
                 for t in tools]
     static = [
-        types.Tool(name=name, description=desc,
+        types.Tool(name=name, description=f"To be removed in {GOING_IN}. {desc}" if going(name) else desc,
                    inputSchema=_augment_schema_with_session(schema),
                    annotations=_annotations_for(name),
                    _meta=_meta_for(name))

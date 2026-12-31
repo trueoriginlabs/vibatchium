@@ -443,6 +443,8 @@ class SessionEntry:
     lost: tuple | None = None
     # The input that went out unheard, and when (see Daemon._refuse_a_repeat).
     unheard: tuple | None = None
+    # What this session was told will be removed (see Daemon._with_what_goes).
+    told: set = field(default_factory=set)
     # 0.7.0 lease: opt-in exclusive coordination. None = unleased (fully open,
     # today's behavior). Otherwise {'owner','token','expires_at','acquired_at'}.
     # Reaped lazily — see lease_active().

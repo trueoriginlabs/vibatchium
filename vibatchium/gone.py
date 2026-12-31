@@ -1,4 +1,4 @@
-"""Commands that were removed, and the one line they answer with.
+"""Commands that were removed, and the one line they answer with. At the end: the ones that go next.
 
 Every surface asks here (daemon, CLI, MCP, REST), so an old script or agent gets the
 same answer everywhere instead of "unknown command".
@@ -33,3 +33,54 @@ def refusal(cmd: str, args: dict | None) -> str | None:
 # Capability buckets that held only removed commands. A `--caps` written into an agent's
 # config long ago must not stop its MCP server from starting.
 GONE_BUCKETS = frozenset({"secrets", "goals"})
+
+
+# ─── what the next version removes ──────────────────────────────────────────
+
+GOING_IN = "0.28.0"
+_NEED_IT = "Whoever still needs this can say so: https://github.com/trueoriginlabs/vibatchium/issues"
+
+
+def _notice(what: str, instead: str) -> str:
+    return f"{what} to be removed in vibatchium {GOING_IN}. {instead} {_NEED_IT}"
+
+
+GOING: dict[str, str] = {
+    "act": _notice(
+        "`act` is", 'Name the element instead: `vb click "@role:button[name=Sign in]"`, or '
+        '`vb fill "@role:textbox[name=Email]" TEXT`. For cookie banners there is `vb dismiss-banners --prefer accept`.'),
+    "observe": _notice(
+        "`observe` is", "`vb map` lists what can be clicked and filled in, with a ref for each, as in `vb click @e3`."),
+    "vision": _notice(
+        "The vision commands are", "An agent that can see takes `vb screenshot -o page.png`, finds the place in the "
+        "picture and clicks it with `vb mouse click X Y`."),
+    "handles": _notice(
+        "JavaScript handles are", "Do it in one `vb eval`: an expression can find an element and use it."),
+    "skills": _notice(
+        "Skill notes per site are", "Keep them where your agent keeps its own instructions. The notes are Markdown "
+        "files in ~/.config/vibatchium/skills."),
+    "profile": _notice(
+        "The `profile` commands are", "`vb session list`, `new`, `use` and `delete` do the same."),
+    "nodriver": _notice(
+        "The nodriver backend is", "Start without `--backend`: in vb's own measurements both backends scored the same."),
+    "research": _notice(
+        "`vb research` is", "Run `vb read URL` or `vb explore URL` for each page. One difference: `research` marks "
+        "suspicious text in what it saves, these two only report it."),
+}
+_GOING_COMMANDS = {
+    "act": "act", "observe": "observe",
+    **dict.fromkeys(("vision_click", "vision_find", "vision_type", "vision_stats", "vision_clear_cache",
+                     "vision_budget"), "vision"),
+    **dict.fromkeys(("eval_handle", "handle_eval", "handle_list", "handle_dispose", "handle_dispose_all"), "handles"),
+    **dict.fromkeys(("skill_list", "skill_show", "skill_write", "skill_rm", "skill_import"), "skills"),
+    **dict.fromkeys(("profile_list", "profile_new", "profile_use", "profile_delete"), "profile"),
+}
+
+
+def going(cmd: str, args: dict | None = None, result: dict | None = None) -> str | None:
+    """The key in GOING of what this command used, or None."""
+    if cmd == "start" and (args or {}).get("backend") == "nodriver":
+        return "nodriver"
+    if cmd in ("go", "explore") and (result or {}).get("skills"):
+        return "skills"
+    return _GOING_COMMANDS.get(cmd)
