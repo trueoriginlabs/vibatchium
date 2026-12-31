@@ -14,10 +14,16 @@ remove say so, and what to use instead.
 
 **What may change for your scripts**
 
-- `fetch` never gives more than 50 MB. `max_body` 0 used to mean no limit. The time limit is for the whole answer now.
-- `fetch`, after a redirect: a DELETE or PUT becomes a GET after a 303, a PUT keeps its body after a 301 or 302, and a
-  POST that became a GET no longer has the Content-Type that vb had added itself. One that you gave as a header is still
-  sent. A `Host` header that you gave isn't sent on to another host.
+- `fetch` never gives more than 50 MB. `max_body` 0 used to mean no limit.
+- `fetch` and `search` say it in other words when the time is up: `TimeoutError`, "had no complete answer within 5 s".
+- `fetch`, after a redirect: after a 303, every method but HEAD becomes a GET. After a 301 or 302, only POST does; the
+  others keep their body and its headers. A POST that became a GET no longer has the Content-Type that vb had added
+  itself. One that you gave as a header is still sent. A `Host` header that you gave isn't sent on to another host.
+- `fetch` with a login in the address (`https://name:password@…`) sends it again if a redirect stays at the same scheme,
+  host and port. It isn't sent anywhere else.
+- `fetch` sends the session's cookies of `localhost` to it. It used to leave them out.
+- `fetch` and `search` look up names with the system, as other programs do. A site that has both kinds of address now
+  always sees your IPv6 address, if you have one. It used to depend on which answer of the name server came first.
 - 100.64.0.0/10 counts as private for `fetch` and for the proxy of `search`: VPNs between a user's own machines use it.
 - A click in an iframe of another site takes some hundredths of a second longer. If the iframe isn't drawn in time, it is an
   error, which says that nothing was done. It used to be a success, and the click was lost.
@@ -65,8 +71,8 @@ remove say so, and what to use instead.
 ### Going in 0.28.0
 
 These commands work as before, and say once per session what to use instead: `act`, `observe`, the vision commands,
-JavaScript handles (`vb handle`), skill notes (`vb skill`), the `profile` commands, `vb research` (on each call) and the
-nodriver backend. If you need one, say so at <https://github.com/trueoriginlabs/vibatchium/issues>. AGENTS.md has a
+JavaScript handles (`vb handle`), skill notes (`vb skill`), the `profile` commands, `vb research` and the nodriver
+backend. `research` and `observe-clear-cache` say it on each call. If you need one, say so at <https://github.com/trueoriginlabs/vibatchium/issues>. AGENTS.md has a
 table with what to use instead.
 
 - `vb session list`, `new`, `use` and `delete` do what the `profile` commands do. One difference: with `--json`,
@@ -100,6 +106,7 @@ table with what to use instead.
   the first one was checked.
   That was a stated limit: only the address you give was checked. If an agent of yours fetches addresses that it found
   on pages, update.
+- A host name that begins with a hyphen is refused.
 - Reading ends at `max_body`. It used to be applied after all of the answer had been read.
 
 ### fix: sessions and browsers that stand still
