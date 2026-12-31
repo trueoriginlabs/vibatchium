@@ -433,7 +433,8 @@ def cli(ctx: click.Context, json_mode: bool, session_name: str | None,
     """
     import os as _os
     ctx.ensure_object(dict)
-    if _tty(sys.stdout) and not isinstance(sys.stdout, _Terminal):
+    # These two run a server that writes to it: messages, and a log with colours of its own.
+    if ctx.invoked_subcommand not in ("mcp", "serve") and _tty(sys.stdout) and not isinstance(sys.stdout, _Terminal):
         sys.stdout = _Terminal(sys.stdout)
     ctx.obj["json"] = json_mode
     # Export the chosen session via env so client.call() picks it up without
