@@ -154,8 +154,8 @@ async def request(cc, method: str, url: str, *, guard: Guard, pins: list[str], t
                         body = {}
                     at_home = _origin(url) == _origin(first)
                     more = {"quote": False}             # as curl gave it
-                    if not at_home:
-                        login = ""
+                    if not at_home or _login(url) not in ("", login):
+                        login = ""                      # the one in the target counts, if there is one
                     elif login and not _login(url):
                         name, _, password = login.partition(":")
                         more["auth"] = (unquote(name), unquote(password))

@@ -398,6 +398,16 @@ async def test_a_login_in_the_address_goes_along_at_home_only(send, servers):
     assert (await send(login="al:pw@"))[1][2]["Authorization"] is None
 
 
+async def test_a_login_in_the_target_counts(send, servers):
+    def sent():
+        return [a[2]["Authorization"] for a in servers[0].asked]
+    await send(to="b:2@one.test", login="a:1@")
+    assert sent() == ["Basic YTox", "Basic Yjoy"]
+    servers[0].asked.clear()
+    await send(to="b:2@two.test")
+    assert sent() == [None, "Basic Yjoy"]
+
+
 @pytest.mark.parametrize("method, code, then", [
     ("POST", 301, "GET"), ("POST", 302, "GET"), ("POST", 303, "GET"), ("POST", 307, "POST"), ("POST", 308, "POST"),
     ("PUT", 303, "GET"), ("PUT", 307, "PUT"), ("HEAD", 303, "HEAD")])
