@@ -574,8 +574,8 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "DataDome/Kasada/Turnstile JS challenge will fail, so fall back to `go`. "
      "Cookies flow browser→fetch ONE-WAY (response Set-Cookie is NOT written "
      "back). Needs `pip install vibatchium[fetch]`; gated behind the `fetch` cap "
-     "(off by default). Internal/loopback/link-local targets are refused unless "
-     "allow_internal=true (SSRF guard). A `tls_coherence` field appears when "
+     "(off by default). Internal/loopback/link-local targets are refused, also "
+     "after a redirect, unless allow_internal=true (SSRF guard). A `tls_coherence` field appears when "
      "the live Chrome is newer than any preset can forge (a JA3-scoring wall "
      "can tell) — prefer `go` for such targets.",
      {"type": "object", "properties": {
@@ -598,7 +598,8 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
          "allow_internal": _bool("Permit loopback/link-local/private addresses — for the "
                                  "TARGET url and for the `proxy` (SSRF guard off).", False),
          "timeout_ms": _int("Request timeout in ms.", 30_000),
-         "max_body": _int("Cap the response body bytes read.", 5_000_000),
+         "max_body": _int("Stop reading the response body after this many bytes, counted unpacked. "
+                          "At most 50,000,000, which is also what 0 means.", 5_000_000),
      }, "required": ["url"]},
      "fetch", None),
     ("search",

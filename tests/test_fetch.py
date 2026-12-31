@@ -295,7 +295,8 @@ def test_a_redirect_gets_only_the_cookies_of_the_new_address(echo):
 
     def get(start, end):
         url = f"http://ex.localhost:{echo}{start}?http://{end}:{echo}/x"
-        return cc.get(url, cookies=fetch.cookies_for_url(cookies, url)).text
+        jar = fetch.cookies_for_url(cookies, url)
+        return cc.get(url, cookies=jar).text
     assert get("/to", "sub.ex.localhost") == "/x whole=1"
     assert get("/to", "other.localhost") == "/x None"
     assert set(get("/to", "ex.localhost").replace(";", "").split()[1:]) == {"whole=1", "host=2"}
@@ -315,34 +316,19 @@ async def test_no_proxy_in_the_environment_does_not_bypass_an_explicit_proxy(ech
     assert out["body"].startswith("http://127.0.0.1:9/page")
 
 
-# ─── truncate_body ────────────────────────────────────────────────────────
-def test_truncate_body_text():
-    assert fetch.truncate_body(b"hello", 100) == ("hello", False, True)
-
-
-def test_truncate_body_binary_is_base64():
-    val, truncated, is_text = fetch.truncate_body(b"\xff\xfe\x00bin", 100)
-    assert is_text is False and truncated is False
+# ─── decode_body ──────────────────────────────────────────────────────────
+def test_a_body_is_text_or_base64():
     import base64
-    assert base64.b64decode(val) == b"\xff\xfe\x00bin"
+    assert fetch.decode_body(b"hello", False) == ("hello", True)
+    assert fetch.decode_body(b"", False) == ("", True)
+    val, is_text = fetch.decode_body(b"\xff\xfe\x00bin", False)
+    assert is_text is False and base64.b64decode(val) == b"\xff\xfe\x00bin"
 
 
-def test_truncate_body_caps_before_decode():
-    val, truncated, is_text = fetch.truncate_body(b"abcdef", 3)
-    assert val == "abc" and truncated is True and is_text is True
-
-
-def test_truncate_body_none():
-    assert fetch.truncate_body(None, 100) == ("", False, True)
-
-
-def test_truncate_body_cut_mid_multibyte_stays_text():
-    # "☕" is 3 UTF-8 bytes; cutting at 1 byte must NOT flip the body to base64
-    raw = "café ☕".encode()
-    cut = len("café ".encode()) + 1   # lands inside the ☕ sequence
-    val, truncated, is_text = fetch.truncate_body(raw, cut)
-    assert is_text is True and truncated is True
-    assert val == "café "                     # partial char dropped, not base64'd
+def test_a_cut_inside_a_letter_stays_text():
+    whole = "café ☕".encode()
+    assert fetch.decode_body(whole[:-2], True) == ("café ", True)
+    assert fetch.decode_body(whole[:-2], False)[1] is False
 
 
 # ─── host_is_internal (SSRF guard) ────────────────────────────────────────

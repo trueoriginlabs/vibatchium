@@ -15,7 +15,7 @@ import pytest
 from click.testing import CliRunner
 
 from vibatchium.daemon.browser import CrashedTabs
-from tests.local_site import NO_INPUTS
+from tests.local_site import NO_INPUTS, Answer
 from vibatchium import extract, fetch, proxy, safety
 from vibatchium.daemon import handlers
 from vibatchium.daemon import registry as R
@@ -307,7 +307,7 @@ def curl(monkeypatch):
 
         async def request(self, method, url, **kw):
             seen.asked.append((url, kw["proxies"]))
-            return types.SimpleNamespace(content=b"hi", status_code=200, headers={}, url=url)
+            return Answer(url, b"hi")
 
     def lookup(host, *a, **k):
         seen.looked_up.append(host)

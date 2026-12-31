@@ -14,21 +14,21 @@ from __future__ import annotations
 
 import pytest
 
-from vibatchium.daemon.handlers_extra import _DIRECT_PROXIES
+from vibatchium.transport import DIRECT
 
 
 def test_direct_sentinel_is_the_shape_that_actually_suppresses_env_proxies():
     """Empirically, only a mapping with EMPTY values stops libcurl reading the
     environment — None and {} both fall through to it."""
-    assert _DIRECT_PROXIES == {"http": "", "https": ""}
-    assert _DIRECT_PROXIES, "must be truthy, or callers' `or` fallback re-breaks it"
+    assert DIRECT == {"http": "", "https": ""}
+    assert DIRECT, "must be truthy, or callers' `or` fallback re-breaks it"
 
 
 def test_sentinel_survives_the_or_fallback_callers_use():
     for explicit in (None, {}):
-        assert (explicit or _DIRECT_PROXIES) == _DIRECT_PROXIES
+        assert (explicit or DIRECT) == DIRECT
     real = {"http": "http://p:8080", "https": "http://p:8080"}
-    assert (real or _DIRECT_PROXIES) == real
+    assert (real or DIRECT) == real
 
 
 @pytest.mark.parametrize("host", [
@@ -57,6 +57,8 @@ def test_no_curl_lane_reads_proxy_settings_from_the_environment():
     """`NO_PROXY` made curl skip a proxy that was asked for; tests/test_fetch.py shows it."""
     import inspect
 
+    from vibatchium import transport
     from vibatchium.daemon import handlers_extra
-    src = inspect.getsource(handlers_extra)
-    assert src.count("_cc.AsyncSession(") == src.count("_cc.AsyncSession(trust_env=False)") == 2
+    assert "AsyncSession(" not in inspect.getsource(handlers_extra)
+    src = inspect.getsource(transport)
+    assert src.count(".AsyncSession(") == src.count(".AsyncSession(trust_env=False)") == 1

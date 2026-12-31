@@ -155,13 +155,6 @@ def _guarded_locator(d, surface, target):
     return elements.resolve_target(surface, getattr(d, "_snapshot", None), target)
 
 
-#: The only curl_cffi `proxies` value that actually means "no proxy". Passing
-#: None or {} leaves libcurl free to read HTTP(S)_PROXY / ALL_PROXY out of the
-#: daemon's inherited environment (measured: an https target is proxied under
-#: HTTPS_PROXY or ALL_PROXY even with proxies=None). Egress control is the whole
-#: point of these lanes, so "direct" has to be stated explicitly, not implied.
-_DIRECT_PROXIES = {"http": "", "https": ""}
-
 #: One round-trip for the identity `fetch` presents: the UA plus the low-entropy
 #: client hints the browser itself sends (`userAgentData` is secure-context
 #: only, so it can be null on an http:// or about:blank page).
@@ -1062,30 +1055,10 @@ def register_extra(daemon) -> None:
             raise ValueError("fetch requires `url` (str)")
         if not _re_local.match(r"^https?://", url, _re_local.I):
             raise ValueError("fetch only supports http(s) URLs")
-        from .. import fetch as _f
+        from .. import fetch as _f, transport as _t
 
-        # SSRF guard (fails fast, before requiring the optional dep): refuse
-        # loopback/link-local/private/reserved targets (incl. the cloud metadata
-        # endpoint) unless the caller explicitly opts in. The `fetch` cap already
-        # gates WHO can call this, but a cap-holder shouldn't get the daemon
-        # host's internal network for free. NOTE: validates the INITIAL target
-        # only; a public URL that redirects to an internal host is not re-checked
-        # (set allow_redirects=false to be strict).
-        from ..proxy import load_session_proxy, parse as _proxy_parse
-        # An unreadable proxy is an error: a direct request would show the real address.
-        saved_proxy = (load_session_proxy(s.profile_dir) if not args.get("proxy")
-                       and getattr(s, "profile_dir", None) is not None else None)
-        if not args.get("allow_internal"):
-            host = _f.host_to_check(url)
-            if (_f.names_this_network(host) if args.get("proxy") or saved_proxy
-                    else await _f.looks_internal(host)):
-                raise ValueError(
-                    f"fetch refuses an internal/loopback/link-local target ({host}) "
-                    "— SSRF guard; pass allow_internal=true to override"
-                )
-
-        # 0.12.0 sessionless precondition — checked BEFORE requiring the optional
-        # dep so the actionable guidance shows even in a venv without curl_cffi: a
+        # 0.12.0 sessionless precondition — checked before anything is looked up, and before
+        # the optional dep, so that the guidance shows in a venv without it too: a
         # cookie-reusing fetch needs a session to reuse cookies from. (A --no-cookies
         # call with no session proceeds to the anonymous sessionless lane below.)
         if s is None and args.get("cookies", True):
@@ -1095,6 +1068,20 @@ def register_extra(daemon) -> None:
                 "first, or pass --no-cookies for an anonymous fetch (no session, "
                 "no browser)."
             )
+
+        # SSRF guard (fails fast, before requiring the optional dep): refuse
+        # loopback/link-local/private/reserved targets (incl. the cloud metadata
+        # endpoint) unless the caller explicitly opts in. The `fetch` cap already
+        # gates WHO can call this, but a cap-holder shouldn't get the daemon
+        # host's internal network for free. Every redirect is checked the same way.
+        from ..proxy import load_session_proxy, parse as _proxy_parse
+        # An unreadable proxy is an error: a direct request would show the real address.
+        saved_proxy = (load_session_proxy(s.profile_dir) if not args.get("proxy")
+                       and getattr(s, "profile_dir", None) is not None else None)
+        guard = _t.Guard("fetch", proxied=bool(args.get("proxy") or saved_proxy),
+                         allow_internal=bool(args.get("allow_internal")),
+                         hint="; pass allow_internal=true to override")
+        pins = await guard.check(url)
 
         _cc = _f.load_curl_cffi("fetch")
         from .browser import coherent_headless_ua
@@ -1191,55 +1178,33 @@ def register_extra(daemon) -> None:
         timeout_ms = int(args.get("timeout_ms", 30_000))
         max_body = int(args.get("max_body", 5_000_000))
 
-        kw: dict = {
-            "impersonate": impersonate,
-            "timeout": timeout_ms / 1000.0,
-            "allow_redirects": bool(args.get("allow_redirects", True)),
-        }
-        if headers:
-            kw["headers"] = headers
-        if args.get("cookies", True):
-            cookies = _f.cookies_for_url(ck, url)
-            if cookies:
-                kw["cookies"] = cookies
-        # ALWAYS pass an explicit mapping. Omitting it (or passing None/{}) lets
-        # libcurl consult HTTP(S)_PROXY/ALL_PROXY from the DAEMON's environment,
-        # which it inherits from whatever shell first spawned it — so a user with
-        # HTTPS_PROXY exported would silently egress through it while every
-        # help string here promised direct. `_DIRECT_PROXIES` is the only value
-        # that actually suppresses that lookup.
-        kw["proxies"] = proxies or _DIRECT_PROXIES
+        kw: dict = {"headers": headers, "proxies": proxies, "timeout_s": timeout_ms / 1000,
+                    "max_bytes": max_body, "allow_redirects": bool(args.get("allow_redirects", True)),
+                    "cookies": ck if args.get("cookies", True) else ()}
         if isinstance(args.get("params"), dict):
             kw["params"] = args["params"]
-        if args.get("json") is not None:
-            kw["json"] = args["json"]
-        if args.get("data") is not None:
-            kw["data"] = args["data"]
+        for part in ("json", "data"):
+            if args.get(part) is not None:
+                kw[part] = args[part]
 
         t0 = time.monotonic()
-        async with _cc.AsyncSession(trust_env=False) as sess:
-            try:
-                resp = await sess.request(method, url, **kw)
-            except Exception as e:  # noqa: BLE001
-                # If the AUTO-picked impersonate token isn't supported by this
-                # curl_cffi build, degrade once to the latest-alias rather than
-                # failing — the token list can drift from the floating dep.
-                if (not args.get("impersonate")
-                        and impersonate != _f._LATEST_ALIAS
-                        and "impersonate" in str(e).lower()):
-                    impersonate = _f._LATEST_ALIAS
-                    kw["impersonate"] = impersonate
-                    resp = await sess.request(method, url, **kw)
-                else:
-                    raise
+        try:
+            resp = await _t.request(_cc, method, url, guard=guard, pins=pins, impersonate=impersonate, **kw)
+        except Exception as e:  # noqa: BLE001
+            # If this curl_cffi doesn't know the preset that vb chose, take its newest one: the list
+            # of names can drift from the dependency. It says so before anything is sent.
+            if args.get("impersonate") or impersonate == _f._LATEST_ALIAS or "impersonate" not in str(e).lower():
+                raise
+            impersonate = _f._LATEST_ALIAS
+            resp = await _t.request(_cc, method, url, guard=guard, pins=pins, impersonate=impersonate, **kw)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
 
-        body, truncated, is_text = _f.truncate_body(resp.content, max_body)
+        body, is_text = _f.decode_body(resp.content, resp.cut)
         out = {
-            "url": str(resp.url),
-            "status": resp.status_code,
-            "ok": 200 <= resp.status_code < 400,
-            "headers": dict(resp.headers),
+            "url": resp.url,
+            "status": resp.status,
+            "ok": 200 <= resp.status < 400,
+            "headers": resp.headers,
             "impersonate": impersonate,
             "elapsed_ms": elapsed_ms,
             "via": "curl_cffi",
@@ -1248,7 +1213,7 @@ def register_extra(daemon) -> None:
             "cookie_sync": "one-way (browser→fetch); response Set-Cookie not written back",
         }
         out["body" if is_text else "body_b64"] = body
-        if truncated:
+        if resp.cut:
             out["truncated"] = True
         # Non-breaking addition: present only when the ClientHello we can forge
         # is meaningfully older than the browser the session claims to be.
@@ -1309,7 +1274,7 @@ def register_extra(daemon) -> None:
 
     @daemon.handler("search")
     async def _search(d, args):
-        from .. import fetch as _f, search as _s
+        from .. import fetch as _f, search as _s, transport as _t
 
         query = args.get("query")
         if not isinstance(query, str) or not query.strip():
@@ -1341,27 +1306,25 @@ def register_extra(daemon) -> None:
         # without a network. A per-engine failure is data, not an exception:
         # returning it lets the ladder advance instead of aborting the request.
         t0 = time.monotonic()
-        async with _cc.AsyncSession(trust_env=False) as sess:
-            async def _get(url):
-                try:
-                    resp = await sess.get(
-                        url, impersonate=impersonate, headers=headers or None,
-                        proxies=proxies or _DIRECT_PROXIES,
-                        timeout=timeout_ms / 1000.0, allow_redirects=True)
-                except Exception as e:  # noqa: BLE001 — one engine failing is not the request failing
-                    return None, "", f"transport: {e}"
-                body, _truncated, is_text = _f.truncate_body(resp.content, 5_000_000)
-                if not is_text:
-                    return resp.status_code, "", "non-text response"
-                return resp.status_code, body, None
+        guard = _t.Guard("search", proxied=proxies is not None)
 
-            async def _browse(url):
-                if proxies is not None:
-                    return None, "", "not asked: the browser step can't use --proxy, it would go out directly"
-                return await _in_a_browser(d, url, timeout_ms)
+        async def _get(url):
+            try:
+                resp = await _t.request(
+                    _cc, "GET", url, guard=guard, pins=[], impersonate=impersonate, headers=headers,
+                    proxies=proxies, timeout_s=timeout_ms / 1000, max_bytes=5_000_000)
+            except Exception as e:  # noqa: BLE001 — one engine failing is not the request failing
+                return None, "", f"transport: {e}"
+            body, is_text = _f.decode_body(resp.content, resp.cut)
+            return resp.status, body if is_text else "", None if is_text else "non-text response"
 
-            out = await _s.run_ladder(_get, query, engine=engine_arg,
-                                      max_results=max_results, site=site, browse=_browse)
+        async def _browse(url):
+            if proxies is not None:
+                return None, "", "not asked: the browser step can't use --proxy, it would go out directly"
+            return await _in_a_browser(d, url, timeout_ms)
+
+        out = await _s.run_ladder(_get, query, engine=engine_arg,
+                                  max_results=max_results, site=site, browse=_browse)
 
         out["impersonate"] = impersonate
         out["elapsed_ms"] = int((time.monotonic() - t0) * 1000)

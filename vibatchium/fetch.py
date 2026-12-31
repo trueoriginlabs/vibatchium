@@ -349,7 +349,7 @@ def cookies_for_url(cookies: list[dict], url: str):
     host = (u.hostname or "").lower()
     scheme = (u.scheme or "").lower()
     path = u.path or "/"
-    from curl_cffi.requests import Cookies
+    from curl_cffi.requests.cookies import Cookies, CurlMorsel
     jar = Cookies()
     for c in cookies:
         raw = (c.get("domain") or "").lower()
@@ -365,8 +365,10 @@ def cookies_for_url(cookies: list[dict], url: str):
         if c.get("secure") and scheme != "https":
             continue
         if c.get("name"):
-            jar.set(c["name"], c.get("value", ""), path=cpath, secure=bool(c.get("secure")),
-                    domain=raw if whole_domain else "")     # "": the requested host only
+            jar.jar.set_cookie(CurlMorsel(
+                name=c["name"], value=c.get("value", ""), hostname=raw if whole_domain else host,
+                subdomains=whole_domain, path=cpath, secure=bool(c.get("secure")), expires=0,
+                http_only=False).to_cookiejar_cookie())
     return jar
 
 
@@ -467,12 +469,26 @@ def _names_this_network(host: str) -> bool:
 LOOKUP_TIMEOUT_S = 10
 
 
-async def looks_internal(host: str) -> bool:
-    """`host_is_internal` off the event loop: a slow DNS server stops only this request."""
+async def _in_time(host: str, work):
+    """A lookup off the event loop: a slow DNS server stops only this request."""
     try:
-        return await asyncio.wait_for(asyncio.to_thread(host_is_internal, host), LOOKUP_TIMEOUT_S)
+        return await asyncio.wait_for(asyncio.to_thread(work, host), LOOKUP_TIMEOUT_S)
     except TimeoutError:
         raise ValueError(f"looking up {host} took longer than {LOOKUP_TIMEOUT_S} s") from None
+
+
+async def looks_internal(host: str) -> bool:
+    return await _in_time(host, host_is_internal)
+
+
+async def look_up(host: str) -> dict[str, list[str]]:
+    """The names that curl may ask for when it is given `host`, each with its addresses."""
+    return await _in_time(host, lambda h: {name: _addresses(name) for name in _names(h)})
+
+
+def leads_inside(found: dict[str, list[str]]) -> bool:
+    """Does one of the names of `look_up` lead to an address that isn't public?"""
+    return not found or any(_ip_is_internal(ipaddress.ip_address(ip)) for ips in found.values() for ip in ips)
 
 
 def host_is_internal(host: str) -> bool:
@@ -482,53 +498,42 @@ def host_is_internal(host: str) -> bool:
     request fail naturally rather than masking a DNS error as an SSRF block);
     one that can't be a host name returns True.
     """
-    if not host:
-        return False
-    names = _names(host)
-    return not names or any(map(_leads_inside, names))
+    return bool(host) and leads_inside({name: _addresses(name) for name in _names(host)})
 
 
-def _leads_inside(host: str) -> bool:
+def _addresses(host: str) -> list[str]:
     try:
-        return _ip_is_internal(ipaddress.ip_address(host))   # literal IP
+        return [str(ipaddress.ip_address(host))]            # literal IP
     except ValueError:
         pass
     try:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror:
-        return False
+        return []
+    out = []
     for info in infos:
-        addr = info[4][0].split("%")[0]                      # strip scope id
         try:
-            if _ip_is_internal(ipaddress.ip_address(addr)):
-                return True
+            out.append(str(ipaddress.ip_address(info[4][0].split("%")[0])))     # strip scope id
         except ValueError:
             continue
-    return False
+    return list(dict.fromkeys(out))
 
 
-def truncate_body(raw: bytes | None, max_body: int) -> tuple[str, bool, bool]:
-    """Return ``(value, truncated, is_text)`` for a response body.
+def decode_body(raw: bytes, cut: bool) -> tuple[str, bool]:
+    """``(value, is_text)`` for a response body. ``cut``: it goes on after ``raw``.
 
     UTF-8-decodable bytes come back as text; binary comes back base64-encoded
-    (the same convention as ``wait_response``). ``max_body`` caps the bytes
-    BEFORE decoding so a huge response can't blow up the agent's context.
+    (the same convention as ``wait_response``).
     """
-    if raw is None:
-        raw = b""
-    truncated = False
-    if max_body and len(raw) > max_body:
-        raw = raw[:max_body]
-        truncated = True
     try:
-        return raw.decode("utf-8"), truncated, True
+        return raw.decode("utf-8"), True
     except UnicodeDecodeError:
         # A size cut can land mid multi-byte char; don't mislabel otherwise-text
         # as binary — back off up to 3 bytes to the last valid UTF-8 boundary.
-        if truncated:
+        if cut:
             for back in range(1, 4):
                 try:
-                    return raw[:-back].decode("utf-8"), True, True
+                    return raw[:-back].decode("utf-8"), True
                 except UnicodeDecodeError:
                     continue
-        return base64.b64encode(raw).decode(), truncated, False
+        return base64.b64encode(raw).decode(), False
