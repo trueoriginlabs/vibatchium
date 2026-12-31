@@ -124,7 +124,9 @@ def test_the_title():
 @pytest.mark.parametrize("piece", ["<div>", "<p hidden>", "</b>", "<b>", "<li hidden>", "<td>", "<!--", "<a href=x>", "<a ",
                                    "<meta charset", "<div hidden>x</span>", "<table><tr><td>", "<form>", "display:none;",
                                    "<select><option>", "<option>", "<button />", "<form><button>x</form>", "</button>", "<nav>x",
-                                   "<header><select><option>x</header>", "<footer hidden><button>x</b>"])
+                                   "<header><select><option>x</header>", "<footer hidden><button>x</b>", "<button>",
+                                   "<button><h3>x", "<button><h3>x</h3></button>", "<h2><button>x", "<button><table><td>",
+                                   "<button><table><td><h3>x", "<nav><button><h3>x</h3></button>", "<form><h3><button>x"])
 def test_no_page_takes_long(piece):
     """Twice the page may take a little more than twice the time."""
     def took(n):
@@ -138,11 +140,11 @@ def test_no_page_takes_long(piece):
 
 # ─── what is left out ──────────────────────────────────────────────────────
 @pytest.mark.parametrize("html, left", [
-    ("<header>abc</header><nav>de</nav><aside>f</aside><footer>gh</footer><form>i<button>no</button></form>", 9),
+    ("<header>abc</header><nav>de</nav><aside>f</aside><footer>gh</footer><form>i<button>jk</button></form>", 11),
     ("<footer>ab<script>no</script><style>no</style><svg><text>no</text></svg><noscript>no</noscript></footer>", 2),
     ("<form>ab<select><option>no<option>no</select><textarea>no</textarea></form>", 2),
     ("<footer hidden>no</footer><footer><p style='display:none'>no</p>ab</footer>", 2),
-    ("<head><title>no</title></head><script>no</script><button>no</button>", 0),
+    ("<head><title>no</title></head><script>no</script><button>ab</button>", 2),
     ("<article><header>given</header></article>", 0), ("<aside><p>ab<div><nav>cd", 4)])
 def test_it_counts_what_it_leaves_out(html, left):
     assert read.page(f"<p>given</p>{html}", U).left_out == left
@@ -153,3 +155,45 @@ def test_little_text_and_little_text_for_its_size(prose, script, thin):
     html = f"<p>{'x' * prose}</p><script>{'y' * script}</script>"
     assert read.page(html, U).thin is thin
     assert not read.page(html.replace("<script>", "<script type=text/plain>"), U).thin      # nothing that could add to it
+
+
+# ─── buttons ───────────────────────────────────────────────────────────────
+LONG = "word " * 60
+
+
+@pytest.mark.parametrize("html, want, left", [
+    ("<button>Add to cart</button>", "", 11),
+    ("<ul><li><button><div>3:02</div><h3>Headline</h3></button></ul>", "- 3:02\n\n### Headline", 0),       # a card
+    ("<h2><button aria-expanded=false>How long?</button></h2><p>Three days.", "## How long?\n\nThree days.", 0),
+    ("<h2><span><button>How long?</button></span></h2>", "## How long?", 0),
+    ("<button>How long?</button><div>Three days.</div>", "Three days.", 9),
+    (f"<button>{LONG}</button>", LONG.strip(), 0), (f"<button>{'x' * 200}</button>", "", 200),
+    ("<nav><button><h3>Menu</h3></button></nav>", "", 4), ("<nav><h3><button>Menu</button></h3>x</nav>", "", 5),
+    (f"<footer><button>{LONG}</button></footer>", "", 299), ("<form><h3><button>Send</button></h3></form>", "", 4),
+    ("<button hidden><h3>no</h3></button>", "", 0), ("<div style='display:none'><button>no</button></div>", "", 0),
+    ("<button>ab<h3 hidden>no</h3></button>", "", 2), ("<button><svg><title>no</title></svg></button>", "", 0),
+    (f"<button>ab<script>{LONG}</script><style>{LONG}</style></button>", "", 2),
+    ("<a href=/x><button>Buy</button></a>", "", 3), ("<a href=/x>go <button>Buy</button></a>", "[go](https://a.test/x)", 3),
+    ("<a href=/x><button><h3>News</h3></button></a>", "[### News](https://a.test/x)", 0),
+    ("<button><a href=/x>go</a></button>", "", 2), ("<button><h3><a href=/x>go</a></h3></button>", "### [go](https://a.test/x)", 0),
+    ("<button>one<button>two", "", 6), ("<button><h3>One</h3><button>two</button>", "### One", 3),
+    ("<button>one</button><b>after</b><button><h3>Two</h3></button>", "**after**\n\n### Two", 3)])
+def test_a_button_is_a_label_or_holds_the_content(html, want, left):
+    """A label is left out and counted. With a heading, in one, or longer than a label can be, it is content."""
+    out = read.page(f"<p>before</p>{html}", U)
+    assert (out.markdown.removeprefix("before").strip(), out.left_out) == (want, left)
+
+
+@pytest.mark.parametrize("button", ["<button>press", "<button/>", "<div><button name=a />"])
+def test_a_button_that_never_ends_does_not_hide_the_page(button):
+    out = read.quick_page(f"<p>before</p>{button}<p>after {LONG}</p><p>the end</p>", U)
+    assert "after word" in out.markdown and out.markdown.endswith("the end") and out.left_out == 0
+    assert out.prose > 300
+    short = read.quick_page(f"<p>before</p>{button}<p>after</p>", U)
+    assert "after" not in short.markdown and short.left_out >= 5
+
+
+def test_a_button_in_a_page_that_is_one_form():
+    form = f"<form><h3><button>Question</button></h3><p>{LONG}</p><button>Send</button></form>"
+    out = read.quick_page(form, U)
+    assert out.markdown.startswith("### Question") and "Send" not in out.markdown and out.left_out == 4

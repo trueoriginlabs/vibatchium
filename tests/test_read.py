@@ -271,7 +271,7 @@ def test_it_says_how_much_it_left_out(vb, pages, first):
         assert out["via"] == ("browser" if late else "http") and "xxx" not in out["markdown"]
         assert out["more_text"] == (5000 if mostly else 100) and (next(iter(out)) == "more_text") is mostly, out
         told = subprocess.run([VB, "read", vb.site.url + "/" + path], env=vb.env, capture_output=True, text=True).stderr.splitlines()
-        line = [t for t in told if "mostly from menus, headers or footers" in t]
+        line = [t for t in told if "mostly from menus, headers, footers or buttons" in t]
         assert len(line) == 1 and (told[0] == line[0]) is mostly, told
 
 

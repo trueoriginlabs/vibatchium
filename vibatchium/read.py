@@ -7,7 +7,7 @@ import dataclasses
 import re
 from urllib.parse import urljoin
 
-from .extract import _SKIP_SUBTREE, _MarkdownExtractor, _structure_loss
+from .extract import _HEADINGS, _SKIP_SUBTREE, _MarkdownExtractor, _structure_loss
 
 #: With scripts, a page is read in a browser if it has fewer characters than this outside of links, or less
 #: text than this part of its HTML. Shops and lists can send a few entries and fetch the rest.
@@ -86,8 +86,10 @@ _ENDS_P = frozenset(
 _BLOCKS = _ENDS_P | _ROW_GROUPS | _WALLS | {"body", "iframe", "select", "button", "textarea", "title", "script", "style"}
 _INNER = _BLOCKS - _WALLS - _ROW_GROUPS
 _NOT_WALLED = _WALLS | _ROW_GROUPS
-#: Left out as well, but nothing that a reader misses: it isn't shown, or it is there to be pressed or chosen.
-_NO_TEXT = _SKIP_SUBTREE - {"header", "nav", "aside", "footer", "form"} | {"textarea"}
+#: Left out as well, but nothing that a reader misses: it isn't shown, or it is there to be chosen or filled in.
+_NO_TEXT = _SKIP_SUBTREE - {"header", "nav", "aside", "footer", "form", "button"} | {"textarea"}
+#: A button with more characters than this is no label. It holds a part of the page, or its end tag is missing.
+_LABEL = 200
 _RUNS = re.compile(r"^(?:|module|(?:text|application)/(?:x-)?(?:java|ecma|j)script)$", re.I)
 
 
@@ -98,7 +100,7 @@ class Page:
     signals: dict           # as `extract.extract_with_signals` gives them
     prose: int              # characters outside of links
     hidden: int             # characters left out because the page hides them
-    left_out: int           # characters left out in headers, menus, asides, footers and forms
+    left_out: int           # characters left out in headers, menus, asides, footers, forms and buttons
     scripted: bool          # it has scripts, or leads on to other pages by itself
 
     @property
@@ -112,7 +114,7 @@ class _Reader(_MarkdownExtractor):
     An element ends where a browser would end it, also without its end tag: `<p hidden>` must not take
     the rest of the page with it."""
 
-    def __init__(self, url: str, *, xml: bool = False, **how) -> None:
+    def __init__(self, url: str, *, xml: bool = False, keep_buttons=(), **how) -> None:
         super().__init__(**how)
         self._base, self._based, self._xml = url, False, xml
         self._open: list[str] = []                  # the elements that are open here
@@ -124,6 +126,11 @@ class _Reader(_MarkdownExtractor):
         self.titled = self.scripted = False
         self._no_text = 0                           # open ones of `_NO_TEXT`
         self.prose = self.hidden = self.left_out = 0
+        self._keep_buttons = keep_buttons           # their numbers, from 0
+        self._buttons = self._headings = self._chars = 0
+        self._in_buttons: list[tuple] = []          # each open one: its place, its number, and what there was before it
+        self._kept: list[int] = []                  # the places of the open ones that are kept
+        self.content_buttons: set[int] = set()      # those that hold content, known only when they end
 
     # ── which elements are open ─────────────────────────────────────────
     def _last(self, kinds) -> int:
@@ -140,6 +147,12 @@ class _Reader(_MarkdownExtractor):
         while len(self._open) > place:
             tag = self._open.pop()
             self._at[tag].pop()
+            if tag == "button" and self._in_buttons and self._in_buttons[-1][0] == len(self._open):
+                self._judge_button()
+            if self._kept and self._kept[-1] == len(self._open):
+                self._kept.pop()
+                self._skipped += 1
+                self._box_edge = True
             self._skipped -= tag in _SKIP_SUBTREE
             self._no_text -= tag in _NO_TEXT
             self._skip_depth -= self._deep.pop()    # `extract` waits for an end tag that may never come
@@ -149,13 +162,38 @@ class _Reader(_MarkdownExtractor):
         if self._a_href is not None and not self._at.get("a"):     # without this it would take all that follows
             super().handle_endtag("a")
 
+    # ── buttons ─────────────────────────────────────────────────────────
+    def _begin_button(self) -> None:
+        in_heading = any(self._at.get(h) for h in _HEADINGS)
+        self._in_buttons.append((len(self._open) - 1, self._buttons, self._headings - in_heading, self._chars))
+        if self._buttons in self._keep_buttons:
+            self._kept.append(len(self._open) - 1)
+            self._skipped -= 1
+            self._box_edge = True
+        self._buttons += 1
+
+    def _judge_button(self) -> None:
+        """Is it a label, or does it hold a part of the page?"""
+        _, number, headings, chars = self._in_buttons.pop()
+        if self._headings > headings or self._chars - chars > _LABEL:
+            self.content_buttons.add(number)
+
+    def close(self) -> None:
+        super().close()
+        while self._in_buttons:
+            self._judge_button()
+
+    def _drops(self, tag: str) -> bool:
+        return super()._drops(tag) and not (tag == "button" and self._buttons in self._keep_buttons)
+
     def _end_before(self, tag: str) -> None:
         """What a start tag ends without a word."""
         for ended, walls in ((_ROW_GROUPS, ("table",)) if tag in ("tbody", "thead", "tfoot") else
                              (_ROWS, ("table",)) if tag == "tr" else (_CELLS, ("tr", "table")) if tag in _CELLS else
                              (("li",), _LISTS | _WALLS) if tag == "li" else
                              (("dt", "dd"), _LISTS | _WALLS) if tag in ("dt", "dd") else
-                             (("option",), ("select",)) if tag == "option" else ((), ()),
+                             (("option",), ("select",)) if tag == "option" else
+                             (("button",), _WALLS) if tag == "button" else ((), ()),
                              (("p",), _WALLS | {"button"}) if tag in _ENDS_P else ((), ())):
             wall = self._last(walls)
             places = [at[-1] for k in ended if (at := self._at.get(k)) and at[-1] > wall]
@@ -195,6 +233,9 @@ class _Reader(_MarkdownExtractor):
                                       for k, v in had.items()])
         if tag not in _VOID:
             self._deep[-1] = self._skip_depth - before
+        if tag == "button":
+            self._begin_button()
+        self._headings += tag in _HEADINGS and not self._no_text
 
     def handle_endtag(self, tag):
         at = self._at.get(tag)
@@ -216,13 +257,15 @@ class _Reader(_MarkdownExtractor):
             self._title.append(data)
         elif self._title:
             self.titled = True
-        n = 0 if self._skipped else len(" ".join(data.split()))
+        chars = len(" ".join(data.split()))
+        n = 0 if self._skipped else chars
         if self._hidden_from is not None:
             self.hidden += n
             return
+        self._chars += 0 if self._no_text else chars
         if self._skip_depth:
             if not self._no_text:
-                self.left_out += len(" ".join(data.split()))
+                self.left_out += chars
         elif self._a_href is None:
             self.prose += n
         super().handle_data(data)
@@ -255,7 +298,18 @@ def _not_shown(style: str) -> bool:
 
 def page(html: str, url: str, *, xml: bool = False, keep_forms=()) -> Page:
     """`url` is where the page is from: its links are relative to that."""
-    parser, failed = _Reader(url, xml=xml, keep_forms=keep_forms), False
+    return _with_buttons(html, url, xml=xml, keep_forms=keep_forms)[0]
+
+
+def _with_buttons(html: str, url: str, **how) -> tuple[Page, set[int]]:
+    """What a button is, is known only when it ends, so pages where one holds content are read twice.
+    Returns their numbers too."""
+    out, content = _read(html, url, **how)
+    return (_read(html, url, **how, keep_buttons=content)[0] if content else out), content
+
+
+def _read(html: str, url: str, **how) -> tuple[Page, set[int]]:
+    parser, failed = _Reader(url, **how), False
     try:
         parser.feed(html)
         parser.close()
@@ -266,13 +320,13 @@ def page(html: str, url: str, *, xml: bool = False, keep_forms=()) -> Page:
            "html_chars": len(html), "structure_loss": _structure_loss(parser.sig, len(md), len(html))}
     if failed:
         sig["parse_failed"] = True
-    return Page(md, parser.title(), sig, parser.prose, parser.hidden, parser.left_out, parser.scripted)
+    return Page(md, parser.title(), sig, parser.prose, parser.hidden, parser.left_out, parser.scripted), parser.content_buttons
 
 
 def quick_page(html: str, url: str, *, xml: bool = False) -> Page:
     """Without a browser nobody can say which forms hold the content. If the forms have most of the text,
     and there are no scripts that a browser could run, all of them stay."""
-    out = page(html, url, xml=xml)
+    out, content = _with_buttons(html, url, xml=xml)
     if out.signals["form_chars"] > out.signals["words"] and not out.scripted:
-        out = page(html, url, xml=xml, keep_forms=range(out.signals["forms"]))
+        out = _read(html, url, xml=xml, keep_forms=range(out.signals["forms"]), keep_buttons=content)[0]
     return out
