@@ -90,7 +90,7 @@ async def request(cc, method: str, url: str, *, guard: Guard, pins: list[str], t
             sess.cookies = jar      # so that a cookie which a redirect changes stays changed
         more: dict = {}
         try:
-            async with asyncio.timeout(timeout_s):
+            async with asyncio.timeout(timeout_s or None):         # 0: no limit
                 for _ in range(MAX_REDIRECTS + 1):
                     sess.curl_options = _curl_options(pins, url is not first, impersonate)
                     resp = await sess.request(

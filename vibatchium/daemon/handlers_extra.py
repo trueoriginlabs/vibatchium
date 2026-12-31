@@ -1264,7 +1264,7 @@ def register_extra(daemon) -> None:
                 entry = d.registry.peek(current_session_ctx.get())
                 entry.inflight += 1         # keeps the idle-freezer off
                 try:
-                    async with asyncio.timeout(timeout_ms / 1000):
+                    async with asyncio.timeout(timeout_ms / 1000 or None):
                         page = await d._handlers["go"](d, {"url": url, "timeout_ms": timeout_ms,
                                                            "wait_for_render": False})
                         body = (await d._handlers["html"](d, {"timeout_ms": timeout_ms}))["html"]

@@ -138,6 +138,11 @@ async def test_the_time_limit_is_for_the_whole_answer(servers, get):
     assert not out["ok"] and "within 1 s" in out["error"] and time.monotonic() - t0 < 4, out
 
 
+async def test_zero_is_no_time_limit(servers, get):
+    out = await get(servers[0].url + "/", timeout_ms=0)
+    assert out["ok"] and out["result"]["body"] == "ok", out
+
+
 # ─── redirects are checked ────────────────────────────────────────────────
 @pytest.mark.parametrize("steps", [1, 2])
 async def test_a_redirect_to_a_private_address_is_refused(servers, get, steps):
