@@ -719,13 +719,15 @@ class SessionRegistry:
         for this name. Called by session_delete so we don't leak a warm Chrome
         whose profile dir was just removed."""
         cancelled = False
-        task = self._warm_tasks.pop(name, None)
+        task = self._warm_tasks.get(name)
         if task is not None and not task.done():
-            # Let the launch finish and close that Chrome, or end it if it takes long. Cancelling it
+            # It stays in the list until then: a start waits for it. Let the launch finish and close that Chrome, or end it if it takes long. Cancelling it
             # halfway leaves a Chrome that nobody knows, with the profile open.
             self._warm_notes[name].close(grace_s=5)
             await asyncio.wait({task}, timeout=20)
             cancelled = True
+        if task is not None and task.done() and self._warm_tasks.get(name) is task:
+            del self._warm_tasks[name]
         sess = self._warm_sessions.pop(name, None)
         if sess is not None:
             await self._end_browser(name, sess.profile_dir, sess)

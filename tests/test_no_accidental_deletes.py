@@ -463,3 +463,15 @@ async def test_a_driver_that_does_not_start_is_given_up(reg, monkeypatch):
     monkeypatch.setattr(R, "async_playwright", lambda: types.SimpleNamespace(start=asyncio.Event().wait))
     with pytest.raises(TimeoutError, match="driver didn't start within"):
         await asyncio.wait_for(reg._ensure_pw(), 3)
+
+
+async def test_a_browser_ahead_that_is_ending_can_still_be_seen(reg, stands_still):
+    """`session new w`, `session close w`, and then `start w`: that waits until the profile is free."""
+    reg.schedule_prewarm("brief", R.PROFILES_DIR / "brief", headless=True)
+    task = reg._warm_tasks["brief"]
+    await asyncio.sleep(0.05)
+    canceling = asyncio.ensure_future(reg.cancel_prewarm("brief"))
+    await asyncio.sleep(0.05)
+    assert not task.done() and reg._warm_tasks.get("brief") is task
+    await asyncio.wait_for(canceling, 3)
+    assert not reg._warm_tasks
