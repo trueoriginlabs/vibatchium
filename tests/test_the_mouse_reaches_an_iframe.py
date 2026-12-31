@@ -157,6 +157,95 @@ def test_hover_on_several(vb):
     assert "strict mode violation" in error and "evaluate" not in error.lower(), error
 
 
+# ─── what the target notices before the click ──────────────────────────────
+_RESTLESS = f"""<style>@keyframes p {{50% {{transform: scale(1.05)}}}} .r:hover {{animation: p .6s infinite}} body {{margin: 0}}</style>
+  <div style='padding:40px'><button id=buy class=r onclick="{_DID}">Buy</button></div>"""
+_NOTES = """<script>addEventListener('DOMContentLoaded', () => { const seen = [];
+  for (const k of ['mouseenter', 'mousedown'])
+    document.getElementById('buy').addEventListener(k, () => { seen.push(k); document.body.dataset.seen = seen; }); })</script>"""
+_AROUND = {
+    "plain": "{}", "nested": "{}",
+    # Its corners can't be reached: they are cut off, under something else, or outside of the window.
+    "clipped": "<div style='width:120px;height:80px;overflow:hidden;position:relative'><div style='position:absolute;left:-20px;top:-20px'>{}</div></div>",
+    "covered": "{}<div style='position:absolute;left:0;top:0;width:310px;height:30px;background:#eee'></div>"
+               "<div style='position:absolute;left:0;top:100px;width:310px;height:120px;background:#eee'></div>",
+    "outside": "<div style='position:absolute;left:-25px;top:-25px'>{}</div>", "below": "<div style='height:3000px'></div>{}"}
+
+
+@pytest.fixture(scope="module")
+def shapes():
+    def outer(ask):
+        name = ask.path.partition("?")[2]
+        there = f"http://{ask.headers['Host']}".replace("127.0.0.1", "localhost")
+        inside = {"nested": "/between", "full": "/full", "menu": "/menu", "more": "/more"}.get(name, "/in")
+        ask.answer("<body style='margin:0'>" + _AROUND.get(name, "{}").format(
+            f"<iframe name=one src='{there}{inside}' style='border:0;width:300px;height:200px'></iframe>"))
+    site = Site({
+        "/out": outer, "/did": "ok", "/in": _NOTES + _RESTLESS,
+        "/between": lambda ask: ask.answer(
+            f"<body style='margin:0'><iframe name=two src='http://127.0.0.1:{ask.headers['Host'].split(':')[1]}/in' "
+            "style='border:0;width:250px;height:150px'></iframe>"),
+        "/full": _RESTLESS.replace("<button id=buy class=r", "<button id=buy style='position:fixed;inset:0;width:100%'"),
+        "/more": _RESTLESS + f"""<input type=checkbox id=box class=r onchange="{_DID}">
+          <div id=own class=r role=combobox tabindex=0 style='width:90px' onclick="list.hidden = false">Choose</div>
+          <div id=list role=listbox hidden><div role=option onclick="own.textContent = 'Red'; {_DID}">Red</div></div>
+          <div id=cookie-banner class=cookie-consent>We use cookies <button class=r onclick="{_DID}">Accept all</button></div>""",
+        "/menu": f"""<style>#list {{display: none}} #menu:hover #list {{display: block}}</style>
+          <div style='padding:40px'><div id=menu>Menu<div id=list><button id=buy onclick="{_DID}">Item</button></div></div></div>"""})
+    vb = Vb(site)
+
+    def show(name, frame="one"):
+        vb("frame")
+        vb("go", url=f"{site.url}/out?{name}")
+        vb("mouse", action="move", x=700, y=500)
+        vb("frame", name=frame)
+        time.sleep(0.6)
+        site.posts = 0
+        return vb
+    yield show, site
+    vb.close()
+    site.close()
+
+
+@pytest.mark.parametrize("name", ["plain", "nested", "clipped", "covered", "outside", "below", "full"])
+def test_a_button_that_moves_while_the_mouse_is_on_it(shapes, name):
+    show, site = shapes
+    vb = show(name, "two" if name == "nested" else "one")
+    assert _timed(vb, "click", target="#buy", timeout_ms=5000) < 2
+    _until(lambda: site.posts)
+    time.sleep(0.1)
+    assert site.posts == 1
+
+
+@pytest.mark.parametrize("name", ["plain", "nested", "clipped", "covered", "outside", "below"])
+def test_the_mouse_comes_to_the_target_once(shapes, name):
+    show, site = shapes
+    vb = show(name, "two" if name == "nested" else "one")
+    vb("click", target="#buy", timeout_ms=5000)
+    _until(lambda: site.posts)
+    assert vb("attr", target="body", name="data-seen")["value"] == "mouseenter,mousedown"
+
+
+@pytest.mark.parametrize("verb,args", [
+    ("dblclick", {"target": "#buy"}), ("check", {"target": "#box"}), ("select", {"target": "#own", "label": "Red"}),
+    ("dismiss_banners", {})])
+def test_the_other_verbs_on_a_restless_target(shapes, verb, args):
+    show, site = shapes
+    vb = show("more")
+    said = vb(verb, **args)
+    _until(lambda: site.posts)
+    assert site.posts == (2 if verb == "dblclick" else 1), said
+
+
+def test_a_menu_that_is_open_stays_open(shapes):
+    show, site = shapes
+    vb = show("menu")
+    vb("hover", target="#menu")
+    vb("click", target="#buy", timeout_ms=5000)
+    _until(lambda: site.posts)
+    assert site.posts == 1
+
+
 # ─── the rule itself ───────────────────────────────────────────────────────
 class _Frame:
     """Hears `counts`, one after the other, and then the last one for ever."""

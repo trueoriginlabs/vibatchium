@@ -601,12 +601,12 @@ def _of_command(exc: Exception, until: _Until, ms: int) -> Exception:
     return until.of_all(type(exc)(said), ms) if isinstance(exc, PlaywrightTimeoutError) else type(exc)(said)
 
 
-async def _reached(page, loc, left: int, until: _Until) -> int:
+async def _reached(page, loc, left: int, until: _Until, *, beside: bool = True) -> int:
     """If the target is in an iframe of another site: wait until the mouse reaches it (reach.py).
     Returns the time that is left."""
     end = time.monotonic() + left / 1000
     try:
-        await _reach.reach(page, loc, until.what, left, across=until.across, limit_ms=until.limit_ms)
+        await _reach.reach(page, loc, until.what, left, across=until.across, limit_ms=until.limit_ms, beside=beside)
     except PlaywrightTimeoutError as exc:
         raise _of_command(exc, until, left) from exc
     return max(200, int((end - time.monotonic()) * 1000))
@@ -3485,7 +3485,7 @@ def register_all(daemon) -> None:
                 if pos is not None:
                     set_cursor(entry, pos, entry.session.page)
                 more["delay"] = sample_dwell_ms()
-            left = await _reached(page, loc, left, until)
+            left = await _reached(page, loc, left, until, beside=not humanize)     # else it was there just now
             heard = await _hear_refused(loc, by_key=False) if refuses else None
             try:
                 _caller.stop_if_gone("click")
@@ -3581,7 +3581,7 @@ def register_all(daemon) -> None:
             except Exception as exc:
                 raise _of_command(exc, until, ms) from exc
         if until.across:
-            await _reached(page, loc, until.at_least_ms(), until)
+            await _reached(page, loc, until.at_least_ms(), until, beside=False)
         else:
             ms = until.at_least_ms()
             try:
@@ -3678,7 +3678,6 @@ def register_all(daemon) -> None:
                     if await bounded(frame.get_by_role("option").count(), "options"):
                         await bounded(page.keyboard.press("Escape"), "Escape", INPUT_TIMEOUT_S)
                 raise
-            await _reach.reach(page, option, "select", until.at_least_ms(), limit_ms=until.limit_ms)
             await option.click(timeout=until.at_least_ms())
             return {"selected": [text], "custom_dropdown": True}
         return {"selected": result}
