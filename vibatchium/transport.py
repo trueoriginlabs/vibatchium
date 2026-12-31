@@ -68,9 +68,9 @@ class Guard:
             raise DNSError(f"Could not resolve host: {host}", 6)
         port = urlsplit(url).port or (443 if url[:6].lower() == "https:" else 80)
         # A name without an address gets those of the others: curl must not look it up again. And
-        # curl takes `a.test.` for another name than `a.test`.
+        # curl takes `a.test.` for another name than `a.test`. An IPv6 address is no name: nothing to look up.
         return [f"{n}:{port}:" + ",".join(f"[{ip}]" if ":" in ip else ip for ip in ips or every)
-                for name, ips in found.items() for n in (name.rstrip("."), name.rstrip(".") + ".")]
+                for name, ips in found.items() if ":" not in name for n in (name.rstrip("."), name.rstrip(".") + ".")]
 
 
 def _origin(url: str) -> tuple:

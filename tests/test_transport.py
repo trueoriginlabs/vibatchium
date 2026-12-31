@@ -10,7 +10,7 @@ import zlib
 
 import pytest
 
-from vibatchium import fetch, proxy, search
+from vibatchium import fetch, proxy, search, transport
 
 pytest.importorskip("curl_cffi.requests")
 
@@ -216,6 +216,15 @@ async def test_curl_uses_the_address_that_was_checked(servers, get, monkeypatch,
     out = await get(f"http://{host}:{servers[0].port}/to/302?http://b.test:{servers[0].port}/")
     assert out["ok"] and out["result"]["body"] == "ok" and "b.test" in asked, out
     assert len(asked) == len(set(asked))
+
+
+@pytest.mark.parametrize("url", ["http://[2606:4700:4700::1111]/", "https://[2606:4700:4700::1111]:8443/x"])
+async def test_an_ipv6_address_is_not_pinned(url):
+    """curl can't read a pin whose name is one, and there is no name to look up."""
+    guard = transport.Guard("fetch", proxied=False)
+    assert await guard.check(url) == []
+    with pytest.raises(ValueError, match="internal"):
+        await guard.check("http://[0:0:0:0:0:0:0:1]/")
 
 
 async def test_a_name_without_an_address_is_not_asked_for_again(servers, get, monkeypatch):
