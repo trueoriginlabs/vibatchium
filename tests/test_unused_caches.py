@@ -41,7 +41,8 @@ def _profile(where, name, days=30):
 
 
 def _files(p):
-    return sorted(str(f.relative_to(p)) for f in p.rglob("*") if f.is_file())
+    # `rglob` fails if the daemon deletes a folder meanwhile.
+    return sorted(os.path.relpath(os.path.join(root, n), p) for root, _, files in os.walk(p) for n in files)
 
 
 ALL, BARE = sorted((*KEPT, *CACHES)), sorted(KEPT)

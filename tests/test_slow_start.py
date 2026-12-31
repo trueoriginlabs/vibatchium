@@ -243,6 +243,7 @@ def test_a_throwaway_start_that_fails_keeps_its_proxy(rig):
     assert (rig.daemon.home / ".config/vibatchium/profiles/tmp/proxy.json").exists()
 
 
+@pytest.mark.timeout(180)        # the limit itself is about 90 s
 def test_the_limit(rig):
     hanging = rig.later("start", "stuck", headless=True, browser_binary=rig.hangs)
     error, took = hanging.result(130)

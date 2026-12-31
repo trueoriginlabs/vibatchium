@@ -235,6 +235,7 @@ def test_the_others_say_so_within_their_limit(vb, cmd, args):
     _says_so(*_timed(vb.error, cmd, **args, **LIMIT), 3)
 
 
+@pytest.mark.timeout(240)        # several of about 30 s, four at a time
 def test_those_without_a_limit_of_their_own_too(vb):
     def one(n):
         def at(cmd, **args):

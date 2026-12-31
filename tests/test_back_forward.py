@@ -411,7 +411,14 @@ def _buy_in(vb, path, name):
     """Send the form in the iframe `name` of a page. Gives how many were sent up to then."""
     vb.go(path)
     vb("frame", name=name)
-    vb("click", target="#buy")
+    sent = vb.site.posts
+    for _ in range(3):      # until the server has the form
+        vb("click", target="#buy")
+        end = time.monotonic() + 5
+        while vb.site.posts == sent and time.monotonic() < end:
+            time.sleep(0.05)
+        if vb.site.posts > sent:
+            break
     assert vb("wait_selector", selector="text=Thank you")
     vb("frame")
     return vb.site.posts
