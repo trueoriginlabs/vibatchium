@@ -99,7 +99,7 @@ vb --session work fetch https://api.example.com/v1/me
 vb search "site reliability postmortem" -n 20 --urls
 ```
 
-**Status:** alpha, active development. **4,465 tests** green in CI (Linux,
+**Status:** alpha, active development. **4,562 tests** green in CI (Linux,
 Python 3.11–3.14). Coding agents: read [`AGENTS.md`](AGENTS.md) first — the
 one-call recipes and the traps worth skipping.
 
@@ -148,7 +148,9 @@ vb read https://example.com                         # a public page as Markdown,
 
 `vb read` asks as nobody in particular: no cookies, no login, no session. It takes a browser only if a plain
 request is refused or has little text, and says on stderr which way it was. Without a browser, a site may send
-less than a person sees, and `read` can't know that. If you need everything, use `vb explore`.
+less than a person sees, and `read` can't know that. If you need everything, use `vb explore`. The text of iframes
+is in neither. `read` gives out nothing from a private address, but in its browser the images, stylesheets and
+scripts that a page asks for aren't checked, so a page can send requests into your local network.
 
 For an agent that should look and do nothing else, `vb mcp --caps read` has only `read` and `status`. That is no
 barrier for an agent that also has a shell. And looking isn't nothing: the site sees the address that is opened,

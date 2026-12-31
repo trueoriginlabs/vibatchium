@@ -30,13 +30,17 @@ remove say so, and what to use instead.
   else matters goes to stderr: which way it was, the status, the final address, and whether text is missing.
 - Limit: without a browser, a site may send less than a person sees, and `read` can't know that. If you need everything,
   use `vb explore`. `scripts_ran: false` means that parts of the page may be missing, prices and lists above all.
-- What stands in menus, headers, footers and short buttons is left out and counted (`more_text`). A plain request
-  reads 5 MB at most.
+- What stands in menus, headers, footers and short buttons is left out and counted (`more_text`). `read` takes 5 MB
+  of a page at most.
+- The text of iframes isn't in it, and `explore` doesn't have it either. That of web components can be missing.
+- `--timeout-ms` is for the plain request and for reading what came. The browser gets 45 seconds more than that, after
+  up to 60 seconds of waiting for a place.
 - If the session that other commands would use has a proxy, `read` stops and asks for one, because the site would see
   your own address. Of a browser that you attached vb doesn't know that, so there it goes ahead.
 - Private addresses are refused, at redirects and in frames too. Limits: with `--proxy` the proxy decides where a name
-  leads. In the browser, what the scripts of a page ask for isn't checked, so a page can reach your local network that
-  way, and Chrome looks up a name again by itself.
+  leads. In the browser, the images, stylesheets, scripts and other things that a page asks for aren't checked, so a
+  page can send requests into your local network that way. Its text is never of a private address, except that Chrome
+  looks up a name again by itself.
 - **`vb mcp --caps read`** is a set for an agent that should only look: `read`, and a `status` that says the version. It is
   no barrier for an agent that also has a shell, and opening an address can already change something at a site.
 
@@ -62,6 +66,15 @@ table with what to use instead.
 - What `vb setup` writes for agents, the list of MCP tools and the advice at a bot wall no longer recommend them.
 - Limits: agents that share a session hear it once between them, and a script that throws stderr away doesn't hear it.
 
+### security: two smaller holes in the live view and `verify_url`
+
+- **Live view:** the page with the list of sessions showed names and addresses in a way that could run a script hidden in
+  them, with the rights of that page. It concerns you if you use the live view and open that list while a session is
+  at an address that somebody else has prepared. A web page couldn't bring this about by itself in our tests. Now they
+  are shown as text, also on the page of a single session.
+- **`verify_url`** with `check_http` also took addresses of local files. It never gave their content, but said whether
+  such a file exists. Now it takes http and https only.
+
 ### fix: `vb setup` and the files it writes to
 
 - `vb setup` and `vb update` replace exactly what stands between vb's two marks in a file such as `CLAUDE.md`, and keep
@@ -70,11 +83,14 @@ table with what to use instead.
 - **Before,** text of your own between the marks was lost without a word. **Now** vb keeps a copy of the old block and says
   where. If your own text outside of the block still names a command that is going, vb says so and doesn't touch it.
 - `vb update` shows all notes of the setup. It used to show only the one about `--caps`.
+- A file that you made read-only is left as it is.
 
 ### fix: `fetch` and `search`
 
 - Every redirect is checked like the first address, and the request goes to the address that was checked. **Before,** only
   the first one was checked.
+  That was a stated limit: only the address you give was checked. If an agent of yours fetches addresses that it found
+  on pages, update.
 - Reading ends at `max_body`. It used to be applied after all of the answer had been read.
 
 ### fix: sessions and browsers that stand still
@@ -90,6 +106,13 @@ table with what to use instead.
 
 - The README says how to use Brave as the browser of a session, and that the answers of `fetch` and `search` are scanned
   for hidden instructions, with what the scan misses.
+
+### fix: smaller ones
+
+- `extract` on a page with very many lists in lists no longer takes gigabytes of memory. From the 32nd level on, a list
+  isn't indented any further.
+- `vb serve` and `vb mcp` with a terminal as their output write to it as they are.
+- `start` right after `session close` waits for the browser that is still ending. It could be an error.
 
 ## [0.26.0] — 2026-12-31
 
