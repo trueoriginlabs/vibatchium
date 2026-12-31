@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -109,8 +110,9 @@ def pages(inside):
         "/ahead-hop": ahead("prefetch", "/hop"), "/hop": to(inside.url + "/in"),
         "/ahead-text": ahead("prefetch", inside.url + "/words"),
         "/frames": f"<title>both</title><frameset cols='*,*'><frame src=/plain><frame src='{inside.url}/in'></frameset>",
-        "/frames-late": f"<head><title>both</title>{into_frame}</head><frameset cols='*,*'><frame src=/plain><frame src=/hop2></frameset>",
+        "/frames-late": f"<head><title>both</title>{into_frame}<script defer src=/a-second></script></head><frameset cols='*,*'><frame src=/plain><frame src=/hop2></frameset>",
         "/hop2": page("second", LONG),
+        "/a-second": lambda ask: (time.sleep(1), ask.answer("")),       # the page isn't read before that
         "/big-in-the-browser": "<title>big</title><div id=app></div><script>app.innerHTML = '<p>' + 'many words '.repeat(600000)</script>",
         "/slow-to-read": "<title>slow</title>" + LONG + "<ul><li><b><i>x</i></b></li></ul>" * 110_000,
         "/plain": page("plain", LONG), "/shell": SHELL,
@@ -501,6 +503,35 @@ def test_a_frameset_without_the_frame_that_is_refused(vb, inside, path):
     said = json.dumps(out)
     assert out["title"] == "both" and "ordinary words" in out["markdown"] and out.get("incomplete") is True, out
     assert "inside" not in said and "ERR_" not in said and "blocked" not in said and "chrome-error" not in said, said
+
+
+@pytest.mark.parametrize("begins", [False, True])
+def test_a_frame_that_is_still_loading_is_not_left_out_in_silence(vb, pages, begins):
+    done = threading.Event()
+
+    def slow(ask):
+        if begins:
+            ask.send_response(200)
+            ask.send_header("Content-Type", "text/html")
+            ask.end_headers()
+            ask.wfile.write(b"<h1>second</h1>")
+            ask.wfile.flush()
+        done.wait(50)
+        ask.close_connection = True
+    pages["/slow-frame"] = slow
+    pages["/frames-slow"] = "<title>both</title><frameset cols='*,*'><frame src=/plain><frame src=/slow-frame></frameset>"
+    try:
+        out = _read(vb, "/frames-slow")
+    finally:
+        done.set()
+    assert "ordinary words" in out["markdown"] and out.get("incomplete") is True, out
+
+
+def test_a_frame_that_is_empty_on_purpose(vb, pages):
+    pages["/frames-empty"] = ("<title>both</title><frameset cols='*,*,*'><frame src=/plain><frame><frame src=about:blank>"
+                              "</frameset>")
+    out = _read(vb, "/frames-empty")
+    assert "ordinary words" in out["markdown"] and "incomplete" not in out, out
 
 
 def test_a_big_page_in_the_browser(vb):

@@ -35,6 +35,8 @@ update.
   use `vb explore`. `scripts_ran: false` means that parts of the page may be missing, prices and lists above all.
 - What stands in menus, headers, footers and short buttons is left out and counted (`more_text`). `read` takes 5 MB
   of a page at most.
+- A page made of frames (`<frameset>`) is read as its frames. If one is refused, or is still loading, it says so
+  (`incomplete`).
 - The text of iframes isn't in it, and `explore` doesn't have it either. That of web components can be missing.
 - `--timeout-ms` is for the plain request and for reading what came. The browser gets 45 seconds more than that, after
   up to 60 seconds of waiting for a place.

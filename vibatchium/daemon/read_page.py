@@ -134,6 +134,9 @@ async def _in_a_thread(d, timeout_s: float, job, *args, **how):
 # All of it from one moment: another page can come at any time.
 _TAKE_JS = """([what, limit]) => {
   const out = {url: document.URL, title: document.title, kind: document.contentType, frames: !!document.querySelector('frameset')};
+  // A frame that hasn't begun to load holds an empty page, which this one may look into.
+  out.waits = [...document.querySelectorAll('frame')].some(f => /^https?:/.test(f.src) && f.contentDocument?.URL === 'about:blank');
+  out.loading = document.readyState === 'loading';
   const root = document.body || document.documentElement;
   const text = what === 'html' ? document.documentElement.outerHTML : what === 'text' ? root.innerText ?? root.textContent : '';
   return {...out, text: text.slice(0, limit), cut: text.length > limit};
@@ -173,8 +176,9 @@ class _Seen:
     async def _of(self, frame, what: str, left: int) -> list[str]:
         got = await self._take(frame, _TAKE_JS, [what, left])
         if not got["frames"]:
-            self.cut |= got["cut"]
+            self.cut |= got["cut"] or got["loading"] and frame.parent_frame is not None
             return [got["text"]]
+        self.missing |= got["waits"]
         out: list[str] = []         # a frameset has no text of its own
         for child in frame.child_frames:
             try:
