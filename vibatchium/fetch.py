@@ -372,7 +372,13 @@ def cookies_for_url(cookies: list[dict], url: str):
     return jar
 
 
+#: Shared by the customers of a provider, and VPNs between a user's own machines give these out.
+_SHARED = ipaddress.ip_network("100.64.0.0/10")
+
+
 def _ip_is_internal(ip: ipaddress._BaseAddress) -> bool:
+    if (getattr(ip, "ipv4_mapped", None) or ip) in _SHARED:
+        return True
     return bool(
         ip.is_loopback or ip.is_link_local or ip.is_private
         or ip.is_reserved or ip.is_multicast or ip.is_unspecified

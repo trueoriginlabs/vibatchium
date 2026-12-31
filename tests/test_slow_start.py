@@ -453,6 +453,18 @@ def test_close_ends_a_browser_that_was_started_ahead(tmp_path, site, wait):
         rig.close()
 
 
+def test_the_lock_is_free_while_close_ends_a_wedged_browser(wedged):
+    close = wedged.later("session_close", name="acct")
+    time.sleep(0.3)
+    [_, listed], [out, took] = (wedged.later("session_list").result(40), wedged.later("start", "new", headless=True).result(40))
+    assert listed < 1 and out["started"] and took < 5 and not close.done(), (listed, out, took)
+    # Its own session waits until the profile is free, or says that it isn't yet.
+    again, _ = wedged.later("start", "acct", headless=True).result(60)
+    assert close.result(40)[0]["closed"] is True
+    assert "started" in again or "ending" in again or "in use" in again, again
+    assert len(_browsers(wedged, "acct")) == ("started" in again)
+
+
 def test_the_daemon_ends_beside_a_wedged_browser(wedged):
     wedged("shutdown")
     wedged.daemon._proc.wait(40)

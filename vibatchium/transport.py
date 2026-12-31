@@ -119,7 +119,7 @@ async def request(cc, method: str, url: str, *, guard: Guard, pins: list[str], t
                     elif login.username is not None and "@" not in urlsplit(url).netloc:
                         more["auth"] = (unquote(login.username), unquote(login.password or ""))
                     send = {k: v for k, v in (headers or {}).items()
-                            if at_home or k.lower() not in ("authorization", "cookie")}
+                            if at_home or k.lower() not in ("authorization", "cookie", "host")}
                 raise ValueError(f"{guard.verb} gave up after {MAX_REDIRECTS} redirects, the last one to {url[:200]}")
         except TimeoutError:
             raise TimeoutError(f"{guard.verb} had no complete answer within {timeout_s:g} s") from None

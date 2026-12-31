@@ -1561,7 +1561,9 @@ class SessionRegistry:
         entry = self._entries.pop(name, None)
         if entry is None:
             if (note := self._starting.get(name)) is None:
-                return await self.cancel_prewarm(name)      # one that was started ahead, if there is one
+                # One that was started ahead, if there is one. If it stands still, others needn't wait for its end.
+                async with self.mutate_lock.given_back() if self.mutate_lock.mine() else contextlib.nullcontext():
+                    return await self.cancel_prewarm(name)
             log.info("session %s closed while its browser is starting", name)
             note.close()        # whoever starts it sees to the rest
             return True

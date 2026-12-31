@@ -273,6 +273,12 @@ async def test_logins_stay_with_the_first_address(send):
     assert "c=1" not in (away[2]["Cookie"] or "")
 
 
+async def test_a_host_header_stays_with_the_first_address(send, servers):
+    _, away, home = await send(back=True, headers={"host": "shop.example"})
+    port = servers[0].port
+    assert (away[2]["Host"], home[2]["Host"]) == (f"two.test:{port}", "shop.example")
+
+
 async def test_a_login_in_the_address_goes_along_at_home_only(send, servers):
     _, second = await send(to="one.test", login="al%40x:p%2Fw@")
     assert second[2]["Authorization"] == "Basic YWxAeDpwL3c="

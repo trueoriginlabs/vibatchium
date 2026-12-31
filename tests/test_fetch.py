@@ -340,7 +340,14 @@ def test_host_is_internal_blocks_loopback_linklocal_private():
     assert fetch.host_is_internal("::1") is True
 
 
+@pytest.mark.parametrize("host", ["100.64.0.0", "100.100.100.100", "100.127.255.255", "::ffff:100.64.0.1", "0x64400001"])
+def test_addresses_that_vpns_give_are_internal(host):
+    """100.64.0.0/10: some connect a user's own machines with it."""
+    assert fetch.host_is_internal(host) is True and fetch.names_this_network(host) is True
+
+
 def test_host_is_internal_allows_public_ip():
+    assert not any(map(fetch.host_is_internal, ("100.63.255.255", "100.128.0.0")))
     assert fetch.host_is_internal("93.184.216.34") is False    # example.com (literal)
     assert fetch.host_is_internal("") is False
 
