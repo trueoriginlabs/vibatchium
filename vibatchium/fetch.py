@@ -543,3 +543,18 @@ def decode_body(raw: bytes, cut: bool) -> tuple[str, bool]:
                 except UnicodeDecodeError:
                     continue
         return base64.b64encode(raw).decode(), False
+
+
+def truncate_body(raw: bytes | None, max_body: int) -> tuple[str, bool, bool]:
+    """``(value, truncated, is_text)``. Only for a daemon of 0.26.0 that was still running when this file came:
+    its `fetch` and `search` look for the name here. Can go in 0.28.0."""
+    raw = raw or b""
+    truncated = bool(max_body) and len(raw) > max_body
+    if truncated:
+        raw = raw[:max_body]
+    for back in range(4 if truncated else 1):       # the cut can be in the middle of a character
+        try:
+            return raw[:len(raw) - back].decode("utf-8"), truncated, True
+        except UnicodeDecodeError:
+            continue
+    return base64.b64encode(raw).decode(), truncated, False
