@@ -423,6 +423,36 @@ def test_a_wedged_browser_makes_room_for_a_session(wedged):
     assert wedged("go", "job", url=wedged.site.url + "/one")["title"] == "one"
 
 
+def test_a_wedged_browser_is_not_taken_by_its_own_session(wedged):
+    """`start` used to hand it over, and every command after that ran into its limit."""
+    began = time.monotonic()
+    assert wedged("start", "acct", headless=True)["started"]
+    assert time.monotonic() - began < 12
+    assert wedged("go", "acct", url=wedged.site.url + "/one")["title"] == "one"
+
+
+def test_the_lock_is_free_while_a_wedged_browser_is_ended(wedged):
+    delete = wedged.later("session_delete", name="acct")
+    time.sleep(0.3)
+    out, took = wedged.later("start", "new", headless=True).result(40)
+    assert out["started"] and took < 5 and not delete.done(), (out, took)
+    assert delete.result(40)[0]["deleted"] is True
+
+
+@pytest.mark.parametrize("wait", [0, 3], ids=["while it starts", "when it is there"])
+def test_close_ends_a_browser_that_was_started_ahead(tmp_path, site, wait):
+    rig = Rig(tmp_path, site, VIBATCHIUM_WARM="both")
+    try:
+        rig("session_new", name="acct")
+        time.sleep(wait)
+        assert rig("session_close", name="acct")["closed"] is True
+        assert not _browsers(rig, "acct") and not rig.session("acct").get("prewarmed")
+        assert rig("session_close", name="acct")["closed"] is False
+        assert (rig.daemon.home / ".config/vibatchium/profiles/acct").is_dir()
+    finally:
+        rig.close()
+
+
 def test_the_daemon_ends_beside_a_wedged_browser(wedged):
     wedged("shutdown")
     wedged.daemon._proc.wait(40)

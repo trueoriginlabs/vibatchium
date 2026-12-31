@@ -196,6 +196,14 @@ def chrome_running(profile_dir: str | os.PathLike) -> bool:
     return not cmd or bool(relative) or any(f in cmd for f in folders)
 
 
+def chrome_inside(folder: str | os.PathLike) -> str | None:
+    """The first folder in this one, at any depth, that is a profile a Chrome has open."""
+    for path, _, files in os.walk(folder):
+        if "SingletonLock" in files and path != os.fspath(folder) and chrome_running(path):
+            return os.path.relpath(path, folder)
+    return None
+
+
 def clear_stale_singletons(profile_dir: str | os.PathLike, *,
                            pid_alive: Callable[[int], bool] = _pid_alive,
                            hostname: str | None = None) -> bool:

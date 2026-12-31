@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import types
 from urllib.parse import parse_qs, urlsplit
 
 from vibatchium.client import DaemonError
@@ -30,6 +31,8 @@ async def _nothing(*_):
     pass
 
 
+# A tab that answers.
+PAGE = types.SimpleNamespace(evaluate=_nothing)
 # For a made-up session: what a real one has to do with inputs.
 NO_INPUTS = {"noticed": None, "pulse": None, "input_watch": _nothing_seen, "input_begins": _nothing, "forget_input": _nothing}
 

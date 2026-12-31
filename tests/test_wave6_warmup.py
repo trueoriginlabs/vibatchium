@@ -53,6 +53,7 @@ async def test_headed_request_does_not_claim_headless_prewarm(monkeypatch):
     from vibatchium.daemon.registry import SessionRegistry
     from vibatchium.daemon import backends
 
+    from .local_site import PAGE
     calls = {"launch": 0, "closed": []}
 
     async def fake_launch(backend, pdir, *, headless, pw=None, proxy=None,
@@ -91,7 +92,7 @@ async def test_headed_request_does_not_claim_headless_prewarm(monkeypatch):
         monkeypatch.setattr(reg2, "_ensure_pw", fake_ensure_pw)
         calls["launch"] = 0
         pdir_b = base / "headless"
-        warm_b = SimpleNamespace(headless=True, profile_dir=pdir_b, mode="launch")
+        warm_b = SimpleNamespace(headless=True, profile_dir=pdir_b, mode="launch", page=PAGE)
         reg2._warm_sessions["headless"] = warm_b
         entry_b = await reg2.create("headless", profile_dir=pdir_b, headless=True)
         assert entry_b.session is warm_b, (

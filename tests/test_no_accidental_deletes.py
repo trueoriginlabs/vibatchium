@@ -15,6 +15,8 @@ import vibatchium as vb
 from vibatchium import caps, login
 from vibatchium.daemon import registry as R
 
+from .local_site import PAGE
+
 
 @pytest.fixture
 def reg(tmp_path, monkeypatch):
@@ -143,7 +145,7 @@ async def _session_new(reg, monkeypatch, name):
     warm = R.PROFILES_DIR / name            # what the Chrome started ahead of time does
     (warm / "Default").mkdir(parents=True, exist_ok=True)
     reg._warm_sessions[name] = types.SimpleNamespace(
-        profile_dir=warm, headless=True, mode="launch", browser_binary=None)
+        profile_dir=warm, headless=True, mode="launch", browser_binary=None, page=PAGE)
     return warm
 
 

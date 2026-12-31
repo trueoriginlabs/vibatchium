@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -260,6 +261,34 @@ async def test_a_browser_started_ahead_that_does_not_go_keeps_the_profile(held, 
     out = await held.call("session_delete", name="account")
     assert not out["ok"] and "started ahead" in out["error"] and account.exists(), out
     assert (await held.call("clean", apply=True, older_than=0))["result"]["categories"]["profiles"]["count"] == 0
+
+
+@pytest.fixture
+def foreign(held):
+    """A profile with another one in it, which a Chrome that isn't this daemon's has open."""
+    account = _profile(held.profiles, "account")
+    inner = account / "work" / "inner"
+    inner.mkdir(parents=True)
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", f"--user-data-dir={inner}"])
+    (inner / "SingletonLock").symlink_to(f"{socket.gethostname()}-{other.pid}")
+    yield SimpleNamespace(account=account, end=lambda: (other.kill(), other.wait()))
+    other.kill()
+    other.wait()
+
+
+async def test_a_foreign_browser_in_a_folder_in_the_profile_keeps_it(held, foreign):
+    out = await held.call("session_delete", name="account")
+    assert not out["ok"] and "'work/inner'" in out["error"] and foreign.account.exists(), out
+    foreign.end()
+    assert (await held.call("session_delete", name="account"))["result"]["deleted"] is True
+
+
+async def test_and_a_throwaway_one_too(held, foreign):
+    held.registry._remove_throwaway("account", foreign.account)
+    assert foreign.account.exists()
+    foreign.end()
+    held.registry._remove_throwaway("account", foreign.account)
+    assert not foreign.account.exists()
 
 
 # ─── what writes ────────────────────────────────────────────────────────

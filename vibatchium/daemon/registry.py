@@ -1049,6 +1049,10 @@ class SessionRegistry:
         if (user := self.user_of(folder)) is not None:
             log.warning("ephemeral session %s: its profile stays, session %s has it now", name, user)
             return
+        from ..login import chrome_inside
+        if (inner := chrome_inside(folder)) is not None:
+            log.warning("ephemeral session %s: its profile stays, a Chrome has %s in it open", name, inner)
+            return
         try:
             if folder.exists():
                 _remove_profile(folder)
@@ -1194,19 +1198,25 @@ class SessionRegistry:
         note.stop_if_closed()
         warm = self._warm_sessions.pop(name, None)
         await self._send_away_warm(pdir)        # that of another name
-        if (warm is not None and backend == "patchright"
+        fits = (warm is not None and backend == "patchright"
                 and warm.profile_dir == pdir and warm.headless == headless
                 and proxy_cfg is None and geo_cfg is None
                 and not gpu_on  # prewarm never launches with GPU, so gpu_on=True → cold
                 and display_cfg is None  # ...nor with a device-scale pin
                 and getattr(warm, "browser_binary", None) == want_binary
-                and persona_cfg is None):  # ...nor with a persona
+                and persona_cfg is None)  # ...nor with a persona
+        try:
+            silent = fits and not await self._answers(warm)
+        except asyncio.CancelledError:
+            self._warm_sessions[name] = warm        # nobody else knows it now
+            raise
+        if fits and not silent:
             sess = warm
             log.info("session %s claimed pre-warmed Chrome", name)
         else:
             if warm is not None:
-                # Pre-warm doesn't match request — close it to free RAM
-                await self._end_browser(name, warm.profile_dir, warm)
+                # Pre-warm doesn't match request, or stands still — close it to free RAM
+                await self._end_browser(name, warm.profile_dir, warm, patience_s=1 if silent else None)
             # Gate a genuinely ADDITIVE cold launch only (warm is None), and again: it may
             # have waited for its place. A mismatched warm closed just above is
             # swapped for a fresh Chrome ⇒ net RAM-neutral, so don't refuse it on
@@ -1537,7 +1547,7 @@ class SessionRegistry:
         (unless the session was started `ephemeral`, in which case the dir is
         removed after teardown — see Wave 7.8 below; 'default' is never removed).
 
-        Returns True if the session was running and is now closed.
+        Returns True if the session was running, or its browser started ahead, and is now closed.
         Idempotent — closing an absent session returns False without error.
 
         Wave 7.7.3: when VIBATCHIUM_WARM_RECYCLE=1, also re-prewarm this
@@ -1551,7 +1561,7 @@ class SessionRegistry:
         entry = self._entries.pop(name, None)
         if entry is None:
             if (note := self._starting.get(name)) is None:
-                return False
+                return await self.cancel_prewarm(name)      # one that was started ahead, if there is one
             log.info("session %s closed while its browser is starting", name)
             note.close()        # whoever starts it sees to the rest
             return True
@@ -1561,20 +1571,31 @@ class SessionRegistry:
         await self._shut(name, entry)
         return True
 
-    async def _end_browser(self, name: str, folder: Path, sess: BrowserSession) -> None:
+    @staticmethod
+    async def _answers(sess: BrowserSession) -> bool:
+        """It may have stood still since it was started ahead."""
+        try:
+            await bounded(sess.page.evaluate("1"), "the browser started ahead", 3)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            log.warning("the browser that was started ahead doesn't answer (%s), so another one is started", exc)
+            return False
+
+    async def _end_browser(self, name: str, folder: Path, sess: BrowserSession,
+                           patience_s: float | None = None) -> None:
         """Close a browser that no session has any more. One that stands still never answers that, so after
-        `CLOSE_S` it is ended. Until it is gone its folder is in use."""
+        `patience_s`, or `CLOSE_S`, it is ended. Until it is gone its folder is in use."""
         note = _starting.Starting(name, False, folder, attaches=sess.mode == "attach")
-        note.leftover = asyncio.ensure_future(self._close_or_kill(name, folder, sess))
+        note.leftover = asyncio.ensure_future(self._close_or_kill(name, folder, sess, patience_s or CLOSE_S))
         self._keep_leftover(note)
         await asyncio.wait({note.leftover})
 
     @staticmethod
-    async def _close_or_kill(name: str, folder: Path, sess: BrowserSession) -> None:
+    async def _close_or_kill(name: str, folder: Path, sess: BrowserSession, patience_s: float) -> None:
         from .. import login
         from . import backends as _backends
         try:
-            await bounded(_backends.close(sess), "closing the browser", CLOSE_S)
+            await bounded(_backends.close(sess), "closing the browser", patience_s)
         except Exception as exc:  # noqa: BLE001
             log.warning("close_session(%s) failed: %s", name, exc)
             # A timed-out close leaves Chrome ALIVE holding the profile's
@@ -1678,13 +1699,15 @@ class SessionRegistry:
             # `create_task` raced the rmtree below — if a prewarm was mid-launch
             # (Chrome writing into the profile dir), rmtree could delete files out
             # from under it, leaving a corrupt/failed Chrome or an orphaned process.
-            # Awaiting drains/cancels the in-flight launch first.
-            await self._send_away_warm(pdir)
+            # Awaiting drains/cancels the in-flight launch first. Others needn't wait for that: one that
+            # stands still takes some seconds. `_delete_profile` asks who has the folder afterwards.
+            async with self.mutate_lock.given_back():
+                await self._send_away_warm(pdir)
             return self._delete_profile(name, pdir)
 
     def _delete_profile(self, name: str, pdir: Path) -> bool:
         """Without an `await` between the questions and the deed."""
-        from ..login import chrome_running
+        from ..login import chrome_inside, chrome_running
         self._refuse_if_used(pdir)
         if self.user_of(pdir) is not None:
             raise RuntimeError(f"the browser that was started ahead on the profile {name!r} is still ending. Try again in "
@@ -1693,6 +1716,9 @@ class SessionRegistry:
             raise RuntimeError(
                 f"the profile {name!r} is open in a Chrome that this daemon didn't start, "
                 f"for example a `vb show` window. Close that first")
+        if (inner := chrome_inside(pdir)) is not None:
+            raise RuntimeError(f"the folder {inner!r} in the profile {name!r} is open in a Chrome that this daemon didn't "
+                               f"start. Close that first")
         # Defence in depth for the rmtree below. Callers are supposed to hand us
         # a validated bare name, but a single gap upstream turns this into
         # arbitrary directory deletion — `PROFILES_DIR / "../../x"` resolves
