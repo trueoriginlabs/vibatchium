@@ -469,11 +469,12 @@ async def test_custom_binary_never_triggers_chrome_auto_install(monkeypatch, tmp
 
 async def test_pinned_request_never_claims_a_channel_prewarm(monkeypatch, tmp_path,
                                                             fake_bin):
+    from .local_site import PAGE
     from vibatchium.daemon import backends as _backends
     from vibatchium.daemon.registry import SessionRegistry
     reg = SessionRegistry()
     warm = SimpleNamespace(profile_dir=tmp_path, headless=True, mode="launch",
-                           browser_binary=None)
+                           browser_binary=None, page=PAGE)
     fresh = SimpleNamespace(profile_dir=tmp_path, headless=True, mode="launch")
     reg._warm_sessions["s"] = warm
     closed = []
@@ -490,11 +491,12 @@ async def test_pinned_request_never_claims_a_channel_prewarm(monkeypatch, tmp_pa
 
 
 async def test_matching_prewarm_is_still_claimed(monkeypatch, tmp_path, fake_bin):
+    from .local_site import PAGE
     from vibatchium.daemon.registry import SessionRegistry
     reg = SessionRegistry()
     bb.save_session_browser(tmp_path, str(fake_bin))
     warm = SimpleNamespace(profile_dir=tmp_path, headless=True, mode="launch",
-                           browser_binary=str(fake_bin))
+                           browser_binary=str(fake_bin), page=PAGE)
     reg._warm_sessions["s"] = warm
     entry = await reg.create("s", profile_dir=tmp_path, headless=True)
     assert entry.session is warm

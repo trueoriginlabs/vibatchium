@@ -267,6 +267,7 @@ async def test_gpu_off_injects_no_args(monkeypatch, tmp_path):
 async def test_warm_guard_refuses_gpu_claim(monkeypatch, tmp_path):
     """A GPU-on request must NOT claim a non-GPU pre-warmed Chrome — it must close the
     warm and cold-launch fresh (registry.py warm-claim guard `and not gpu_on ...`)."""
+    from .local_site import PAGE
     from vibatchium.daemon.registry import SessionRegistry
     from vibatchium.daemon import backends as _b
     monkeypatch.setenv("VIBATCHIUM_WARM", "off")
@@ -274,7 +275,7 @@ async def test_warm_guard_refuses_gpu_claim(monkeypatch, tmp_path):
     gpu.save_session_gpu(tmp_path, {"on": True})       # gpu_on resolves True
     reg = SessionRegistry()
     warm = SimpleNamespace(profile_dir=tmp_path, headless=True, gpu=False,
-                           mode="launch", flags={})
+                           mode="launch", flags={}, page=PAGE)
     reg._warm_sessions["w"] = warm
     rec = {"cold": 0, "closed": []}
 

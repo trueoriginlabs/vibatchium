@@ -518,10 +518,11 @@ async def test_launch_for_rereads_persona_on_relaunch(monkeypatch, tmp_path):
 
 
 async def test_persona_request_never_claims_a_prewarm(monkeypatch, tmp_path):
+    from .local_site import PAGE
     from vibatchium.daemon import backends as _backends
     from vibatchium.daemon.registry import SessionRegistry
     reg = SessionRegistry()
-    warm = SimpleNamespace(profile_dir=tmp_path, headless=True, mode="launch")
+    warm = SimpleNamespace(profile_dir=tmp_path, headless=True, mode="launch", page=PAGE)
     fresh = SimpleNamespace(profile_dir=tmp_path, headless=True, mode="launch")
     reg._warm_sessions["s"] = warm
     monkeypatch.setattr(_backends, "close", _mk_async(None))

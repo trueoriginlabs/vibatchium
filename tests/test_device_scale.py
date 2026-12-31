@@ -257,10 +257,11 @@ async def test_launch_for_rereads_display_json_on_relaunch(monkeypatch, tmp_path
 async def test_scaled_request_never_claims_a_1x_prewarm(monkeypatch, tmp_path):
     # Prewarms launch with no overrides, so handing one to a scaled request would
     # hand back a silently-1x session. Same guard proxy/geo/gpu already get.
+    from .local_site import PAGE
     from vibatchium.daemon import backends as _backends
     from vibatchium.daemon.registry import SessionRegistry
     reg = SessionRegistry()
-    warm = SimpleNamespace(profile_dir=tmp_path, headless=True, mode="launch")
+    warm = SimpleNamespace(profile_dir=tmp_path, headless=True, mode="launch", page=PAGE)
     fresh = SimpleNamespace(profile_dir=tmp_path, headless=True, mode="launch")
     reg._warm_sessions["s"] = warm
     closed = []
@@ -280,9 +281,10 @@ async def test_scaled_request_never_claims_a_1x_prewarm(monkeypatch, tmp_path):
 async def test_unscaled_request_still_claims_a_prewarm(monkeypatch, tmp_path):
     # Regression guard on the other side: the new clause must not disable prewarming
     # for ordinary sessions (the whole point of Wave 6.1b).
+    from .local_site import PAGE
     from vibatchium.daemon.registry import SessionRegistry
     reg = SessionRegistry()
-    warm = SimpleNamespace(profile_dir=tmp_path, headless=True, mode="launch")
+    warm = SimpleNamespace(profile_dir=tmp_path, headless=True, mode="launch", page=PAGE)
     reg._warm_sessions["s"] = warm
     entry = await reg.create("s", profile_dir=tmp_path, headless=True)
     assert entry.session is warm

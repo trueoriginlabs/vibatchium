@@ -279,7 +279,8 @@ def test_nor_is_a_time_limit_of_vb_itself_on_a_page_that_answers(vb, cmd, args):
         args = {**args, "handle": vb("eval_handle", expr="document.body")["handle"]}
     _, log = _new_lines(vb, lambda: vb.error(cmd, **args))
     [line] = [x for x in log.splitlines() if f"{cmd} refused or gave up" in x]
-    assert "WARNING" in line and line.endswith("TimeoutError: the time limit was over") and "Traceback" not in log, log
+    says = "TimeoutError: the page's HTML: no answer from the page in" if cmd in ("html", "extract") else "TimeoutError: the time limit was over"
+    assert "WARNING" in line and says in line and "Traceback" not in log, log
 
 
 def test_a_time_limit_that_nobody_set_keeps_its_traceback():
