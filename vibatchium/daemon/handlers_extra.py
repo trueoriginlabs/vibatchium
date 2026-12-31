@@ -19,6 +19,7 @@ from pathlib import Path
 from . import elements, observe as _observe_mod
 from .browser import is_crash_error
 from .registry import current_session_ctx as _session_ctx
+from .reach import after_a_move, reach, reach_point
 from .settle import INPUT_TIMEOUT_S, MayHaveActed, bounded, picture
 from .. import fspolicy
 
@@ -327,6 +328,12 @@ def register_extra(daemon) -> None:
         from .ambient import get_cursor, set_cursor
         amb_on = d._ambient.is_on(_ctx.get())
         track = humanize or amb_on
+        if action in ("click", "dblclick"):
+            async def approach():
+                from ..humanize import humanized_move
+                await humanized_move(s.page, x, y, start=get_cursor(entry, s.page))
+                set_cursor(entry, (x, y), s.page)
+            left = await reach_point(s.page, x, y, f"mouse {action}", approach if humanize else None)
         if action == "click":
             if humanize:
                 from ..humanize import humanized_click
@@ -336,13 +343,11 @@ def register_extra(daemon) -> None:
                 )
                 set_cursor(entry, new_cursor, s.page)
             else:
-                await bounded(m.click(x, y, button=button), f"mouse {action}",
-                              INPUT_TIMEOUT_S, acts=True)
+                await bounded(m.click(x, y, button=button), f"mouse {action}", left, acts=True)
                 if track:
                     set_cursor(entry, (x, y), s.page)
         elif action == "dblclick":
-            await bounded(m.dblclick(x, y, button=button), f"mouse {action}",
-                              INPUT_TIMEOUT_S, acts=True)
+            await bounded(m.dblclick(x, y, button=button), f"mouse {action}", left, acts=True)
             if amb_on:
                 set_cursor(entry, (x, y), s.page)
         elif action == "move":
@@ -353,6 +358,8 @@ def register_extra(daemon) -> None:
             else:
                 await bounded(m.move(x, y, steps=int(args.get("steps", 1))),
                               "mouse move", 60)
+            if entry is None or not entry.flags.get("_buttons_down"):
+                await after_a_move(s.page, x, y)
             if track:
                 set_cursor(entry, (x, y), s.page)
         elif action == "down":
@@ -1794,6 +1801,7 @@ def register_extra(daemon) -> None:
         for cand in candidates[:max_clicks]:
             try:
                 loc = elements.resolve(s.page, snap, cand["ref"])
+                await reach(s.page, loc, "click", 5_000)
                 await loc.click(timeout=5_000)
                 clicked.append(cand)
             except Exception as exc:  # noqa: BLE001

@@ -22,6 +22,7 @@ from . import elements
 from . import freeze as _freeze
 from . import history as _history
 from . import lease as _lease
+from . import reach as _reach
 from ..gone import refusal
 from ..proxy import mask_logins, mask_userinfo, site_of
 from .action_errors import went_out
@@ -413,7 +414,8 @@ _CLICK_TARGET_JS = "els => {" + _REFUSED_JS + """
     return box.width > 0 && box.height > 0 && el.checkVisibility({visibilityProperty: true})
       && !el.closest(':disabled, [aria-disabled], label');
   };
-  return {n: els.length, plain: els.length === 1 && plain(els[0]),
+  """ + _reach.ACROSS_JS + """
+  return {n: els.length, plain: els.length === 1 && plain(els[0]), across: across(),
     refused: sends(button) ? refusedBy(button.form, button) : []};
 }"""
 
@@ -521,6 +523,7 @@ class _Until:
         self.what = what
         self.limit_ms = int(args.get("timeout_ms", 30_000)) or 24 * 3600 * 1000      # 0: no limit
         self._end = time.monotonic() + (self.limit_ms - args.get("_spent_ms", 0)) / 1000
+        self.across = False         # the target is in an iframe of another site
         # How much is left when a field that isn't ready has had its time.
         self.not_ready_left_ms = 0 if "timeout_ms" in args else self.limit_ms - _NOT_READY_MS
 
@@ -575,7 +578,7 @@ async def _until_ready(loc, until: _Until, *, editable: bool = False, checked: b
         limit = max(0.2, min(5.0, until.left_ms() / 1000))
         try:
             seen = await _look_at(loc, until.what, limit)
-            refuses, n = bool(seen["refused"]), seen["n"]
+            refuses, n, until.across = bool(seen["refused"]), seen["n"], seen["across"]
             ready = n > 1 or n == 1 and (
                 (seen["plain"] or await bounded(loc.is_visible(), until.what, limit)
                  and await bounded(loc.is_enabled(), until.what, limit))
@@ -590,6 +593,23 @@ async def _until_ready(loc, until: _Until, *, editable: bool = False, checked: b
         if ready or left <= last:
             return max(left, last), refuses
         await asyncio.sleep(_ASK_EVERY_S)
+
+
+def _of_command(exc: Exception, until: _Until, ms: int) -> Exception:
+    """The error of a step that comes before the action itself, as the error of the command."""
+    said = _re.sub(r"^Locator\.\w+", f"Locator.{until.what}", str(exc))
+    return until.of_all(type(exc)(said), ms) if isinstance(exc, PlaywrightTimeoutError) else type(exc)(said)
+
+
+async def _reached(page, loc, left: int, until: _Until) -> int:
+    """If the target is in an iframe of another site: wait until the mouse reaches it (reach.py).
+    Returns the time that is left."""
+    end = time.monotonic() + left / 1000
+    try:
+        await _reach.reach(page, loc, until.what, left, across=until.across, limit_ms=until.limit_ms)
+    except PlaywrightTimeoutError as exc:
+        raise _of_command(exc, until, left) from exc
+    return max(200, int((end - time.monotonic()) * 1000))
 
 
 async def _hear_refused(loc, *, by_key: bool):
@@ -3478,6 +3498,7 @@ def register_all(daemon) -> None:
                 if pos is not None:
                     set_cursor(entry, pos, entry.session.page)
                 more["delay"] = sample_dwell_ms()
+            left = await _reached(page, loc, left, until)
             heard = await _hear_refused(loc, by_key=False) if refuses else None
             try:
                 _caller.stop_if_gone("click")
@@ -3520,6 +3541,7 @@ def register_all(daemon) -> None:
         loc = await _resolve_action_target(d, args)
         until = _Until("dblclick", args)
         left, _ = await _until_ready(loc, until)
+        left = await _reached(_need_session(d).page, loc, left, until)
         return {"dblclicked": args["target"], **await _act_once(lambda ms: loc.dblclick(timeout=ms), left, until)}
 
     @daemon.handler("fill")
@@ -3562,8 +3584,21 @@ def register_all(daemon) -> None:
     @daemon.handler("hover")
     async def _hover(d, args):
         loc = await _resolve_action_target(d, args)
-        limit = int(args.get("timeout_ms", 30_000))     # 0 is no limit
-        await loc.hover(timeout=limit and left_s(args, limit / 1000) * 1000)
+        until, page = _Until("hover", args), _need_session(d).page
+        ms = until.at_least_ms()
+        if len(page.frames) > 1:
+            try:
+                until.across = await loc.evaluate("() => {" + _reach.ACROSS_JS + " return across(); }", timeout=ms)
+            except Exception as exc:
+                raise _of_command(exc, until, ms) from exc
+        if until.across:
+            await _reached(page, loc, until.at_least_ms(), until)
+        else:
+            ms = until.at_least_ms()
+            try:
+                await loc.hover(timeout=ms)
+            except PlaywrightTimeoutError as exc:
+                raise until.of_all(exc, ms) from exc
         return {"hovered": args["target"]}
 
     @daemon.handler("focus")
@@ -3614,6 +3649,8 @@ def register_all(daemon) -> None:
         loc = _resolve_target(d, args["target"])
         until = _Until(what, args)
         left, _ = await _until_ready(loc, until, checked=state)
+        if until.across and await bounded(loc.is_checked(), what, left / 1000) != state:
+            left = await _reached(_need_session(d).page, loc, left, until)
         act = loc.check if state else loc.uncheck
         if await _act_once(lambda ms: act(timeout=ms), left, until):
             raise until.may_have_acted()    # clicked, but the page didn't say what the box is now
@@ -3642,6 +3679,7 @@ def register_all(daemon) -> None:
             page = _need_session(d).page
             button = await loc.element_handle(timeout=until.at_least_ms())
             frame = await _frame_of(page, button)
+            await _reach.reach(page, loc, "select", until.at_least_ms(), limit_ms=until.limit_ms)
             await loc.click(timeout=until.at_least_ms())
             try:
                 option, text = await _custom_option(frame, str(wanted), until)
@@ -3651,6 +3689,7 @@ def register_all(daemon) -> None:
                     if await bounded(frame.get_by_role("option").count(), "options"):
                         await bounded(page.keyboard.press("Escape"), "Escape", INPUT_TIMEOUT_S)
                 raise
+            await _reach.reach(page, option, "select", until.at_least_ms(), limit_ms=until.limit_ms)
             await option.click(timeout=until.at_least_ms())
             return {"selected": [text], "custom_dropdown": True}
         return {"selected": result}
