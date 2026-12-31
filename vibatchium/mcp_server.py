@@ -607,8 +607,9 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "Read one public web page as Markdown. It asks as nobody in particular: GET, without cookies, "
      "headers, data or a login, and without any session. First a plain request; if that is refused or has "
      "little text, a throwaway browser. The answer says which it was (`via`), whether the page's scripts "
-     "ran (`scripts_ran`), the final `url`, the `status`, and whether text is missing (`truncated`, "
-     "`incomplete`, `hidden_chars`, `parse_failed`, `structure_loss` for tables and charts, "
+     "ran (`scripts_ran`; false means that parts of the page may be missing, prices and lists above all), "
+     "the final `url`, the `status`, and whether text is missing (`truncated`, `incomplete`, `more_text` for "
+     "what was left out, mostly from menus, headers or footers, `hidden_chars`, `parse_failed`, `structure_loss` for tables and charts, "
      "`still_rendering`). For a page behind a login use `go` and `extract`.",
      {"type": "object", "properties": {
          "url": _str("Address of the page, http or https."),

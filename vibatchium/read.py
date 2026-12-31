@@ -9,8 +9,10 @@ from urllib.parse import urljoin
 
 from .extract import _SKIP_SUBTREE, _MarkdownExtractor, _structure_loss
 
-#: A page with fewer characters than this outside of links, and with scripts, is read in a browser.
-THIN = 400
+#: With scripts, a page is read in a browser if it has fewer characters than this outside of links, or less
+#: text than this part of its HTML. Shops and lists can send a few entries and fetch the rest.
+THIN = 600
+SPARSE = 0.008
 
 # ─── characters ────────────────────────────────────────────────────────────
 #: The names that pages use, as browsers read them, and what Python calls that. Any other name, such as
@@ -84,6 +86,8 @@ _ENDS_P = frozenset(
 _BLOCKS = _ENDS_P | _ROW_GROUPS | _WALLS | {"body", "iframe", "select", "button", "textarea", "title", "script", "style"}
 _INNER = _BLOCKS - _WALLS - _ROW_GROUPS
 _NOT_WALLED = _WALLS | _ROW_GROUPS
+#: Left out as well, but nothing that a reader misses: it isn't shown, or it is there to be pressed or chosen.
+_NO_TEXT = _SKIP_SUBTREE - {"header", "nav", "aside", "footer", "form"} | {"textarea"}
 _RUNS = re.compile(r"^(?:|module|(?:text|application)/(?:x-)?(?:java|ecma|j)script)$", re.I)
 
 
@@ -94,11 +98,12 @@ class Page:
     signals: dict           # as `extract.extract_with_signals` gives them
     prose: int              # characters outside of links
     hidden: int             # characters left out because the page hides them
+    left_out: int           # characters left out in headers, menus, asides, footers and forms
     scripted: bool          # it has scripts, or leads on to other pages by itself
 
     @property
     def thin(self) -> bool:
-        return self.scripted and self.prose < THIN
+        return self.scripted and (self.prose < THIN or self.signals["words"] < SPARSE * self.signals["html_chars"])
 
 
 class _Reader(_MarkdownExtractor):
@@ -117,7 +122,8 @@ class _Reader(_MarkdownExtractor):
         self._deep: list[int] = []                  # for each open one: how much deeper in what is left out it is
         self._title: list[str] = []
         self.titled = self.scripted = False
-        self.prose = self.hidden = 0
+        self._no_text = 0                           # open ones of `_NO_TEXT`
+        self.prose = self.hidden = self.left_out = 0
 
     # ── which elements are open ─────────────────────────────────────────
     def _last(self, kinds) -> int:
@@ -128,12 +134,14 @@ class _Reader(_MarkdownExtractor):
         self._open.append(tag)
         self._deep.append(0)
         self._skipped += tag in _SKIP_SUBTREE
+        self._no_text += tag in _NO_TEXT
 
     def _end_from(self, place: int) -> None:
         while len(self._open) > place:
             tag = self._open.pop()
             self._at[tag].pop()
             self._skipped -= tag in _SKIP_SUBTREE
+            self._no_text -= tag in _NO_TEXT
             self._skip_depth -= self._deep.pop()    # `extract` waits for an end tag that may never come
         self._in_form = self._in_form and self._skip_depth > 0
         if self._hidden_from is not None and place <= self._hidden_from:
@@ -212,7 +220,10 @@ class _Reader(_MarkdownExtractor):
         if self._hidden_from is not None:
             self.hidden += n
             return
-        if not self._skip_depth and self._a_href is None:
+        if self._skip_depth:
+            if not self._no_text:
+                self.left_out += len(" ".join(data.split()))
+        elif self._a_href is None:
             self.prose += n
         super().handle_data(data)
 
@@ -255,7 +266,7 @@ def page(html: str, url: str, *, xml: bool = False, keep_forms=()) -> Page:
            "html_chars": len(html), "structure_loss": _structure_loss(parser.sig, len(md), len(html))}
     if failed:
         sig["parse_failed"] = True
-    return Page(md, parser.title(), sig, parser.prose, parser.hidden, parser.scripted)
+    return Page(md, parser.title(), sig, parser.prose, parser.hidden, parser.left_out, parser.scripted)
 
 
 def quick_page(html: str, url: str, *, xml: bool = False) -> Page:

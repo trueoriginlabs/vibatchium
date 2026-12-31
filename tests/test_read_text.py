@@ -122,7 +122,9 @@ def test_the_title():
 
 
 @pytest.mark.parametrize("piece", ["<div>", "<p hidden>", "</b>", "<b>", "<li hidden>", "<td>", "<!--", "<a href=x>", "<a ",
-                                   "<meta charset", "<div hidden>x</span>", "<table><tr><td>", "<form>", "display:none;"])
+                                   "<meta charset", "<div hidden>x</span>", "<table><tr><td>", "<form>", "display:none;",
+                                   "<select><option>", "<option>", "<button />", "<form><button>x</form>", "</button>", "<nav>x",
+                                   "<header><select><option>x</header>", "<footer hidden><button>x</b>"])
 def test_no_page_takes_long(piece):
     """Twice the page may take a little more than twice the time."""
     def took(n):
@@ -132,3 +134,22 @@ def test_no_page_takes_long(piece):
         return time.perf_counter() - a
     small = max(min(took(20_000) for _ in range(2)), 0.01)
     assert took(80_000) < 12 * small + 0.2
+
+
+# ─── what is left out ──────────────────────────────────────────────────────
+@pytest.mark.parametrize("html, left", [
+    ("<header>abc</header><nav>de</nav><aside>f</aside><footer>gh</footer><form>i<button>no</button></form>", 9),
+    ("<footer>ab<script>no</script><style>no</style><svg><text>no</text></svg><noscript>no</noscript></footer>", 2),
+    ("<form>ab<select><option>no<option>no</select><textarea>no</textarea></form>", 2),
+    ("<footer hidden>no</footer><footer><p style='display:none'>no</p>ab</footer>", 2),
+    ("<head><title>no</title></head><script>no</script><button>no</button>", 0),
+    ("<article><header>given</header></article>", 0), ("<aside><p>ab<div><nav>cd", 4)])
+def test_it_counts_what_it_leaves_out(html, left):
+    assert read.page(f"<p>given</p>{html}", U).left_out == left
+
+
+@pytest.mark.parametrize("prose, script, thin", [(599, 0, True), (600, 0, False), (3000, 300_000, False), (3000, 400_000, True)])
+def test_little_text_and_little_text_for_its_size(prose, script, thin):
+    html = f"<p>{'x' * prose}</p><script>{'y' * script}</script>"
+    assert read.page(html, U).thin is thin
+    assert not read.page(html.replace("<script>", "<script type=text/plain>"), U).thin      # nothing that could add to it

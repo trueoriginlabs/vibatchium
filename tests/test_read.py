@@ -260,13 +260,28 @@ def test_a_page_without_text(vb, pages):
     assert "no text" in _refused(vb, "/none")
 
 
+@pytest.mark.parametrize("first", ["/", "/late?"], ids=["plain", "browser"])
+def test_it_says_how_much_it_left_out(vb, pages, first):
+    """An `aside` is no part of the Markdown, whichever way. That it was there is said, and first if it is most of the text."""
+    aside, late = "<aside>" + "x" * 5000 + "</aside>", first != "/"
+    for path, body, mostly in (("some", LONG + aside.replace("x" * 4900, ""), False), ("most", LONG[:1500] + "</p>" + aside, True)):
+        html = page(path, body)
+        pages["/" + path] = html if not late else "<script>document.write(" + json.dumps(html).replace("</", "<\\/") + ")</script>"
+        out = _read(vb, "/" + path)
+        assert out["via"] == ("browser" if late else "http") and "xxx" not in out["markdown"]
+        assert out["more_text"] == (5000 if mostly else 100) and (next(iter(out)) == "more_text") is mostly, out
+        told = subprocess.run([VB, "read", vb.site.url + "/" + path], env=vb.env, capture_output=True, text=True).stderr.splitlines()
+        line = [t for t in told if "mostly from menus, headers or footers" in t]
+        assert len(line) == 1 and (told[0] == line[0]) is mostly, told
+
+
 def test_what_the_command_line_says(vb, pages):
     pages["/told"] = page("told", LONG + "<p hidden>secret</p><table><tr><th>a<th>b<tr><td>1<td>2</table>")
     out = subprocess.run([VB, "read", vb.site.url + "/told", "--max-chars", "500"], env=vb.env, capture_output=True, text=True)
     assert out.returncode == 0 and out.stdout.startswith("# told") and "vb: " not in out.stdout, out
     lines = out.stderr.splitlines()
     assert all(line.startswith("vb: ") for line in lines), lines
-    for part in ("without a browser, so its scripts didn't run. Status 200", "the first 500 of", "6 characters that the page marks as hidden"):
+    for part in ("without a browser, so its scripts didn't run: parts of the page may be missing, prices and lists above all. Status 200", "the first 500 of", "6 characters that the page marks as hidden"):
         assert part in out.stderr, lines
     out = subprocess.run([VB, "read", vb.site.url + "/shell"], env=vb.env, capture_output=True, text=True)
     assert "in a browser, and its scripts ran" in out.stderr and "why a browser: without its scripts" in out.stderr, out.stderr

@@ -158,6 +158,8 @@ def _of(page: _r.Page) -> dict:
         out["structure_signals"] = {k: sig[k] for k in ("tables", "table_rows", "table_cells", "svg", "canvas", "img")}
     if sig.get("parse_failed"):
         out["parse_failed"] = True
+    if page.left_out:
+        out["more_text"] = page.left_out
     if page.hidden:
         out["hidden_chars"] = page.hidden
     if left := sig["forms"]:
@@ -198,7 +200,12 @@ async def _in_a_browser(d, url: str, guard: _Guard, proxy: str | None, timeout_s
                             page = await asyncio.to_thread(_r.page, html, where, keep_forms=keep)
                     md, seen = await _beside_the_visible_text(
                         page.markdown, page.signals, lambda: bounded(_read_text(s.page), "the page's text", 30))
-                    return kind, md, {**_of(page), **seen}, page.prose
+                    more = {**_of(page), **seen}
+                    if seen.get("plain_text"):      # nothing is left out of that
+                        more.pop("more_text", None)
+                    elif page.left_out > seen.get("more_text", 0):
+                        more["more_text"] = page.left_out
+                    return kind, md, more, page.prose
 
                 async with asyncio.timeout(timeout_s + 45):     # a check takes up to 20 s, and a page some to settle
                     said, (kind, md, more, prose), waited_ms, _ = await d.open_and_read(url, read)
@@ -259,4 +266,6 @@ def register(daemon, proxy_arg) -> None:
         if len(out["markdown"]) > limit:        # before the scan for instructions: that is for what is given out
             out.update(truncated=True, total_chars=len(out["markdown"]), markdown=out["markdown"][:limit])
         out["chars"] = len(out["markdown"])
+        if out.get("more_text", 0) > out["chars"]:      # more than what is given: that comes first
+            out = {"more_text": out["more_text"], **out}
         return out
