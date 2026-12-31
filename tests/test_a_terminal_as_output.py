@@ -13,13 +13,17 @@ import pytest
 import vibatchium
 
 FROM = str(Path(vibatchium.__file__).parents[1])
+FROM_HERE = "from vibatchium.cli import main; main()"
+
+
+def _env(tmp_path) -> dict:
+    return {**os.environ, "PYTHONPATH": FROM, "HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(tmp_path), "TERM": "xterm"}
 
 
 def _on_a_terminal(tmp_path, *argv, until: bytes, send: bytes = b"") -> bytes:
     outer, inner = pty.openpty()
-    env = {**os.environ, "PYTHONPATH": FROM, "HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(tmp_path), "TERM": "xterm"}
-    p = subprocess.Popen([sys.executable, "-c", "from vibatchium.cli import main; main()", *argv],
-                         stdin=subprocess.PIPE, stdout=inner, stderr=inner, env=env)
+    p = subprocess.Popen([sys.executable, "-c", FROM_HERE, *argv],
+                         stdin=subprocess.PIPE, stdout=inner, stderr=inner, env=_env(tmp_path))
     os.close(inner)
     said, end = b"", time.monotonic() + 30
     os.set_blocking(outer, False)
@@ -73,5 +77,9 @@ def test_the_log_of_the_rest_server_has_its_colours(tmp_path):
 
 
 def test_the_rest_goes_through_it(tmp_path):
-    said = _on_a_terminal(tmp_path, "safety", "scan", "a\x1b]52;c;eA==\x07b", until=b"52;c")
-    assert b"\x1b]" not in said, said
+    try:
+        said = _on_a_terminal(tmp_path, "safety", "scan", "a\x1b]52;c;eA==\x07b", until=b"52;c")
+        assert b"\x1b]" not in said, said
+    finally:                        # it has started a daemon
+        subprocess.run([sys.executable, "-c", FROM_HERE, "shutdown"], env=_env(tmp_path), timeout=30, check=True)
+        assert not (tmp_path / "vibatchium" / "daemon.pid").exists()

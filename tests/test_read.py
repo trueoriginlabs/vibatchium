@@ -102,7 +102,8 @@ def pages(inside):
         rules = json.dumps({kind: [{"source": "list", "urls": [url], "eagerness": "immediate"}]})
         go = f"<script>setTimeout(() => {{ location = '{url}' }}, 900)</script>"
         return f"<title>s</title>{first}<script type=speculationrules>{rules}</script>{then or go}"
-    into_frame = f"<script>setTimeout(() => {{ frames[1].location = '{inside.url}/in' }}, 30)</script>"
+    into_frame = (f"<script>(function go() {{ if (!frames[1]) return setTimeout(go, 5); "
+                  f"setTimeout(() => {{ frames[1].location = '{inside.url}/in' }}, 30) }})()</script>")
     return {
         "/ahead-prefetch": ahead("prefetch", inside.url + "/in"), "/ahead-prerender": ahead("prerender", inside.url + "/in"),
         "/ahead-hop": ahead("prefetch", "/hop"), "/hop": to(inside.url + "/in"),
