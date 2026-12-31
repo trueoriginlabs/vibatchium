@@ -1,6 +1,8 @@
 """What `read` makes of HTML (0.27.0), without a daemon."""
 from __future__ import annotations
 
+import itertools
+import re
 import time
 
 import pytest
@@ -126,16 +128,77 @@ def test_the_title():
                                    "<select><option>", "<option>", "<button />", "<form><button>x</form>", "</button>", "<nav>x",
                                    "<header><select><option>x</header>", "<footer hidden><button>x</b>", "<button>",
                                    "<button><h3>x", "<button><h3>x</h3></button>", "<h2><button>x", "<button><table><td>",
-                                   "<button><table><td><h3>x", "<nav><button><h3>x</h3></button>", "<form><h3><button>x"])
+                                   "<button><table><td><h3>x", "<li><ol>", "<ol><li>x", "<ul><li>", "<h1>", "<hr>", "<blockquote>",
+                                   "<td>x", "<head>", "<head>x", "<a href=x>y", "<a href=x><td>", "<template shadowrootmode=open>", "<nav><button><h3>x</h3></button>", "<form><h3><button>x"])
 def test_no_page_takes_long(piece):
-    """Twice the page may take a little more than twice the time."""
+    """Twice the page may take a little more than twice the time, and become twice the text."""
     def took(n):
         html, a = piece * n, time.perf_counter()
         read.decode(html.encode(), "text/html", False)
-        read.page(html, U)
+        long.append(len(read.page(html, U).markdown) / len(html))
         return time.perf_counter() - a
-    small = max(min(took(20_000) for _ in range(2)), 0.01)
-    assert took(80_000) < 12 * small + 0.2
+    long = []
+    small = max(min(took(10_000) for _ in range(2)), 0.01)
+    assert took(40_000) < 12 * small + 0.2
+    assert max(long) < 20
+
+
+@pytest.mark.parametrize("base", ["http://shop.test/" + "x" * 1_000_000, "http://shop.test/" + "x" * 2_000])
+def test_a_long_address_is_not_repeated_for_ever(base):
+    md = read.page(f"<base href='{base}/'>" + "<a href=y>word</a> " * 20_000, U).markdown
+    assert md.startswith("[word](http://shop.test/x") and md.count("word") == 20_000 and len(md) < 12_000_000
+
+
+def test_a_list_goes_so_deep():
+    lines = read.page("<ul><li>x" * 40 + "</ul>" * 40, U).markdown.splitlines()
+    assert lines[31] == "  " * 31 + "- x" and {len(line) for line in lines[32:]} <= {len(lines[31]), len(lines[31]) + 2}
+
+
+# ─── a time limit ──────────────────────────────────────────────────────────
+@pytest.mark.parametrize("piece", ["<p>x", "</b>", "words <b>x</b> ", "<button><h3>x</h3></button>", "<form>x</form>"])
+def test_it_stops_when_told_to(piece):
+    asked = []
+
+    def until():
+        asked.append(1)
+        return len(asked) > 3
+    out = read.quick_page("<p>first</p>" + piece * 50_000, U, until=until)
+    assert out.signals["parse_failed"] and out.markdown.startswith("first") and len(asked) == 4
+
+
+def test_what_was_read_before_the_limit_stays():
+    """A page with content in a button is read twice, and the second time may be cut short."""
+    html = "<p>first</p><button><h3>Title</h3></button>" + "<p>x" * 50_000 + "<p>last"
+    asked = []
+    read.page(html, U, until=lambda: asked.append(1))
+    now = itertools.count(1)
+    out = read.page(html, U, until=lambda: next(now) > len(asked) * 3 // 4)
+    assert out.markdown.endswith("last") and out.signals["parse_failed"]
+
+
+# ─── where the head ends, and links ────────────────────────────────────────
+@pytest.mark.parametrize("html, text", [
+    ("<head><title>T</title><h1>One</h1><p>Two", "# One\n\nTwo"), ("<head><title>T</title>One<p>Two", "One\n\nTwo"),
+    ("<html><head><meta charset=utf-8><link rel=x><style>no</style><script>no</script>\n <body>One", "One"),
+    ("<head><noscript><img src=/no></noscript><title>T</title></head>One", "One"), ("<head><head><title>T</title></head>One", "One"),
+    ("<p>One<head><title>no</title>Two", "OneTwo"), ("<head></body>One", "One"),
+    ("<a href=/1><h2>Headline</h2>More<a href=/2>Tag</a></a>", None), ("One <a href=/1>open", "One [open](https://a.test/1)"),
+    ("<a href=/1>one<div>two<a href=/2>three</a>four</div>", "[one two](https://a.test/1)[three](https://a.test/2)four"),
+    ("<a href=/1>one<div hidden><a href=/2>no</a></div>two", "[one](https://a.test/1)two"),
+    ("<a href=/1>one<table><tr><td><a href=/2>two</a></table>", None)])
+def test_as_a_browser_reads_it(html, text):
+    out = read.page(html, U).markdown
+    if text is None:
+        for word in re.findall(r">([A-Za-z]+)<", html):
+            assert word in out, out
+    else:
+        assert out == text
+
+
+def test_text_in_a_web_component_is_counted():
+    html = "<p>One</p><x-a><template shadowrootmode=open><style>no</style><p>four</p></template></x-a><template>no</template>"
+    out = read.page(html, U)
+    assert out.markdown == "One" and out.left_out == 4
 
 
 # ─── what is left out ──────────────────────────────────────────────────────

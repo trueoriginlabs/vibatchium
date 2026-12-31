@@ -30,6 +30,8 @@ _CONTENT = {"article", "main", "section"}
 # Boxes that a browser starts on a line of their own.
 _BOXES = {"div", "dl", "dt", "dd", "main", "figcaption", "details", "summary", "address", "fieldset",
           "legend", "hgroup", "search", "menu", "dialog", "center", "dir", "listing", "xmp", "marquee"}
+# Lists in lists are indented so many times and no more: each level makes each of its lines longer.
+_DEEPEST = 31
 _HEADINGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 
 # An svg this small in BOTH dimensions is a decorative icon (chevron, glyph,
@@ -213,7 +215,7 @@ class _MarkdownExtractor(HTMLParser):
             self._list_stack.append([tag, 0])
             self._box_edge = True
         elif tag == "li":
-            depth = max(0, len(self._list_stack) - 1)
+            depth = min(max(0, len(self._list_stack) - 1), _DEEPEST)
             indent = "  " * depth
             self._nl(1)
             if self._list_stack and self._list_stack[-1][0] == "ol":
@@ -288,18 +290,19 @@ class _MarkdownExtractor(HTMLParser):
         elif tag == "li":
             self._box_edge = True
         elif tag == "a":
+            self._end_link()
+
+    def _end_link(self) -> None:
+        if self._a_href is not None:
             # Shops put a placeholder where a picture comes later: the address is worth keeping.
             text = "".join(self._a_text).strip() or ("image" if self._a_picture and self._a_href else "")
-            href = self._a_href
-            self._a_href = None
-            self._a_text = []
-            if href is not None:
-                inside = self._box_edge
-                self._box_edge, self._line_open, self._marks = self._outside
-                if text:
-                    self._visible()
-                    self._out.append(f"[{text}]({href})" if href else text)
-                self._box_edge = self._box_edge or inside
+            href, inside = self._a_href, self._box_edge
+            self._a_href, self._a_text = None, []
+            self._box_edge, self._line_open, self._marks = self._outside
+            if text:
+                self._visible()
+                self._out.append(f"[{text}]({href})" if href else text)
+            self._box_edge = self._box_edge or inside
 
     def _last_char(self, end: int | None = None) -> str:
         buf = self._a_text if self._a_href is not None else self._out
