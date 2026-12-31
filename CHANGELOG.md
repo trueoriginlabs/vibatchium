@@ -4,7 +4,7 @@ All notable changes to vibatchium are documented here. Versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0,
 minor bumps may include breaking changes; we'll always call them out here.
 
-## [Unreleased]
+## [0.26.0] — 2026-12-31
 
 vb runs on a newer browser driver. An error that nobody catches in the driver no longer ends all sessions, and a
 page whose iframe has crashed can be used as before. A Chrome that hangs or ends while it starts no longer holds up
@@ -18,7 +18,10 @@ that has loaded very much no longer slows down the others.
   always been. Wait for something on the page, or for its title or address. Or use the new option `--in-page`
   (`in_page: true` over MCP and in the SDK): then it runs among the page's own scripts. It sees their variables,
   and the page can notice it.
-- For plugins that call the driver themselves: Patchright's argument `isolatedContext` is called `isolated_context` now.
+- For plugins that call the driver themselves: many of its functions no longer see the variables of the page's own
+  scripts. Among them are `wait_for_function`, `eval_on_selector`, a locator's `evaluate` and `evaluate_handle`, and
+  `evaluate` on an element from `element_handle()` or `wait_for_selector()`. With `isolated_context=False` they do, as
+  before.
 - `eval` is no longer a user's gesture. So Chrome blocks windows, file dialogs and full screen in it, and also
   `audio.play()`, a running `AudioContext`, `navigator.clipboard.writeText()`, `document.execCommand('copy')` and
   `showPicker()`. They work in an `eval` right after a `click`, `press` or `keys` on that page, but not after Escape.
@@ -46,9 +49,12 @@ that has loaded very much no longer slows down the others.
 - A second `start` for a session that is just starting is an error, and a start gives up after about 90 s, or
   100 s if it had to wait for its turn. It used to be 180 s. A `go` waits for the start and uses the session.
 - `start --profile` with a profile that another session has open, or is about to open, is an error at once, and
-  `session list` says who has it (`in_use_by`). The settings of a profile, such as `gpu set` and `proxy set`, can't be
-  changed while a session starts on it. A start that vb refuses at once no longer changes them either: it looks first at
-  what it can know before. One that fails later has saved them, for example if Chrome doesn't come up.
+  `vb --json session list` says who has it (`in_use_by`). The settings of a profile, such as `gpu set` and `proxy set`,
+  can't be changed while a session starts on it. A start that vb refuses at once no longer changes them either: it looks
+  first at what it can know before. One that fails later has saved them, for example if Chrome doesn't come up.
+- In `route add` and `wait url`, the pattern `{https://one.example,https://two.example}/**` no longer matches the second
+  site, and `route add` gives no error. It is a fault in the new driver. `https://{one,two}.example/**` and
+  `{https://one.example/**,https://two.example/**}` match both.
 - `go` and the other commands that open an address refuse one that begins with `//`. Chrome couldn't open it.
 - `vb logs --errors-only` shows only errors that vb didn't expect. It goes by the level of a line, not by its words:
   `net::ERR_SSL_PROTOCOL_ERROR` in a warning isn't one. A refusal, a time limit or an address that can't be
@@ -122,17 +128,17 @@ that has loaded very much no longer slows down the others.
   that page is silent, and so is `back` without a page to go to. After a download, an empty answer or a refused `reload`
   the tab stays too, but nobody can know that before. Then the error says that a script was ended, or that the tab's
   loading was stopped, and so does `page_events` in the next answer (`script_ended`, `load_stopped`).
-- `explore` with `--session` does the same as `go`. Other commands never end a script, because it can be a check of the
-  site at work. They end about at their time limit, and the error says that a script keeps the page busy, and that `go`
-  gets away from it.
+- `explore` with the name of a session other than `default` does the same as `go`. Other commands never end a script,
+  because it can be a check of the site at work. They end about at their time limit, and the error says that a script
+  keeps the page busy, and that `go` gets away from it.
 - Limits: `go` can take some seconds longer than its time limit if it has to get away from such a page first. A page that
   hangs while it is being left, or that shows one dialog after another without end, can still hold `go` up.
 
 ### fix: a Chrome that hangs or ends while it starts
 
 - While a Chrome started or hung, `session list`, `start`, `explore` and closing had to wait, for all sessions.
-  **Now** they don't, and nor do they for an `attach` to an address that doesn't answer. Two Chromes start at a time;
-  others wait for their turn. `session list` has `starting`, and closing such a session ends its start.
+  **Now** they don't, and nor do they for an `attach` to an address that doesn't answer. Two new sessions start at a
+  time; others wait for their turn. `session list` has `starting`, and closing such a session ends its start.
 - If a Chrome ended at the wrong moment of its start, `start` waited for up to 180 s. **Now** it is an error about 2 s
   later, and the next one can start. If no Chrome has appeared within 20 s, the error says so.
 - If a Chrome that vb had started ahead stood still, deleting its session, starting another one on its profile and
