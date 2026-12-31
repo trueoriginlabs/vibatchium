@@ -108,10 +108,11 @@ class Page:
     hidden: int             # characters left out because the page hides them
     left_out: int           # characters left out in headers, menus, asides, footers, forms and buttons
     scripted: bool          # it has scripts, or leads on to other pages by itself
+    framed: bool            # its text is in other pages: it is made of frames
 
     @property
     def thin(self) -> bool:
-        return self.scripted and (self.prose < THIN or self.signals["words"] < SPARSE * self.signals["html_chars"])
+        return self.framed or self.scripted and (self.prose < THIN or self.signals["words"] < SPARSE * self.signals["html_chars"])
 
 
 class _OutOfTime(Exception):
@@ -133,7 +134,7 @@ class _Reader(_MarkdownExtractor):
         self._skipped = 0                           # open ones whose text is no text of the page
         self._deep: list[int] = []                  # for each open one: how much deeper in what is left out it is
         self._title: list[str] = []
-        self.titled = self.scripted = False
+        self.titled = self.scripted = self.framed = False
         self._no_text = 0                           # open ones of `_NO_TEXT`
         self._shadows: list[int] = []               # the places of the open templates whose text is shown
         self._until, self._steps, self._added = until, 0, 0
@@ -252,6 +253,7 @@ class _Reader(_MarkdownExtractor):
         elif tag == "frame" or tag == "meta" and had.get("http-equiv", "").strip().lower() == "refresh":
             self.scripted = True
         self._end_before(tag)
+        self.framed |= tag in ("frame", "frameset") and self._hidden_from is None and not self._no_text
         hides = "hidden" in had or _not_shown(had.get("style", ""))
         if tag not in _VOID:
             if hides and self._hidden_from is None and tag not in ("html", "body"):
@@ -377,7 +379,8 @@ def _read(html: str, url: str, **how) -> tuple[Page, set[int]]:
            "html_chars": len(html), "structure_loss": _structure_loss(parser.sig, len(md), len(html))}
     if failed:
         sig["parse_failed"] = True
-    return Page(md, parser.title(), sig, parser.prose, parser.hidden, parser.left_out, parser.scripted), parser.content_buttons
+    return Page(md, parser.title(), sig, parser.prose, parser.hidden, parser.left_out, parser.scripted,
+                parser.framed), parser.content_buttons
 
 
 def quick_page(html: str, url: str, *, xml: bool = False, until=None) -> Page:

@@ -175,10 +175,10 @@ class _Seen:
 
     async def _of(self, frame, what: str, left: int) -> list[str]:
         got = await self._take(frame, _TAKE_JS, [what, left])
+        self.missing |= got["waits"] or got["loading"] and frame.parent_frame is not None
         if not got["frames"]:
-            self.cut |= got["cut"] or got["loading"] and frame.parent_frame is not None
+            self.cut |= got["cut"]
             return [got["text"]]
-        self.missing |= got["waits"]
         out: list[str] = []         # a frameset has no text of its own
         for child in frame.child_frames:
             try:

@@ -101,6 +101,22 @@ def test_ordinary_pages_stay_as_extract_has_them():
     assert md(html) == html_to_markdown(html)
 
 
+FRAMED = ("<frameset cols='20%,*'><frame src=/a><frame src=/b><noframes><body>" + "<p>Your browser has no frames, words. " * 20
+          + "</body></noframes></frameset>")
+
+
+@pytest.mark.parametrize("raw", [True, False])
+@pytest.mark.parametrize("name", ["noframes", "noembed"])
+def test_what_is_for_browsers_without_frames_is_no_text(monkeypatch, raw, name):
+    """No browser shows it. Older versions of Python read its tags as tags."""
+    from vibatchium.extract import html_to_markdown
+    if not raw:
+        monkeypatch.setattr(read._Reader, "CDATA_CONTENT_ELEMENTS", ("script", "style"))
+    html = f"<p>before</p><{name}><body><p>no <a href=/x>no</a></body></{name}><p>after</p>"
+    assert md(html) == html_to_markdown(html) == "before\n\nafter"
+    assert read.page(FRAMED, U, xml=True).markdown == read.page(FRAMED, U).markdown == ""
+
+
 # ─── enough, or not ────────────────────────────────────────────────────────
 @pytest.mark.parametrize("html, thin", [
     ("<div id=app></div><script src=/a.js></script>", True), ("<p>short", False),
@@ -108,6 +124,11 @@ def test_ordinary_pages_stay_as_extract_has_them():
     ("<ul>" + "<li><a href=/x>a link with some words</a>" * 100 + "</ul><script>1</script>", True),
     ("<p>" + "words " * 200 + "<script>1</script>", False), ("<p hidden>" + "words " * 200 + "</p><script>1</script>", True),
     ("<nav>" + "words " * 200 + "</nav><script>1</script>", True), ("<frameset><frame src=/a></frameset>", True),
+    (FRAMED, True), (FRAMED.replace("<p>", "<li><a href=/x>"), True), ("<head><title>t</title>" + FRAMED, True),
+    ("<frameset><frame src=/a></frameset><p>" + "words " * 200, True), ("<frameset cols=*></frameset>" + "words " * 200, True),
+    ("words " * 200 + "<!-- <frameset><frame src=/a></frameset> -->", False),
+    ("words " * 200 + "<template><frameset><frame src=/a></frameset></template>", False),
+    ("words " * 200 + "<div hidden><frame src=/a></div>", False), ("words " * 200 + "<noscript><frame src=/a></noscript>", False),
     ("<meta http-equiv=refresh content='0;url=/x'>moved", True)])
 def test_thin(html, thin):
     assert read.quick_page(html, U).thin is thin

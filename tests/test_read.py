@@ -505,7 +505,17 @@ def test_a_frameset_without_the_frame_that_is_refused(vb, inside, path):
     assert "inside" not in said and "ERR_" not in said and "blocked" not in said and "chrome-error" not in said, said
 
 
-@pytest.mark.parametrize("begins", [False, True])
+@pytest.mark.parametrize("instead", ["<p>Your browser has no frames, sorry about that. " * 20,
+                                     "<ul>" + "<li><a href=/plain>Your browser has no frames</a>" * 17 + "</ul>"])
+def test_a_frameset_with_much_text_for_browsers_without_frames(vb, pages, instead):
+    pages["/noframes"] = (f"<html><head><title>both</title></head><frameset cols='20%,*'><frame src=/plain><frame src=/hop2>"
+                          f"<noframes><body>{instead}</body></noframes></frameset></html>")
+    out = _read(vb, "/noframes")
+    assert out["via"] == "browser" and "# plain" in out["markdown"] and "# second" in out["markdown"], out
+    assert "Your browser" not in out["markdown"] and "incomplete" not in out, out
+
+
+@pytest.mark.parametrize("begins", ["", "<h1>second</h1>", "<frameset cols='*,*'><frame src=/plain>"])
 def test_a_frame_that_is_still_loading_is_not_left_out_in_silence(vb, pages, begins):
     done = threading.Event()
 
@@ -514,14 +524,17 @@ def test_a_frame_that_is_still_loading_is_not_left_out_in_silence(vb, pages, beg
             ask.send_response(200)
             ask.send_header("Content-Type", "text/html")
             ask.end_headers()
-            ask.wfile.write(b"<h1>second</h1>")
+            ask.wfile.write(begins.encode())
             ask.wfile.flush()
         done.wait(50)
         ask.close_connection = True
     pages["/slow-frame"] = slow
     pages["/frames-slow"] = "<title>both</title><frameset cols='*,*'><frame src=/plain><frame src=/slow-frame></frameset>"
+    pages["/frames-slower"] = "<title>both</title><frameset cols='*'><frame src=/slow-frame></frameset>"
     try:
         out = _read(vb, "/frames-slow")
+        if not begins:
+            assert "there is no text on this page" in _refused(vb, "/frames-slower")
     finally:
         done.set()
     assert "ordinary words" in out["markdown"] and out.get("incomplete") is True, out

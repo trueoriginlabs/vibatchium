@@ -35,8 +35,8 @@ update.
   use `vb explore`. `scripts_ran: false` means that parts of the page may be missing, prices and lists above all.
 - What stands in menus, headers, footers and short buttons is left out and counted (`more_text`). `read` takes 5 MB
   of a page at most.
-- A page made of frames (`<frameset>`) is read as its frames. If one is refused, or is still loading, it says so
-  (`incomplete`).
+- A page made of frames (`<frameset>`) is read as its frames, in a browser. If one is refused, or is still loading, the
+  answer says so (`incomplete`); if none has given any text yet, it is an error.
 - The text of iframes isn't in it, and `explore` doesn't have it either. That of web components can be missing.
 - `--timeout-ms` is for the plain request and for reading what came. The browser gets 45 seconds more than that, after
   up to 60 seconds of waiting for a place.
@@ -123,6 +123,7 @@ table with what to use instead.
   isn't indented any further.
 - `read` and `extract` end when a page has given 10 million characters of Markdown, and say so (`parse_failed`). A small
   page could become a huge text.
+- `extract` leaves out what a page holds for browsers without frames (`<noframes>`). No browser shows it.
 - `vb serve` and `vb mcp` with a terminal as their output write to it as they are.
 - `start` right after `session close` waits for the browser that is still ending. It could be an error.
 

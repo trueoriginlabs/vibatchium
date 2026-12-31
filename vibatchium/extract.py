@@ -24,6 +24,7 @@ _SKIP_SUBTREE = {
     "script", "style", "noscript", "template", "svg", "head", "title",
     "nav", "footer", "aside", "header", "form", "button", "select",
     "option", "iframe", "object", "canvas",
+    "noframes", "noembed",      # for browsers without frames: no other one shows it
 }
 # In these a <header> holds the headline, not the menu of the site.
 _CONTENT = {"article", "main", "section"}
