@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.local_site import Answer
 from vibatchium import search
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -587,8 +586,8 @@ def searching(monkeypatch):
         async def __aexit__(self, *_):
             pass
 
-        async def request(self, method, url, **_):
-            return Answer(url, b"", 202)
+        async def get(self, url, **_):
+            return types.SimpleNamespace(status_code=202, content=b"")
     monkeypatch.setattr(fetch, "load_curl_cffi", lambda _: types.SimpleNamespace(AsyncSession=Refused))
     monkeypatch.setattr(fetch, "pick_impersonate", lambda *_: "chrome")
 

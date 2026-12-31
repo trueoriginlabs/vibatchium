@@ -205,7 +205,7 @@ async def _quick(d, url: str, pins: list[str], guard: _Guard, proxies, timeout_s
     except RuntimeError:
         return None, "curl_cffi isn't installed, or not a safe version of it"
     try:
-        got = await _t.request(cc, "GET", url, guard=guard, pins=pins, timeout_s=timeout_s, max_bytes=_MAX_BYTES,
+        got = await _t.request(cc, url, guard=guard, pins=pins, timeout_s=timeout_s, max_bytes=_MAX_BYTES,
                                impersonate=_f._LATEST_ALIAS, proxies=proxies)
     except Exception as exc:  # noqa: BLE001
         if isinstance(exc, ValueError) or type(exc).__name__ == "DNSError" or not (

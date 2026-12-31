@@ -1,5 +1,5 @@
-"""The HTTP request behind `fetch` and `search`: one that ends at a limit, and that checks each
-redirect like the first address.
+"""The plain HTTP request of `read`: one that ends at a limit, and that checks each redirect like
+the first address. (`fetch` and `search` let curl follow, and check the first address only.)
 
 curl can follow redirects by itself, but doesn't say where to before it is there. So vb takes one
 step at a time and does what curl would do between them.
@@ -10,13 +10,13 @@ import asyncio
 import contextlib
 import dataclasses
 import re
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 from . import fetch as _f
 
-#: No answer is longer than this, whatever the caller asks for: it is held in the daemon's memory.
-CEILING = 50_000_000
 MAX_REDIRECTS = 30
+#: curl_cffi shows nothing of an answer before the first byte of its body, not even that it is a redirect.
+FIRST_BYTE_S = 10
 #: The only `proxies` value that means "no proxy". None and {} let libcurl read HTTP(S)_PROXY and
 #: ALL_PROXY out of the environment that the daemon was started with.
 DIRECT = {"http": "", "https": ""}
@@ -42,13 +42,11 @@ class Guard:
     curl use what was found: a second lookup could lead elsewhere. With a proxy only the address
     itself counts, since the proxy looks up the names."""
 
-    def __init__(self, verb: str, *, proxied: bool, allow_internal: bool = False, hint: str = "") -> None:
-        self.verb, self.proxied, self.allow_internal, self.hint = verb, proxied, allow_internal, hint
+    def __init__(self, verb: str, *, proxied: bool) -> None:
+        self.verb, self.proxied = verb, proxied
 
     async def check(self, url: str, redirected: bool = False) -> list[str]:
         """The names to pin, as curl wants them."""
-        if self.allow_internal:
-            return []
         way = "a redirect to " if redirected else ""
         host = _f.host_to_check(url)
         if self.proxied:
@@ -57,10 +55,9 @@ class Guard:
             found = await _f.look_up(host)
             inside = _f.leads_inside(found)
             if any(name.startswith("-") for name in found):     # to curl, such a pin takes one away
-                raise ValueError(f"{self.verb} can't open {url[:200]}: a host name doesn't begin with a -")
+                raise ValueError(f"{self.verb} can't open {host}: a host name doesn't begin with a -")
         if inside:
-            raise ValueError(f"{self.verb} refuses {way}an internal/loopback/link-local target ({host}) "
-                             f"— SSRF guard{self.hint}")
+            raise ValueError(f"{self.verb} refuses {way}an internal/loopback/link-local target ({host}) — SSRF guard")
         if self.proxied:
             return []
         every = sorted({ip for ips in found.values() for ip in ips})
@@ -91,54 +88,34 @@ def _target(url: str, headers) -> str:
     if re.match("[a-z][a-z0-9+.-]*:", to, re.I):
         return re.sub("^(https?):/{1,3}(?=[^/])", r"\1://", to, flags=re.I)
     base = url.partition("#")[0]
-    scheme, site, at = re.match("([^:]*:)/{1,3}([^/?]*)([^?]*)", base).groups()
-    site = "//" + site
+    scheme, site, at = re.match("([^:]*:)(//[^/?]*)([^?]*)", base).groups()
     if to.startswith("//"):
         return scheme + re.sub("^///(?=[^/])", "//", to)
     before = {"": "", "/": scheme + site, "?": scheme + site + at, "#": base}
-    return before.get(to[:1], scheme + site + at[:at.rfind("/") + 1].rstrip("/") + "/") + to
+    return before.get(to[:1], scheme + site + (at[:at.rfind("/") + 1] or "/")) + to
 
 
-def _origin(url: str) -> tuple:
-    u = urlsplit(url)
-    return u.scheme.lower(), (u.hostname or "").rstrip("."), u.port or {"http": 80, "https": 443}.get(u.scheme.lower())
-
-
-def _login(url: str) -> str:
-    return urlsplit(url).netloc.rpartition("@")[0]
-
-
-async def request(cc, method: str, url: str, *, guard: Guard, pins: list[str], timeout_s: float,
-                  max_bytes: int = CEILING, impersonate: str, headers: dict | None = None, cookies=(),
-                  proxies: dict | None = None, allow_redirects: bool = True, **body) -> Reply:
-    """`pins` is what `guard.check(url)` gave. `cookies` are a browser's: a redirect gets those of
-    them that were meant for the first address and fit the new one too."""
-    limit = min(max_bytes, CEILING) if max_bytes > 0 else CEILING
-    first, login, send = url, _login(url), headers or {}
+async def request(cc, url: str, *, guard: Guard, pins: list[str], timeout_s: float, max_bytes: int,
+                  impersonate: str, proxies: dict | None = None) -> Reply:
+    """A GET. `pins` is what `guard.check(url)` gave."""
     async with cc.AsyncSession(trust_env=False) as sess:
-        if jar := _f.cookies_for_url(cookies, url):
-            sess.cookies = jar      # so that a cookie which a redirect changes stays changed
         more: dict = {}
         try:
-            async with asyncio.timeout(timeout_s or None):         # 0: no limit
+            async with asyncio.timeout(timeout_s):
                 for _ in range(MAX_REDIRECTS + 1):
-                    sess.curl_options = _curl_options(pins, url is not first, impersonate)
-                    broken = None
+                    sess.curl_options = _curl_options(pins, bool(more), impersonate)
                     try:
-                        resp = await sess.request(
-                            method, url, impersonate=impersonate, headers=send or None, timeout=timeout_s,
-                            proxies=proxies or DIRECT, allow_redirects=False, stream=True, **more, **body)
-                    except cc.RequestsError as exc:
-                        if exc.code != 61:
-                            raise
-                        broken, resp = exc, exc.response    # can't be unpacked: that doesn't matter for a redirect
+                        async with asyncio.timeout(FIRST_BYTE_S):
+                            resp = await sess.get(url, impersonate=impersonate, timeout=timeout_s, proxies=proxies or DIRECT,
+                                                  allow_redirects=False, stream=True, **more)
+                    except TimeoutError:
+                        raise TimeoutError(f"{guard.verb} had no answer within {FIRST_BYTE_S} s") from None
                     try:
-                        to = _target(url, resp.headers) if allow_redirects and 300 <= resp.status_code < 400 else ""
-                        if broken and not to:
-                            raise broken
+                        # `resp.url` is the address as curl sent it, without a login.
+                        to = _target(resp.url, resp.headers) if 300 <= resp.status_code < 400 else ""
                         if not to:
-                            content, cut = await _read(resp, limit)
-                            return Reply(str(resp.url), resp.status_code, dict(resp.headers), content, cut)
+                            content, cut = await _read(resp, max_bytes)
+                            return Reply(resp.url, resp.status_code, dict(resp.headers), content, cut)
                         # Nobody needs this body. Read to its end, the connection can be used again.
                         with contextlib.suppress(Exception):
                             async with asyncio.timeout(1):
@@ -149,22 +126,11 @@ async def request(cc, method: str, url: str, *, guard: Guard, pins: list[str], t
                     if urlsplit(url).scheme not in ("http", "https"):
                         raise ValueError(f"{guard.verb} doesn't follow a redirect to {url[:200]}")
                     pins = await guard.check(url, redirected=True)
-                    body.pop("params", None)            # they were for the first address
-                    if resp.status_code == 303 and method != "HEAD" or (
-                            resp.status_code in (301, 302) and method == "POST"):
-                        method = "GET"
-                        body = {}
-                    at_home = _origin(url) == _origin(first)
-                    more = {"quote": False}             # as curl gave it
-                    if not at_home or _login(url) not in ("", login):
-                        login = ""                      # the one in the target counts, if there is one
-                    elif login and not _login(url):
-                        name, _, password = login.partition(":")
-                        more["auth"] = (unquote(name), unquote(password))
-                    send = {k: v for k, v in (headers or {}).items()
-                            if at_home or k.lower() not in ("authorization", "cookie", "host")}
-                raise ValueError(f"{guard.verb} gave up after {MAX_REDIRECTS} redirects, the last one to {url[:200]}")
-        except TimeoutError:
+                    more = {"quote": False}             # as `_target` gave it
+                raise ValueError(f"{guard.verb} gave up after {MAX_REDIRECTS} redirects, the last one from {resp.url[:200]}")
+        except TimeoutError as exc:
+            if str(exc):
+                raise
             raise TimeoutError(f"{guard.verb} had no complete answer within {timeout_s:g} s") from None
 
 

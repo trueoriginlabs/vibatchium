@@ -37,19 +37,6 @@ PAGE = types.SimpleNamespace(evaluate=_nothing)
 NO_INPUTS = {"noticed": None, "pulse": None, "input_watch": _nothing_seen, "input_begins": _nothing, "forget_input": _nothing}
 
 
-class Answer:
-    """What a made-up curl_cffi gives for a request with `stream=True`."""
-
-    def __init__(self, url: str, body: bytes, status: int = 200) -> None:
-        self.url, self.status_code, self.headers, self.redirect_url, self._body = url, status, {}, "", body
-
-    async def aiter_content(self):
-        yield self._body
-
-    async def aclose(self):
-        pass
-
-
 class Site:
     """`pages` maps a path to HTML. `/slow?ms=N&body=X` answers after N ms, `/doc?ms=N` is a page
     that does, `/file.txt` is a download. A function in `pages` answers by itself. `hits` are the

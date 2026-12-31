@@ -349,7 +349,7 @@ def cookies_for_url(cookies: list[dict], url: str):
     host = (u.hostname or "").lower()
     scheme = (u.scheme or "").lower()
     path = u.path or "/"
-    from curl_cffi.requests.cookies import Cookies, CurlMorsel
+    from curl_cffi.requests import Cookies
     jar = Cookies()
     for c in cookies:
         raw = (c.get("domain") or "").lower()
@@ -365,10 +365,8 @@ def cookies_for_url(cookies: list[dict], url: str):
         if c.get("secure") and scheme != "https":
             continue
         if c.get("name"):
-            jar.jar.set_cookie(CurlMorsel(
-                name=c["name"], value=c.get("value", ""), hostname=raw if whole_domain else host,
-                subdomains=whole_domain, path=cpath, secure=bool(c.get("secure")), expires=0,
-                http_only=False).to_cookiejar_cookie())
+            jar.set(c["name"], c.get("value", ""), path=cpath, secure=bool(c.get("secure")),
+                    domain=raw if whole_domain else "")     # "": the requested host only
     return jar
 
 
@@ -525,36 +523,28 @@ def _addresses(host: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def decode_body(raw: bytes, cut: bool) -> tuple[str, bool]:
-    """``(value, is_text)`` for a response body. ``cut``: it goes on after ``raw``.
+def truncate_body(raw: bytes | None, max_body: int) -> tuple[str, bool, bool]:
+    """Return ``(value, truncated, is_text)`` for a response body.
 
     UTF-8-decodable bytes come back as text; binary comes back base64-encoded
-    (the same convention as ``wait_response``).
+    (the same convention as ``wait_response``). ``max_body`` caps the bytes
+    BEFORE decoding so a huge response can't blow up the agent's context.
     """
+    if raw is None:
+        raw = b""
+    truncated = False
+    if max_body and len(raw) > max_body:
+        raw = raw[:max_body]
+        truncated = True
     try:
-        return raw.decode("utf-8"), True
+        return raw.decode("utf-8"), truncated, True
     except UnicodeDecodeError:
         # A size cut can land mid multi-byte char; don't mislabel otherwise-text
         # as binary — back off up to 3 bytes to the last valid UTF-8 boundary.
-        if cut:
+        if truncated:
             for back in range(1, 4):
                 try:
-                    return raw[:-back].decode("utf-8"), True
+                    return raw[:-back].decode("utf-8"), True, True
                 except UnicodeDecodeError:
                     continue
-        return base64.b64encode(raw).decode(), False
-
-
-def truncate_body(raw: bytes | None, max_body: int) -> tuple[str, bool, bool]:
-    """``(value, truncated, is_text)``. Only for a daemon of 0.26.0 that was still running when this file came:
-    its `fetch` and `search` look for the name here. Can go in 0.28.0."""
-    raw = raw or b""
-    truncated = bool(max_body) and len(raw) > max_body
-    if truncated:
-        raw = raw[:max_body]
-    for back in range(4 if truncated else 1):       # the cut can be in the middle of a character
-        try:
-            return raw[:len(raw) - back].decode("utf-8"), truncated, True
-        except UnicodeDecodeError:
-            continue
-    return base64.b64encode(raw).decode(), truncated, False
+        return base64.b64encode(raw).decode(), truncated, False

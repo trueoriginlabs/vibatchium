@@ -575,8 +575,8 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "DataDome/Kasada/Turnstile JS challenge will fail, so fall back to `go`. "
      "Cookies flow browser→fetch ONE-WAY (response Set-Cookie is NOT written "
      "back). Needs `pip install vibatchium[fetch]`; gated behind the `fetch` cap "
-     "(off by default). Internal/loopback/link-local targets are refused, also "
-     "after a redirect, unless allow_internal=true (SSRF guard). A `tls_coherence` field appears when "
+     "(off by default). Internal/loopback/link-local targets are refused unless "
+     "allow_internal=true (SSRF guard). A `tls_coherence` field appears when "
      "the live Chrome is newer than any preset can forge (a JA3-scoring wall "
      "can tell) — prefer `go` for such targets.",
      {"type": "object", "properties": {

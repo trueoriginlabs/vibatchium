@@ -1,5 +1,5 @@
-"""The request behind `fetch` and `search` (0.27.0): it ends at a limit, and each redirect is
-checked like the first address. 127.0.0.1 counts as public here, 127.0.0.2 as private."""
+"""The plain request of `read` (0.27.0): it ends at a limit, and each redirect is checked like the
+first address. 127.0.0.1 counts as public here, 127.0.0.2 as private."""
 from __future__ import annotations
 
 import http.server
@@ -10,9 +10,9 @@ import zlib
 
 import pytest
 
-from vibatchium import fetch, proxy, search, transport
+from vibatchium import fetch, proxy, transport
 
-pytest.importorskip("curl_cffi.requests")
+requests = pytest.importorskip("curl_cffi.requests")
 
 
 class Server:
@@ -78,7 +78,7 @@ class Server:
                         self.wfile.write(b"ok")
                 except OSError:
                     pass
-            do_POST = do_PUT = do_DELETE = do_HEAD = do_GET
+            do_HEAD = do_GET
 
         self.server = http.server.ThreadingHTTPServer((address, 0), H)
         self.server.daemon_threads = True
@@ -97,93 +97,53 @@ def servers(monkeypatch):
 
 
 @pytest.fixture
-def daemon(monkeypatch):
-    from vibatchium.daemon.server import Daemon
-    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
-    d = Daemon()
-
-    async def do(cmd="fetch", **args):
-        return await d.dispatch({"id": "1", "cmd": cmd, "args": args})
-    d.do = do
-    return d
-
-
-@pytest.fixture
-def get(daemon):
-    async def do(url, **args):
-        return await daemon.do(url=url, cookies=False, **args)
+def ask():
+    async def do(url, *, max_bytes=5_000_000, timeout_s=5, proxies=None):
+        guard = transport.Guard("read", proxied=proxies is not None)
+        return await transport.request(requests, url, guard=guard, pins=await guard.check(url), timeout_s=timeout_s,
+                                       max_bytes=max_bytes, impersonate="chrome", proxies=proxies)
     return do
 
 
 # ─── the limit ────────────────────────────────────────────────────────────
-async def test_an_endless_answer_ends_at_the_limit(servers, get):
-    out = await get(servers[0].url + "/endless", max_body=100_000, timeout_ms=5000)
-    assert out["ok"] and out["result"]["body"] == "x" * 100_000 and out["result"]["truncated"], out
+async def test_an_endless_answer_ends_at_the_limit(servers, ask):
+    got = await ask(servers[0].url + "/endless", max_bytes=100_000)
+    assert got.content == b"x" * 100_000 and got.cut
 
 
-async def test_what_is_small_on_the_line_is_counted_unpacked(servers, daemon, monkeypatch):
-    from vibatchium import transport
-    held = []
-    read = transport._read
-
-    async def watched(resp, limit):
-        got = await read(resp, limit)
-        held.append(len(got[0]))
-        return got
-    monkeypatch.setattr(transport, "_read", watched)
-    out = await daemon._handlers["fetch"](daemon, {"url": servers[0].url + "/bomb", "cookies": False, "max_body": 0})
-    assert out["truncated"] and held == [50_000_000] == [len(out["body"])]
+async def test_what_is_small_on_the_line_is_counted_unpacked(servers, ask):
+    got = await ask(servers[0].url + "/bomb")
+    assert len(got.content) == 5_000_000 and got.cut
 
 
-async def test_no_more_than_the_ceiling_whatever_is_asked_for(servers, get, monkeypatch):
-    monkeypatch.setattr("vibatchium.transport.CEILING", 1000)
-    for asked in (0, 10**9, -5):
-        out = await get(servers[0].url + "/endless", max_body=asked, timeout_ms=5000)
-        assert len(out["result"]["body"]) == 1000 and out["result"]["truncated"]
+async def test_an_answer_that_just_fits_is_whole(servers, ask):
+    got = await ask(servers[0].url + "/", max_bytes=2)
+    assert (got.content, got.cut) == (b"ok", False)
 
 
-async def test_an_answer_that_just_fits_is_whole(servers, get):
-    out = (await get(servers[0].url + "/", max_body=2))["result"]
-    assert out["body"] == "ok" and "truncated" not in out
-
-
-async def test_the_time_limit_is_for_the_whole_answer(servers, get):
+async def test_the_time_limit_is_for_the_whole_answer(servers, ask):
     t0 = time.monotonic()
-    out = await get(servers[0].url + "/drip", timeout_ms=1000)
-    assert not out["ok"] and "within 1 s" in out["error"] and time.monotonic() - t0 < 4, out
-
-
-async def test_zero_is_no_time_limit(servers, get):
-    out = await get(servers[0].url + "/", timeout_ms=0)
-    assert out["ok"] and out["result"]["body"] == "ok", out
+    with pytest.raises(TimeoutError, match="no complete answer within 1 s"):
+        await ask(servers[0].url + "/drip", timeout_s=1)
+    assert time.monotonic() - t0 < 4
 
 
 # ─── redirects are checked ────────────────────────────────────────────────
 @pytest.mark.parametrize("steps", [1, 2])
-async def test_a_redirect_to_a_private_address_is_refused(servers, get, steps):
+async def test_a_redirect_to_a_private_address_is_refused(servers, ask, steps):
     public, private = servers
-    out = await get(f"{public.url}/to/302?" * steps + private.url + "/")
-    assert not out["ok"] and "a redirect to an internal" in out["error"] and "SSRF guard" in out["error"], out
+    with pytest.raises(ValueError, match="a redirect to an internal.*SSRF guard"):
+        await ask(f"{public.url}/to/302?" * steps + private.url + "/")
     assert not private.asked and len(public.asked) == steps
-    assert (await get(f"{public.url}/to/302?{private.url}/", allow_internal=True))["ok"]
 
 
-async def test_a_redirect_to_a_name_that_leads_inside_is_refused(servers, get, monkeypatch):
+async def test_a_redirect_to_a_name_that_leads_inside_is_refused(servers, ask, monkeypatch):
     public, private = servers
     real = socket.getaddrinfo
     monkeypatch.setattr(socket, "getaddrinfo", lambda h, *a, **k: real("127.0.0.2" if h == "in.test" else h, *a, **k))
-    out = await get(f"{public.url}/to/302?http://in.test:{private.port}/")
-    assert not out["ok"] and "SSRF guard" in out["error"] and not private.asked, out
-
-
-async def test_a_redirect_behind_a_proxy_is_refused(servers, get, monkeypatch):
-    """The proxy looks up names, so only an address that says it itself counts."""
-    public, _ = servers
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: pytest.fail("a lookup on this machine"))
-    public.server.RequestHandlerClass.do_GET = _redirecting(public, "http://127.0.0.2/")
-    out = await get("http://a.test/", proxy=public.url)
-    assert not out["ok"] and "a redirect to an internal" in out["error"], out
-    assert [a[1] for a in public.asked] == ["http://a.test/"]
+    with pytest.raises(ValueError, match="SSRF guard"):
+        await ask(f"{public.url}/to/302?http://in.test:{private.port}/")
+    assert not private.asked
 
 
 def _redirecting(server, to):
@@ -193,34 +153,35 @@ def _redirecting(server, to):
     return answer
 
 
-async def test_a_search_checks_redirects_too(servers, daemon, monkeypatch):
-    public, private = servers
-    monkeypatch.setitem(search._ENGINE_ENDPOINTS, "ddg", f"{public.url}/to/302?{private.url}/{{q}}")
-    out = await daemon.do("search", query="x", engine="ddg")
-    assert "SSRF guard" in str(out) and "allow_internal" not in str(out) and not private.asked, out
+async def test_a_redirect_behind_a_proxy(servers, ask, monkeypatch):
+    """The proxy looks up names, so only an address that says it itself counts. It is used for each step."""
+    public, _ = servers
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: pytest.fail("a lookup on this machine"))
+    way = fetch.proxy_cfg_to_curl(proxy.parse(public.url))
+    public.server.RequestHandlerClass.do_GET = lambda self: _redirecting(
+        public, "http://b.test/" if "a.test" in self.path else "http://127.0.0.2/")(self)
+    with pytest.raises(ValueError, match="a redirect to an internal"):
+        await ask("http://a.test/", proxies=way)
+    assert [a[1] for a in public.asked] == ["http://a.test/", "http://b.test/"]
 
 
-async def test_a_redirect_to_another_kind_of_address(servers, get):
-    out = await get(servers[0].url + "/to/302?file:///etc/hostname")
-    assert not out["ok"] and "doesn't follow" in out["error"], out
+async def test_a_redirect_to_another_kind_of_address(servers, ask):
+    with pytest.raises(ValueError, match="doesn't follow"):
+        await ask(servers[0].url + "/to/302?file:///etc/hostname")
 
 
-async def test_redirects_without_an_end(servers, get):
+async def test_redirects_without_an_end(servers, ask):
     public = servers[0]
-    public.server.RequestHandlerClass.do_GET = _redirecting(public, "/again")
-    out = await get(public.url + "/")
-    assert not out["ok"] and "30 redirects" in out["error"] and len(public.asked) == 31, out
-
-
-async def test_redirects_can_be_switched_off(servers, get):
-    out = (await get(servers[0].url + "/to/302?/x", allow_redirects=False))["result"]
-    assert out["status"] == 302 and out["headers"]["location"] == "/x" and len(servers[0].asked) == 1
+    public.server.RequestHandlerClass.do_GET = _redirecting(public, f"http://al:S3cret@127.0.0.1:{public.port}/again")
+    with pytest.raises(ValueError, match="30 redirects") as error:
+        await ask(public.url + "/")
+    assert len(public.asked) == 31 and "/again" in str(error.value) and "S3cret" not in str(error.value)
 
 
 # ─── what was looked up is what is used ───────────────────────────────────
 @pytest.mark.parametrize("host", ["a.test", "A.Test", "a.test.", "%61.test", "ａ.test", "faß.test", "ος.test",
                                   "x\u200dy.test"])
-async def test_curl_uses_the_address_that_was_checked(servers, get, monkeypatch, host):
+async def test_curl_uses_the_address_that_was_checked(servers, ask, monkeypatch, host):
     """These names don't exist: only the lookup of the check knows them."""
     asked = []
 
@@ -228,32 +189,27 @@ async def test_curl_uses_the_address_that_was_checked(servers, get, monkeypatch,
         asked.append(name)
         return [(2, 1, 6, "", ("127.0.0.1", 0))]
     monkeypatch.setattr(socket, "getaddrinfo", lookup)
-    out = await get(f"http://{host}:{servers[0].port}/to/302?http://b.test:{servers[0].port}/")
-    assert out["ok"] and out["result"]["body"] == "ok" and "b.test" in asked, out
+    got = await ask(f"http://{host}:{servers[0].port}/to/302?http://b.test:{servers[0].port}/")
+    assert got.content == b"ok" and "b.test" in asked
     assert len(asked) == len(set(asked))
 
 
 @pytest.mark.parametrize("url", ["http://[2606:4700:4700::1111]/", "https://[2606:4700:4700::1111]:8443/x"])
 async def test_an_ipv6_address_is_not_pinned(url):
     """curl can't read a pin whose name is one, and there is no name to look up."""
-    guard = transport.Guard("fetch", proxied=False)
+    guard = transport.Guard("read", proxied=False)
     assert await guard.check(url) == []
     with pytest.raises(ValueError, match="internal"):
         await guard.check("http://[0:0:0:0:0:0:0:1]/")
 
 
-async def test_a_name_without_an_address_is_not_asked_for_again(servers, get, monkeypatch):
+async def test_a_name_without_an_address_is_not_asked_for_again(servers, ask, monkeypatch):
     def lookup(*a, **k):
         raise socket.gaierror
     monkeypatch.setattr(socket, "getaddrinfo", lookup)
-    out = await get(f"http://localhost:{servers[0].port}/")     # curl itself would find this one
-    assert not out["ok"] and "Could not resolve host" in out["error"] and not servers[0].asked, out
-
-
-async def test_without_a_session_nothing_is_looked_up(daemon, monkeypatch):
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: pytest.fail("looked up"))
-    out = await daemon.do(url="https://a.test/")
-    assert not out["ok"] and "needs a session" in out["error"], out
+    with pytest.raises(Exception, match="Could not resolve host"):
+        await ask(f"http://localhost:{servers[0].port}/")       # curl itself would find this one
+    assert not servers[0].asked
 
 
 # ─── a redirect that arrives in pieces ────────────────────────────────────
@@ -262,54 +218,38 @@ SPLIT = ("length", "chunked", "until%20close", "large")
 
 
 @pytest.mark.parametrize("how", SPLIT)
-@pytest.mark.parametrize("method, code, then", [("GET", 302, "GET"), ("POST", 302, "GET"), ("POST", 307, "POST")])
-async def test_a_redirect_in_two_pieces_is_followed(servers, get, how, method, code, then):
-    out = await get(f"{servers[0].url}/split/{how}/{code}?/end", method=method, **({"data": "x=1"} if method == "POST" else {}))
-    assert out["ok"] and (out["result"]["status"], out["result"]["body"]) == (200, "ok"), out
-    assert [(a[0], a[1]) for a in servers[0].asked][1:] == [(then, "/end")]
-    assert servers[0].asked[1][3] == (b"x=1" if then == "POST" else b"")
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+async def test_a_redirect_in_two_pieces_is_followed(servers, ask, how, code):
+    got = await ask(f"{servers[0].url}/split/{how}/{code}?/end")
+    assert (got.status, got.content, [a[1] for a in servers[0].asked][1:]) == (200, b"ok", ["/end"])
 
 
 @pytest.mark.parametrize("how", SPLIT)
-async def test_a_redirect_in_two_pieces_to_a_private_address_is_refused(servers, get, how):
-    out = await get(f"{servers[0].url}/split/{how}/302?{servers[1].url}/secret")
-    assert not out["ok"] and "a redirect to an internal" in out["error"] and not servers[1].asked, out
+async def test_a_redirect_in_two_pieces_to_a_private_address_is_refused(servers, ask, how):
+    with pytest.raises(ValueError, match="a redirect to an internal"):
+        await ask(f"{servers[0].url}/split/{how}/302?{servers[1].url}/secret")
+    assert not servers[1].asked
 
 
-async def test_a_redirect_whose_body_never_ends_is_followed(servers, get):
-    out = await get(servers[0].url + "/split/endless/302?/end", timeout_ms=5000)
-    assert out["ok"] and out["result"]["body"] == "ok", out
+async def test_a_redirect_whose_body_never_ends_is_followed(servers, ask):
+    assert (await ask(servers[0].url + "/split/endless/302?/end")).content == b"ok"
 
 
-async def test_a_redirect_whose_body_is_broken_is_followed(servers, get):
-    servers[0].server.RequestHandlerClass.do_GET = lambda self: (
-        self.head(302, Location="/end", Content_Encoding="gzip"), self.wfile.write(b"not packed")
-    ) if self.path == "/" else (self.head(), self.wfile.write(b"ok"))
-    assert (await get(servers[0].url + "/"))["result"]["body"] == "ok"
-    assert "content unencoding" in (await get(servers[0].url + "/", allow_redirects=False))["error"]
+async def test_no_first_byte_ends_early(servers, ask, monkeypatch):
+    """`read` goes on with a browser then. A redirect without any body looks like this until the connection closes."""
+    monkeypatch.setattr(transport, "FIRST_BYTE_S", 0.5)
+    servers[0].server.RequestHandlerClass.do_GET = lambda self: (self.head(302, Location="/end"), self.wfile.flush(), time.sleep(3))
+    with pytest.raises(TimeoutError, match="no answer within 0.5 s"):
+        await ask(servers[0].url + "/")
 
 
-async def test_a_redirect_to_two_places_is_an_error(servers, get):
+async def test_a_redirect_to_two_places_is_an_error(servers, ask):
     servers[0].server.RequestHandlerClass.do_GET = lambda self: (
         servers[0].asked.append(self.path), self.send_response(302), self.send_header("Location", "/a"),
         self.send_header("Location", "/b"), self.end_headers())
-    assert "Multiple Location" in (await get(servers[0].url + "/"))["error"] and servers[0].asked == ["/"]
-
-
-async def test_a_redirect_that_is_not_followed_keeps_its_body(servers, get):
-    out = await get(servers[0].url + "/split/length/302?/end", allow_redirects=False)
-    assert out["result"]["status"] == 302 and len(out["result"]["body"]) == 2 * 663, out
-
-
-async def test_read_goes_on_to_the_new_page(servers, daemon):
-    out = await daemon.do("read", url=servers[0].url + "/split/length/302?/words")
-    assert out["ok"] and out["result"]["title"] == "New" and "has moved" not in out["result"]["markdown"], out
-
-
-async def test_search_goes_on_to_the_results(servers, daemon, monkeypatch):
-    monkeypatch.setitem(search._ENGINE_ENDPOINTS, "bing", servers[0].url + "/split/length/302?/end&{q}")
-    out = await daemon.do("search", query="x", engine="bing")
-    assert out["result"]["attempts"][0]["status"] == 200 and servers[0].asked[1][1] == "/end&x", out
+    with pytest.raises(Exception, match="Multiple Location"):
+        await ask(servers[0].url + "/")
+    assert servers[0].asked == ["/"]
 
 
 # ─── where a redirect leads ───────────────────────────────────────────────
@@ -320,124 +260,44 @@ async def test_search_goes_on_to_the_results(servers, daemon, monkeypatch):
     ("/a", "//h.test/x y", "http://h.test/x%20y"), ("/a", "///h.test/", "http://h.test/"),
     ("/a", "http:/h.test/", "http://h.test/"), ("/a", "HTTPS:///h.test/", "HTTPS://h.test/"),
     ("/a", "http://bü.test/ü", "http://bü.test/%C3%BC"), ("/a", "http://h .test/", "http://h .test/"),
-    ("/a", "http://", "http://"), ("/a", "http:z", "http:z"), ("/a", "z:80/x", "z:80/x")])
+    ("/a//b", "z", "/a//z"), ("//b", "z", "//z"), ("/a", "http://", "http://"), ("/a", "http:z", "http:z"), ("/a", "z:80/x", "z:80/x")])
 def test_where_a_redirect_leads(base, to, there):
     from curl_cffi.requests import Headers
     got = transport._target("http://a.test" + base, Headers([(b"x-a", b"b"), (b"LOCATION", to.encode())]))
     assert got == ("" if there is None else "http://a.test" + there if there[0] == "/" else there)
 
 
-async def test_a_first_address_that_only_curl_understands(servers, get):
-    out = await get(servers[0].url.replace("//", "///") + "/hop", allow_internal=True)
-    assert out["ok"] and [a[1] for a in servers[0].asked] == ["/hop", "/end"], out
+@pytest.mark.parametrize("first, then", [("/a b/r", "/a%20b/end"), ("/é/r?x y", "/%C3%A9/end"), ("/a//r", "/a//end")])
+async def test_a_relative_target_after_an_address_that_curl_writes_differently(servers, ask, first, then):
+    public = servers[0]
+    public.server.RequestHandlerClass.do_GET = lambda self: (
+        _redirecting(public, "end")(self) if "/r" in self.path else (public.asked.append(("", self.path)), self.head()))
+    await ask(public.url + first)
+    assert public.asked[1][1] == then
 
 
 @pytest.mark.parametrize("to", ["http://", "http:", "http:x", "https://?a", "//", "////h.test/"])
-@pytest.mark.parametrize("inside_too", [False, True])
-async def test_a_target_without_a_host_is_an_error_at_once(servers, get, to, inside_too):
-    out = await get(servers[0].url + "/to/307?" + to, method="POST", data="pay", allow_internal=inside_too)
-    assert not out["ok"] and len(servers[0].asked) == 1, out
+async def test_a_target_without_a_host_is_an_error_at_once(servers, ask, to):
+    with pytest.raises(ValueError, match="no host"):
+        await ask(servers[0].url + "/to/307?" + to)
+    assert len(servers[0].asked) == 1
 
 
 @pytest.mark.parametrize("host", ["-a.test", "%2da.test"])
-async def test_a_host_that_begins_with_a_hyphen_is_refused(get, monkeypatch, host):
+async def test_a_host_that_begins_with_a_hyphen_is_refused(ask, monkeypatch, host):
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("127.0.0.1", 0))])
-    assert "begin with a -" in (await get(f"http://{host}/"))["error"]
+    with pytest.raises(ValueError, match="begin with a -"):
+        await ask(f"http://{host}/")
 
 
-# ─── what a redirect gets ─────────────────────────────────────────────────
-@pytest.fixture
-def send(servers, monkeypatch):
-    """A request to one.test that goes on to one.test or two.test. Gives what those were sent."""
-    from curl_cffi import requests
-
-    from vibatchium import transport
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("127.0.0.1", 0))])
-    port = servers[0].port
-
-    async def do(method="GET", code=302, to="two.test", login="", back=False, **kw):
-        end = f"http://{to}:{port}/end"
-        if back:
-            end = f"http://{to}:{port}/to/302?http://one.test:{port}/end"
-        url = f"http://{login}one.test:{port}/to/{code}?{end}"
-        guard = transport.Guard("fetch", proxied=False)
-        await transport.request(requests, method, url, guard=guard, pins=await guard.check(url), timeout_s=5,
-                                impersonate="chrome", **kw)
-        return servers[0].asked
-    return do
+async def test_a_cookie_goes_along_to_the_next_step(servers, ask):
+    """Some sites send a visitor in circles without it."""
+    await ask(servers[0].url + "/to/302?/end")
+    assert servers[0].asked[1][2]["Cookie"] == "changed=new"
 
 
-def _cookie(name, domain, **more):
-    return {"name": name, "value": "1", "domain": domain, "path": "/", **more}
-
-
-async def test_a_redirect_gets_cookies_that_fit_both_addresses(send):
-    jar = [_cookie("one", "one.test"), _cookie("two", "two.test"), _cookie("whole", ".one.test"),
-           _cookie("changed", "one.test"), _cookie("far", "one.test", path="/other")]
-    first, second = await send(cookies=jar)
-    names = [sorted(p.split("=")[0].strip() for p in (h["Cookie"] or "").split(";")) for _, _, h, _ in (first, second)]
-    assert names == [["changed", "one", "whole"], [""]]
-
-
-async def test_a_cookie_that_a_redirect_changes_stays_changed(send):
-    _, second = await send(to="one.test", cookies=[_cookie("changed", "one.test"), _cookie("one", "one.test")])
-    assert sorted(second[2]["Cookie"].split("; ")) == ["changed=new", "one=1"]
-
-
-async def test_logins_stay_with_the_first_address(send):
-    secrets = {"Authorization": "a", "Cookie": "c=1", "X-Mine": "x"}
-    _, away, home = await send(back=True, headers=secrets)
-    assert (away[2]["Authorization"], away[2]["X-Mine"], home[2]["Authorization"]) == (None, "x", "a")
-    assert "c=1" not in (away[2]["Cookie"] or "")
-
-
-async def test_a_host_header_stays_with_the_first_address(send, servers):
-    _, away, home = await send(back=True, headers={"host": "shop.example"})
-    port = servers[0].port
-    assert (away[2]["Host"], home[2]["Host"]) == (f"two.test:{port}", "shop.example")
-
-
-async def test_a_login_in_the_address_goes_along_at_home_only(send, servers):
-    _, second = await send(to="one.test", login="al%40x:p%2Fw@")
-    assert second[2]["Authorization"] == "Basic YWxAeDpwL3c="
-    servers[0].asked.clear()
-    assert (await send(login="al:pw@"))[1][2]["Authorization"] is None
-
-
-async def test_a_login_in_the_target_counts(send, servers):
-    def sent():
-        return [a[2]["Authorization"] for a in servers[0].asked]
-    await send(to="b:2@one.test", login="a:1@")
-    assert sent() == ["Basic YTox", "Basic Yjoy"]
-    servers[0].asked.clear()
-    await send(to="b:2@two.test")
-    assert sent() == [None, "Basic Yjoy"]
-
-
-@pytest.mark.parametrize("method, code, then", [
-    ("POST", 301, "GET"), ("POST", 302, "GET"), ("POST", 303, "GET"), ("POST", 307, "POST"), ("POST", 308, "POST"),
-    ("PUT", 303, "GET"), ("PUT", 307, "PUT"), ("HEAD", 303, "HEAD")])
-async def test_the_method_after_a_redirect(send, method, code, then):
-    _, second = await send(method, code, data="x=1", headers={"X-A": "b"})
-    assert (second[0], second[3]) == (then, b"x=1" if then == method != "HEAD" else second[3] if then == "HEAD" else b"")
-
-
-async def test_params_are_for_the_first_address(servers, get):
-    assert (await get(servers[0].url + "/hop", params={"a": "b"}))["ok"]
-    assert [a[1] for a in servers[0].asked] == ["/hop?a=b", "/end"]
-
-
-async def test_a_saved_proxy_is_used_after_a_redirect_too(servers, monkeypatch):
-    from curl_cffi import requests
-
-    from vibatchium import transport
-    public = servers[0]
-    seen = public.asked
-    guard = transport.Guard("fetch", proxied=True)
-    url = "http://one.test/to/302?http://two.test/end"
-    # The server is a proxy here: it is asked for whole addresses.
-    public.server.RequestHandlerClass.do_GET = lambda self: (
-        seen.append(self.path), self.head(302, Location="http://two.test/end") if "one" in self.path else self.head())
-    await transport.request(requests, "GET", url, guard=guard, pins=await guard.check(url), timeout_s=5,
-                            impersonate="chrome", proxies=fetch.proxy_cfg_to_curl(proxy.parse(public.url)))
-    assert seen == [url, "http://two.test/end"]
+async def test_read_goes_on_to_the_new_page(servers, monkeypatch):
+    from vibatchium.daemon.server import Daemon
+    monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
+    out = await Daemon().dispatch({"id": "1", "cmd": "read", "args": {"url": servers[0].url + "/split/length/302?/words"}})
+    assert out["ok"] and out["result"]["title"] == "New" and "has moved" not in out["result"]["markdown"], out

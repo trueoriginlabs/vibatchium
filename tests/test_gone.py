@@ -255,12 +255,3 @@ def test_secret_show_refuses_a_pipe(vault):
 def test_secret_show_explains_what_is_wrong(vault, change, says):
     code, out = _at_a_terminal({**vault[1], **change})
     assert code == 1 and says in out.replace("\r\n", " ") and "Traceback" not in out
-
-
-def test_a_daemon_from_before_the_update_can_still_cut_a_body():
-    """`fetch` and `search` of 0.26.0 take this from the new file, if they weren't used before."""
-    from vibatchium.fetch import truncate_body
-    assert truncate_body(None, 5) == ("", False, True)
-    assert truncate_body("añb".encode(), 0) == ("añb", False, True)
-    assert truncate_body("añb".encode(), 2) == ("a", True, True)
-    assert truncate_body(b"\xff" * 9, 6) == ("/////" + "///", True, False)
