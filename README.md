@@ -149,9 +149,10 @@ vb read https://example.com                         # a public page as Markdown,
 `vb read` asks as nobody in particular: no cookies, no login, no session. It takes a browser only if a plain
 request is refused or has little text, and says on stderr which way it was. Without a browser, a site may send
 less than a person sees, and `read` can't know that. If you need everything, use `vb explore`. The text of iframes
-is in neither. `read` gives out nothing from a private address, but in its browser the images, stylesheets and
-scripts that a page asks for aren't checked, so a page can send requests into your local network. Two limits: with
-`--proxy` the proxy decides where a name leads, and Chrome looks up a name again by itself.
+is in neither. `read` opens no page at a private address, but in its browser the images, stylesheets and
+scripts that a page asks for aren't checked, so a page can send requests into your local network, and pass on
+the answer of a service there that lets every website read it. With `--proxy` the proxy decides where a name leads,
+and Chrome looks up a name again by itself.
 
 For an agent that should look and do nothing else, `vb mcp --caps read` has only `read` and `status`. That is no
 barrier for an agent that also has a shell. And looking isn't nothing: the site sees the address that is opened,

@@ -4,26 +4,26 @@ All notable changes to vibatchium are documented here. Versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0,
 minor bumps may include breaking changes; we'll always call them out here.
 
-## [0.27.0] — not released yet
+## [0.27.0] — 2026-12-31
+
+Security: two smaller holes, in the live view and in `verify_url`. If you use the live view, update.
 
 New is `vb read`: a public page as Markdown, without a session, and without a browser if that does. A click in an
 iframe that isn't drawn yet is no longer lost. `fetch` and `search` check every redirect. Commands that 0.28.0 is to
 remove say so, and what to use instead.
 
-This version also closes two smaller security holes, in the live view and in `verify_url`. If you use the live view,
-update.
-
 **What may change for your scripts**
 
 - `fetch` never gives more than 50 MB. `max_body` 0 used to mean no limit. The time limit is for the whole answer now.
 - `fetch`, after a redirect: a DELETE or PUT becomes a GET after a 303, a PUT keeps its body after a 301 or 302, and a
-  POST that became a GET has no Content-Type any more. A `Host` header that you gave isn't sent on to another host.
+  POST that became a GET no longer has the Content-Type that vb had added itself. One that you gave as a header is still
+  sent. A `Host` header that you gave isn't sent on to another host.
 - 100.64.0.0/10 counts as private for `fetch` and for the proxy of `search`: VPNs between a user's own machines use it.
 - A click in an iframe of another site takes some hundredths of a second longer. If the iframe isn't drawn in time, it is an
   error, which says that nothing was done. It used to be a success, and the click was lost.
 - An answer can begin with `going_away`: a notice that 0.28.0 is to remove what was used. The command line prints it on
   stderr instead.
-- On a terminal, control codes in what a page says are left out. Pipes, files and JSON get what they got before.
+- On a terminal, control codes in what a page says become spaces. Pipes, files and JSON get what they got before.
 - `vb mcp` with `--caps full` has 145 tools instead of 144.
 
 ### feat: `vb read`
@@ -44,8 +44,9 @@ update.
   your own address. Of a browser that you attached vb doesn't know that, so there it goes ahead.
 - Private addresses are refused, at redirects and in frames too. Limits: with `--proxy` the proxy decides where a name
   leads. In the browser, the images, stylesheets, scripts and other things that a page asks for aren't checked, so a
-  page can send requests into your local network that way. Its text is never of a private address, except that Chrome
-  looks up a name again by itself.
+  page can send requests into your local network that way. Chrome looks up a name again by itself. And a service in
+  your network that lets every website read it can be read by the scripts of such a page, which can put what they
+  got into their own text.
 - **`vb mcp --caps read`** is a set for an agent that should only look: `read`, and a `status` that says the version. It is
   no barrier for an agent that also has a shell, and opening an address can already change something at a site.
 
@@ -88,8 +89,9 @@ table with what to use instead.
   all the rest and the permissions. If a mark is missing, doubled or in the wrong order, they say so and leave the
   file alone.
 - **Before,** text of your own between the marks was lost without a word. **Now** vb keeps a copy of the old block and says
-  where. If your own text outside of the block still names a command that is going, vb says so and doesn't touch it.
-- `vb update` shows all notes of the setup. It used to show only the one about `--caps`.
+  where. If your own text outside of the block still names a command that is going, vb says so if it
+  recognizes it, and doesn't touch it.
+- `vb update` also shows these notes. It used to show only the one about `--caps`.
 - A file that you made read-only is left as it is.
 
 ### fix: `fetch` and `search`
