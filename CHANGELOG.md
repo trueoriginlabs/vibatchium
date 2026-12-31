@@ -10,6 +10,9 @@ New is `vb read`: a public page as Markdown, without a session, and without a br
 iframe that isn't drawn yet is no longer lost. `fetch` and `search` check every redirect. Commands that 0.28.0 is to
 remove say so, and what to use instead.
 
+This version also closes two smaller security holes, in the live view and in `verify_url`. If you use the live view,
+update.
+
 **What may change for your scripts**
 
 - `fetch` never gives more than 50 MB. `max_body` 0 used to mean no limit. The time limit is for the whole answer now.
@@ -53,6 +56,8 @@ remove say so, and what to use instead.
 - Limits: if the page around the iframe keeps the move to itself, or the iframe is in a closed web component, vb can't
   tell, and the click goes ahead as before. Clicks by a person in the live view don't wait. `mouse click` on an iframe whose
   script hangs from the start is an error after 30 s, and on one that has crashed it still says that it was done.
+- A target that fills its iframe and, while the mouse is on it, never holds still or gets covered, ends in an error that
+  says so, and nothing is pressed. `mouse click X Y` presses there without that check.
 
 ### Going in 0.28.0
 
@@ -101,6 +106,9 @@ table with what to use instead.
 - If a page doesn't answer after vb has told Chrome to end its script, vb tries once more.
 - `select` has a time limit on the command line (`--timeout`) and over MCP (`timeout_ms`), as in the SDK.
 - `html` and `extract` say what they were waiting for when they run out of time.
+- A limit that was there before: two separate vb daemons don't know of each other's starts. If one deletes a profile in
+  the first moment (we measured 20 to 50 ms) in which the other is starting a browser on it, the profile is deleted,
+  logins included.
 
 ### docs
 
@@ -111,6 +119,8 @@ table with what to use instead.
 
 - `extract` on a page with very many lists in lists no longer takes gigabytes of memory. From the 32nd level on, a list
   isn't indented any further.
+- `read` and `extract` end when a page has given 10 million characters of Markdown, and say so (`parse_failed`). A small
+  page could become a huge text.
 - `vb serve` and `vb mcp` with a terminal as their output write to it as they are.
 - `start` right after `session close` waits for the browser that is still ending. It could be an error.
 

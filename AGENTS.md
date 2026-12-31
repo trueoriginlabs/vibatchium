@@ -128,6 +128,8 @@ done. Limits:
 
 - If the page around the iframe keeps the move to itself, so that vb can't hear it, the click goes ahead and can be
   lost. The same if the iframe is in a closed web component. Look at the page after the click.
+- A target that fills its iframe and, while the mouse is on it, never holds still or gets covered, ends in an error
+  that says so, and nothing is pressed. `mouse click X Y` presses there without that check: look first at what is there.
 - Clicks by a person in the live view don't wait.
 - `mouse click` on an iframe whose script hangs from the start ends in an error after 30 s.
 - `mouse click` on an iframe that has crashed says that it was done. Nobody gets that click.
@@ -690,6 +692,10 @@ work, reuse a *bounded* pool of names (e.g. `work-0..3`) or pass
 (never touches `default`). Run
 `$VB clean` periodically to reclaim what accumulated. Profiles that nobody has used for
 14 days lose their Chrome caches by themselves; logins and data stay.
+
+Deleting a profile is refused while a browser has it open. One gap is left, and it isn't new: two separate vb daemons
+don't know of each other's starts. If one deletes a profile in the first moment (we measured 20 to 50 ms) in which the
+other is starting a browser on it, the profile is deleted, logins included.
 
 ## Reliability (0.7.0) — self-heal, leases, off-budget explore
 
