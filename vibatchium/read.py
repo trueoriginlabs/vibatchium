@@ -114,6 +114,7 @@ class _Reader(_MarkdownExtractor):
         self._at: dict[str, list[int]] = {}         # where in it each kind is
         self._hidden_from: int | None = None        # where in it the hidden one is
         self._skipped = 0                           # open ones whose text is no text of the page
+        self._deep: list[int] = []                  # for each open one: how much deeper in what is left out it is
         self._title: list[str] = []
         self.titled = self.scripted = False
         self.prose = self.hidden = 0
@@ -125,6 +126,7 @@ class _Reader(_MarkdownExtractor):
     def _begin(self, tag: str) -> None:
         self._at.setdefault(tag, []).append(len(self._open))
         self._open.append(tag)
+        self._deep.append(0)
         self._skipped += tag in _SKIP_SUBTREE
 
     def _end_from(self, place: int) -> None:
@@ -132,6 +134,8 @@ class _Reader(_MarkdownExtractor):
             tag = self._open.pop()
             self._at[tag].pop()
             self._skipped -= tag in _SKIP_SUBTREE
+            self._skip_depth -= self._deep.pop()    # `extract` waits for an end tag that may never come
+        self._in_form = self._in_form and self._skip_depth > 0
         if self._hidden_from is not None and place <= self._hidden_from:
             self._hidden_from = None
         if self._a_href is not None and not self._at.get("a"):     # without this it would take all that follows
@@ -178,8 +182,11 @@ class _Reader(_MarkdownExtractor):
                 self._forms += 1
                 self.sig["forms"] += 1
             return
+        before = self._skip_depth
         super().handle_starttag(tag, [(k, self._whole(v) if (tag, k) in (("a", "href"), ("img", "src")) and v else v)
                                       for k, v in had.items()])
+        if tag not in _VOID:
+            self._deep[-1] = self._skip_depth - before
 
     def handle_endtag(self, tag):
         at = self._at.get(tag)
@@ -189,8 +196,11 @@ class _Reader(_MarkdownExtractor):
             was_hidden = self._hidden_from is not None and not (at and tag not in _BLOCKS and at[-1] < self._hidden_from)
         else:
             was_hidden = self._hidden_from is not None and at[-1] >= self._hidden_from
+            left_out = self._deep[at[-1]]
             self._end_from(at[-1])
-        if not was_hidden:
+            if left_out:
+                return
+        if not was_hidden and not self._skip_depth:
             super().handle_endtag(tag)
 
     def handle_data(self, data):

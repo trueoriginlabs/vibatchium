@@ -81,6 +81,17 @@ def test_a_link_that_never_ends_does_not_take_the_rest():
     assert "after" in md("<a href=/x><p hidden>no</a></p><p>after</p>")
 
 
+@pytest.mark.parametrize("left_open", [
+    "<form><input name=q><button name=go /></form>", "<div><button>go</div>", "<select><option>a<option>b</select>",
+    "<select><option>a</select>", "<header><form><button>go</form></header>", "<div><select><option>a</div>", "</button></nav></form>",
+    "<header></button>menu</header>", "<form><textarea>x</textarea><select><option>a</form>", "<nav><nav>menu</nav></nav>"])
+def test_what_is_never_closed_does_not_take_the_rest(left_open):
+    """Buttons and options are often left open. Their text isn't for the reader, but what follows them is."""
+    out = read.page(f"<p>before</p>{left_open}<p>after</p>", U)
+    assert [line for line in out.markdown.split("\n") if line] == ["before", "after"], out.markdown
+    assert out.prose == len("beforeafter")
+
+
 def test_ordinary_pages_stay_as_extract_has_them():
     from vibatchium.extract import html_to_markdown
     html = ("<title>t</title><nav>menu</nav><h1>Head <em>line</em></h1><p>One<br>two <b>three</b></p><ul><li>a<ol><li>b</ol></ul>"
