@@ -607,10 +607,11 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "Read one public web page as Markdown. It asks as nobody in particular: GET, without cookies, "
      "headers, data or a login, and without any session. First a plain request; if that is refused or has "
      "little text, a throwaway browser. The answer says which it was (`via`), whether the page's scripts "
-     "ran (`scripts_ran`; false means that parts of the page may be missing, prices and lists above all), "
+     "ran (`scripts_ran`; without a browser, a site may send less than a person sees, prices and lists above "
+     "all, and `read` can't know that), "
      "the final `url`, the `status`, and whether text is missing (`truncated`, `incomplete`, `more_text` for "
      "what was left out, mostly from menus, headers, footers or buttons, `hidden_chars`, `parse_failed`, `structure_loss` for tables and charts, "
-     "`still_rendering`). For a page behind a login use `go` and `extract`.",
+     "`still_rendering`). For a page behind a login use `go` and `extract`; if you need everything, `explore`.",
      {"type": "object", "properties": {
          "url": _str("Address of the page, http or https."),
          "proxy": _str("Proxy for this page (scheme://[user:pass@]host:port). Without one it is an error if "

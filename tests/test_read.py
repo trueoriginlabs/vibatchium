@@ -561,3 +561,20 @@ def test_rest_does_not_offer_the_look_only_set(spec):
     with pytest.raises(ValueError, match="look-only"):
         build_app(require_auth=False, caps=spec)
     build_app(require_auth=False, caps="read,search")
+
+
+def test_its_texts_state_the_limit(monkeypatch):
+    import asyncio
+
+    from click.testing import CliRunner
+
+    from vibatchium import cli, mcp_server
+    monkeypatch.setattr(mcp_server, "_plugin_tools", list)
+    limit = "a site may send less than a person sees"
+    said = " ".join(CliRunner().invoke(cli.cli, ["read", "--help"], obj={}).output.split())
+    assert limit in said and "`read` can't know that. If you need everything, use `vb explore`" in said
+    for active, other in ((None, True), ({"read"}, False)):
+        monkeypatch.setattr(mcp_server, "_ACTIVE_CAPS", active)
+        text = {t.name: t.description for t in asyncio.run(mcp_server.list_tools())}["read"]
+        # The set that can only look has no `explore`.
+        assert limit in text and "can't know that" in text and ("`explore`" in text) is other

@@ -2026,6 +2026,9 @@ def read(ctx, url, proxy, allow_internal, max_chars, timeout_ms):
     refused or has little text, a throwaway browser. What else matters goes to stderr: which way it was,
     the status, the final address, and whether text is missing.
 
+    Without a browser, a site may send less than a person sees, and `read` can't know that. If you need
+    everything, use `vb explore`.
+
     \b
     For a page behind a login: vb go URL, then vb extract.
     For an address in your own network: vb explore URL.
