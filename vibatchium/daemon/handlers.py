@@ -2313,6 +2313,61 @@ def register_all(daemon) -> None:
                         polling=200, timeout=min(left, 2) * 1000), "expect", min(left, 2) + 0.5)
             await asyncio.sleep(0.1)
 
+    async def _open_and_read(d, url, read):
+        """`go`, and what `await read()` gives. If Cloudflare checks the browser by itself, wait for the
+        page behind that, and make sure that the text and all else are of the same page."""
+        await d.get_away(d.registry.peek(current_session_ctx.get()), url)
+        s = _need_session(d)
+        waited_ms = 0
+        with MainPage(s) as main:
+            def there():
+                """The tab and the answer that a reading now would be about."""
+                return s.page, main.newest if s.page is main.page else None
+
+            async def report(settle=True):
+                """What `go` would say about the page that is there now, and which it is."""
+                if s.page is main.page:
+                    await main.arrived()
+                settled = None
+                if settle:
+                    loaded = True
+                    try:
+                        await s.page.wait_for_load_state("domcontentloaded", timeout=10_000)
+                    except Exception:  # noqa: BLE001
+                        loaded = False
+                    settled = await wait_settled(s.page) and loaded
+                about = there()
+                if about[0] is main.page:
+                    res = await _nav_report(d, s, main.shown.status if main.shown else None,
+                                            settled, check=main.is_check)
+                else:       # a window that the page opened: its status isn't known
+                    res = await _nav_report(d, s, None, settled)
+                return res, about
+
+            go_res, about = await d._handlers["go"](d, {"url": url}), there()
+            if s.page is main.page and (main.saw_check or go_res.get("walled") == "cloudflare"):
+                waited_ms = await main.wait_out()
+                if waited_ms or main.saw_check:
+                    go_res, about = await report(settle=not main.gave_up)
+            for n in range(6):
+                text = error = None
+                try:
+                    text = await read()
+                except Exception as exc:  # noqa: BLE001
+                    error = exc
+                if about[0] is main.page:
+                    await main.still_there()
+                now = there()
+                if now[0] is about[0] and now[1] is about[1]:
+                    if error is not None:
+                        raise error
+                    return go_res, text, waited_ms, main.wants_click
+                # Another page came while this one was read. If that goes on, be quick.
+                go_res, about = await report(settle=n == 0)
+            raise RuntimeError("the page keeps loading itself, so it could not be read")
+
+    daemon.open_and_read = lambda url, read: _open_and_read(daemon, url, read)
+
     @daemon.handler("explore")
     async def _explore(d, args):
         """One-call "go look at this URL and tell me what's there."
@@ -2418,67 +2473,14 @@ def register_all(daemon) -> None:
                 if entry is not None:
                     entry.inflight -= 1
 
-        async def _go_and_text():
-            """`go` and `text`. If Cloudflare checks the browser by itself, wait for the page
-            behind that, and make sure that the text and all else are of the same page."""
+        # 0.7.0: the inner go → text → screenshot sequence, run under whatever
+        # session the contextvar currently names.
+        async def _read_page():
             async def read():
                 res = await d._handlers["text"](d, {})
                 return res.get("text", "") if isinstance(res, dict) else str(res)
 
-            await d.get_away(d.registry.peek(current_session_ctx.get()), url)
-            s = _need_session(d)
-            waited_ms = 0
-            with MainPage(s) as main:
-                def there():
-                    """The tab and the answer that a reading now would be about."""
-                    return s.page, main.newest if s.page is main.page else None
-
-                async def report(settle=True):
-                    """What `go` would say about the page that is there now, and which it is."""
-                    if s.page is main.page:
-                        await main.arrived()
-                    settled = None
-                    if settle:
-                        loaded = True
-                        try:
-                            await s.page.wait_for_load_state("domcontentloaded", timeout=10_000)
-                        except Exception:  # noqa: BLE001
-                            loaded = False
-                        settled = await wait_settled(s.page) and loaded
-                    about = there()
-                    if about[0] is main.page:
-                        res = await _nav_report(d, s, main.shown.status if main.shown else None,
-                                                settled, check=main.is_check)
-                    else:       # a window that the page opened: its status isn't known
-                        res = await _nav_report(d, s, None, settled)
-                    return res, about
-
-                go_res, about = await d._handlers["go"](d, {"url": url}), there()
-                if s.page is main.page and (main.saw_check or go_res.get("walled") == "cloudflare"):
-                    waited_ms = await main.wait_out()
-                    if waited_ms or main.saw_check:
-                        go_res, about = await report(settle=not main.gave_up)
-                for n in range(6):
-                    text = error = None
-                    try:
-                        text = await read()
-                    except Exception as exc:  # noqa: BLE001
-                        error = exc
-                    if about[0] is main.page:
-                        await main.still_there()
-                    now = there()
-                    if now[0] is about[0] and now[1] is about[1]:
-                        if error is not None:
-                            raise error
-                        return go_res, text, waited_ms, main.wants_click
-                    # Another page came while this one was read. If that goes on, be quick.
-                    go_res, about = await report(settle=n == 0)
-                raise RuntimeError("the page keeps loading itself, so it could not be read")
-
-        # 0.7.0: the inner go → text → screenshot sequence, run under whatever
-        # session the contextvar currently names.
-        async def _read_page():
-            go_res, text, waited_ms, wants_click = await _go_and_text()
+            go_res, text, waited_ms, wants_click = await _open_and_read(d, url, read)
             body = page
             body.update({
                 "url": go_res.get("url", url),
@@ -2613,7 +2615,7 @@ def register_all(daemon) -> None:
         return out
 
     @contextlib.asynccontextmanager
-    async def _one_shot(d, wait_s: float):
+    async def _one_shot(d, wait_s: float, proxy: str | None = None):
         """A throwaway browser session, for `explore` and the browser step of `search`: what runs
         in here has it as its session, and it is gone afterwards, whatever happens. Yields the ms
         spent waiting for a place.
@@ -2624,6 +2626,10 @@ def register_all(daemon) -> None:
         minted = d.registry.mint_ephemeral_name()
         tok = current_session_ctx.set(minted)
         try:
+            if proxy:
+                from ..proxy import save_session_proxy
+                secure_mkdir(session_path(minted))
+                save_session_proxy(session_path(minted), proxy)
             yield await _start_one_shot(d, wait_s)
             await d.registry.close(minted)
         finally:
@@ -2647,7 +2653,7 @@ def register_all(daemon) -> None:
                     pass
             current_session_ctx.reset(tok)
 
-    daemon.one_shot = lambda wait_s: _one_shot(daemon, wait_s)
+    daemon.one_shot = lambda wait_s, proxy=None: _one_shot(daemon, wait_s, proxy)
 
     async def _start_one_shot(d, wait_s: float) -> int:
         """Start the minted session, waiting for a slot when the lane is full. A

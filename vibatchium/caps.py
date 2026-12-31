@@ -80,6 +80,9 @@ CAP_BUCKETS: dict[str, set[str]] = {
     # caller — not merely a connection error, which is what an earlier version
     # of this comment claimed.
     "search":   {"search"},
+    # One public page as Markdown, without a session. Alone (`--caps read`) it is the look-only set,
+    # which has rules of its own: see `look_only`.
+    "read":     {"read"},
     "liveview": {"liveview_start", "liveview_stop", "liveview_url"},
     "safety":   {"safety_set", "safety_status", "safety_scan", "safety_scan_html"},
     "skills":   {"skill_list", "skill_show", "skill_write", "skill_rm",
@@ -177,6 +180,12 @@ def resolve_caps(caps_spec: str | None) -> set[str] | None:
             f"(or a profile: {sorted(CAP_PROFILES.keys())}, or 'all')"
         )
     return expanded
+
+
+def look_only(caps: set[str] | None) -> bool:
+    """`--caps read` and nothing else: `read`, and a `status` that says the version only. No session, no
+    argument that isn't in the schema, no notes and no notices of vb."""
+    return caps == {"read"}
 
 
 def verb_in_caps(verb: str, caps: set[str] | None) -> bool:

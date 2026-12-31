@@ -55,7 +55,7 @@ class Site:
     that does, `/file.txt` is a download. A function in `pages` answers by itself. `hits` are the
     requests, POSTs with their body, `posts` how many of them were POSTs."""
 
-    def __init__(self, pages: dict[str, str]) -> None:
+    def __init__(self, pages: dict[str, str], host: str = "127.0.0.1") -> None:
         self.hits: list[str] = []
         self.posts = 0
         site = self
@@ -98,10 +98,10 @@ class Site:
                     return self.answer(pages[url.path], int(q.get("status", 200)))
                 self.answer("ok", 200 if self.command == "POST" else 404)
 
-        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = http.server.ThreadingHTTPServer((host, 0), Handler)
         self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
-        self.url = f"http://127.0.0.1:{self._server.server_port}"
+        self.url = f"http://{host}:{self._server.server_port}"
 
     def count(self, path: str) -> int:
         return sum(h.partition("?")[0] == path for h in self.hits)

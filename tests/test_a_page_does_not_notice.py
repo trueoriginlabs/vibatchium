@@ -128,6 +128,7 @@ LEFT_OUT = {
     "asks Claude, with a key; its pictures and clicks are those of `screenshot` and `mouse`": {
         "vision_budget", "vision_clear_cache", "vision_click", "vision_find", "vision_stats", "vision_type"},
     "opens public test pages": {"fingerprint", "search"},
+    "opens public pages only, in a browser of its own": {"read"},      # test_read.py: the session's page isn't touched
     "a person's own Chrome, with the same commands": {"attach"},
     "a picture stream for a person": {"liveview_start", "liveview_stop", "liveview_url"},
     "asks the browser, not the page": {

@@ -82,7 +82,8 @@ def test_min_instructions_name_no_absent_tool():
 _ENGLISH_TOOL_NAMES = {"back", "check", "clean", "content", "count", "fetch",
                        "pages", "scroll", "start", "stop", "text", "type", "url",
                        "value", "viewport", "find", "title", "select", "focus",
-                       "reload", "forward", "frame", "keys", "media", "search"}
+                       "reload", "forward", "frame", "keys", "media", "search",
+                       "read"}
 
 
 def _descriptions(obj):

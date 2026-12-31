@@ -1,0 +1,257 @@
+"""What `read` makes of a page's HTML, without a browser: which characters, which text, and whether
+that is enough or the page needs its scripts."""
+from __future__ import annotations
+
+import codecs
+import dataclasses
+import re
+from urllib.parse import urljoin
+
+from .extract import _SKIP_SUBTREE, _MarkdownExtractor, _structure_loss
+
+#: A page with fewer characters than this outside of links, and with scripts, is read in a browser.
+THIN = 400
+
+# ─── characters ────────────────────────────────────────────────────────────
+#: The names that pages use, as browsers read them, and what Python calls that. Any other name, such as
+#: `utf-7` or one that Python alone knows, is left to the browser.
+_CHARSETS = {name: codec for codec, names in {
+    "utf-8": "utf-8 utf8 unicode-1-1-utf-8", "utf-16-le": "utf-16 utf-16le unicode", "utf-16-be": "utf-16be",
+    "cp1252": "windows-1252 cp1252 x-cp1252 iso-8859-1 iso8859-1 iso88591 iso_8859-1 latin1 latin-1 l1 ascii us-ascii",
+    "iso8859-2": "iso-8859-2 iso8859-2 iso_8859-2 latin2 l2", "iso8859-3": "iso-8859-3 latin3",
+    "iso8859-4": "iso-8859-4 latin4", "iso8859-5": "iso-8859-5 iso8859-5 cyrillic", "iso8859-6": "iso-8859-6 arabic",
+    "iso8859-7": "iso-8859-7 iso8859-7 greek", "iso8859-8": "iso-8859-8 iso-8859-8-i hebrew logical",
+    "iso8859-10": "iso-8859-10 latin6", "iso8859-13": "iso-8859-13", "iso8859-14": "iso-8859-14",
+    "iso8859-15": "iso-8859-15 iso8859-15 latin9 l9", "iso8859-16": "iso-8859-16",
+    "cp866": "ibm866 cp866 866", "koi8-r": "koi8-r koi8 koi koi8_r", "koi8-u": "koi8-u koi8-ru",
+    "mac-roman": "macintosh mac x-mac-roman", "mac-cyrillic": "x-mac-cyrillic x-mac-ukrainian",
+    "cp874": "windows-874 iso-8859-11 tis-620", "cp1250": "windows-1250 cp1250 x-cp1250",
+    "cp1251": "windows-1251 cp1251 x-cp1251", "cp1253": "windows-1253 cp1253", "cp1254": "windows-1254 cp1254 iso-8859-9 latin5",
+    "cp1255": "windows-1255 cp1255", "cp1256": "windows-1256 cp1256", "cp1257": "windows-1257 cp1257",
+    "cp1258": "windows-1258 cp1258", "gb18030": "gb18030 gbk gb2312 gb_2312-80 x-gbk chinese",
+    "big5hkscs": "big5 big5-hkscs x-x-big5 cn-big5", "euc_jp": "euc-jp x-euc-jp",
+    "cp932": "shift_jis shift-jis sjis x-sjis ms_kanji windows-31j", "iso2022_jp": "iso-2022-jp",
+    "cp949": "euc-kr ks_c_5601-1987 korean windows-949 ksc5601"}.items() for name in names.split()}
+_BOMS = ((codecs.BOM_UTF8, "utf-8"), (codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be"))
+_IN_HEADER = re.compile(r"""charset\s{0,9}=\s{0,9}["']?([^\s"';,]{1,60})""", re.I)
+_IN_META = re.compile(rb"""<meta[\s/][^>]{0,500}?charset\s{0,9}=\s{0,9}["']?\s{0,9}([^\s"'/>;]{1,60})""", re.I)
+
+
+def decode(raw: bytes, content_type: str, cut: bool) -> str | None:
+    """The text, or None if its character set isn't known. ``cut``: it goes on after ``raw``."""
+    for mark, codec in _BOMS:
+        if raw.startswith(mark):
+            return raw[len(mark):].decode(codec, "replace")
+    named = None
+    if found := _IN_HEADER.search(content_type):
+        named = found[1]
+    elif found := _IN_META.search(_without_comments(raw[:16384])):
+        named = found[1].decode("latin-1")
+        if named.lower().startswith("utf-16"):      # it was readable up to here, so it isn't that
+            named = "utf-8"
+    if named is not None:
+        codec = _CHARSETS.get(named.lower())
+        return None if codec is None else raw.decode(codec, "replace")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        if cut and exc.start >= len(raw) - 3:       # in the middle of a letter
+            return raw[:exc.start].decode("utf-8")
+        return None
+
+
+def _without_comments(head: bytes) -> bytes:
+    out, at = [], 0
+    while (begin := head.find(b"<!--", at)) >= 0:
+        out.append(head[at:begin])
+        if (at := head.find(b"-->", begin + 4) + 3) < 3:
+            return b"".join(out)
+    return b"".join([*out, head[at:]])
+
+
+# ─── text ──────────────────────────────────────────────────────────────────
+_VOID = frozenset("area base basefont bgsound br col embed frame hr img input keygen link meta param source track wbr".split())
+_CELLS = frozenset(("td", "th"))
+_ROWS = frozenset(("tr", "td", "th"))
+_ROW_GROUPS = frozenset(("tbody", "thead", "tfoot", "tr", "td", "th", "caption", "colgroup"))
+#: What an end tag inside of them can't close outside of them.
+_WALLS = frozenset(("table", "td", "th", "caption", "template", "object", "marquee", "applet", "html"))
+_LISTS = frozenset(("ul", "ol", "menu", "dl"))
+#: These begin on a line of their own, so an open <p> ends before them.
+_ENDS_P = frozenset(
+    "address article aside blockquote center dd details dialog dir div dl dt fieldset figcaption figure footer form h1 h2 h3 "
+    "h4 h5 h6 header hgroup hr li listing main menu nav ol p plaintext pre search section summary table ul xmp".split())
+_BLOCKS = _ENDS_P | _ROW_GROUPS | _WALLS | {"body", "iframe", "select", "button", "textarea", "title", "script", "style"}
+_INNER = _BLOCKS - _WALLS - _ROW_GROUPS
+_NOT_WALLED = _WALLS | _ROW_GROUPS
+_RUNS = re.compile(r"^(?:|module|(?:text|application)/(?:x-)?(?:java|ecma|j)script)$", re.I)
+
+
+@dataclasses.dataclass
+class Page:
+    markdown: str
+    title: str
+    signals: dict           # as `extract.extract_with_signals` gives them
+    prose: int              # characters outside of links
+    hidden: int             # characters left out because the page hides them
+    scripted: bool          # it has scripts, or leads on to other pages by itself
+
+    @property
+    def thin(self) -> bool:
+        return self.scripted and self.prose < THIN
+
+
+class _Reader(_MarkdownExtractor):
+    """The Markdown of `extract`, with whole addresses and without what the page itself hides.
+
+    An element ends where a browser would end it, also without its end tag: `<p hidden>` must not take
+    the rest of the page with it."""
+
+    def __init__(self, url: str, *, xml: bool = False, **how) -> None:
+        super().__init__(**how)
+        self._base, self._based, self._xml = url, False, xml
+        self._open: list[str] = []                  # the elements that are open here
+        self._at: dict[str, list[int]] = {}         # where in it each kind is
+        self._hidden_from: int | None = None        # where in it the hidden one is
+        self._skipped = 0                           # open ones whose text is no text of the page
+        self._title: list[str] = []
+        self.titled = self.scripted = False
+        self.prose = self.hidden = 0
+
+    # ── which elements are open ─────────────────────────────────────────
+    def _last(self, kinds) -> int:
+        return max((at[-1] for k in kinds if (at := self._at.get(k))), default=-1)
+
+    def _begin(self, tag: str) -> None:
+        self._at.setdefault(tag, []).append(len(self._open))
+        self._open.append(tag)
+        self._skipped += tag in _SKIP_SUBTREE
+
+    def _end_from(self, place: int) -> None:
+        while len(self._open) > place:
+            tag = self._open.pop()
+            self._at[tag].pop()
+            self._skipped -= tag in _SKIP_SUBTREE
+        if self._hidden_from is not None and place <= self._hidden_from:
+            self._hidden_from = None
+        if self._a_href is not None and not self._at.get("a"):     # without this it would take all that follows
+            super().handle_endtag("a")
+
+    def _end_before(self, tag: str) -> None:
+        """What a start tag ends without a word."""
+        for ended, walls in ((_ROW_GROUPS, ("table",)) if tag in ("tbody", "thead", "tfoot") else
+                             (_ROWS, ("table",)) if tag == "tr" else (_CELLS, ("tr", "table")) if tag in _CELLS else
+                             (("li",), _LISTS | _WALLS) if tag == "li" else
+                             (("dt", "dd"), _LISTS | _WALLS) if tag in ("dt", "dd") else
+                             (("option",), ("select",)) if tag == "option" else ((), ()),
+                             (("p",), _WALLS | {"button"}) if tag in _ENDS_P else ((), ())):
+            wall = self._last(walls)
+            places = [at[-1] for k in ended if (at := self._at.get(k)) and at[-1] > wall]
+            if places:
+                self._end_from(min(places))
+
+    # ── tags ────────────────────────────────────────────────────────────
+    def handle_startendtag(self, tag, attrs):
+        """Only in XML, and in pictures that are XML, does the / end anything."""
+        self.handle_starttag(tag, attrs)
+        if tag not in _VOID and (self._xml or self._at.get("svg") or self._at.get("math")):
+            self.handle_endtag(tag)
+
+    def handle_starttag(self, tag, attrs):
+        had = {}
+        for k, v in attrs:
+            had.setdefault(k, v or "")              # the first one counts
+        if tag == "base" and not self._based and had.get("href"):
+            self._base, self._based = self._whole(had["href"]), True
+        elif tag == "script":
+            self.scripted |= bool(_RUNS.match(had.get("type", "").partition(";")[0].strip()))
+        elif tag == "frame" or tag == "meta" and had.get("http-equiv", "").strip().lower() == "refresh":
+            self.scripted = True
+        self._end_before(tag)
+        hides = "hidden" in had or _not_shown(had.get("style", ""))
+        if tag not in _VOID:
+            if hides and self._hidden_from is None and tag not in ("html", "body"):
+                self._hidden_from = len(self._open)
+            self._begin(tag)
+        if self._hidden_from is not None or hides and tag in _VOID:
+            if tag == "form" and not self._skip_depth:      # the page counts it too, see forms_to_keep
+                self._forms += 1
+                self.sig["forms"] += 1
+            return
+        super().handle_starttag(tag, [(k, self._whole(v) if (tag, k) in (("a", "href"), ("img", "src")) and v else v)
+                                      for k, v in had.items()])
+
+    def handle_endtag(self, tag):
+        at = self._at.get(tag)
+        inner = () if tag in _BLOCKS else _INNER
+        if not at or tag not in _NOT_WALLED and at[-1] < max(self._last(_WALLS), self._last(inner)):
+            # It ends nothing here. But what began before a hidden element, such as a link, may end inside of it.
+            was_hidden = self._hidden_from is not None and not (at and tag not in _BLOCKS and at[-1] < self._hidden_from)
+        else:
+            was_hidden = self._hidden_from is not None and at[-1] >= self._hidden_from
+            self._end_from(at[-1])
+        if not was_hidden:
+            super().handle_endtag(tag)
+
+    def handle_data(self, data):
+        if self._at.get("title") and not self.titled and not self._at.get("svg"):
+            self._title.append(data)
+        elif self._title:
+            self.titled = True
+        n = 0 if self._skipped else len(" ".join(data.split()))
+        if self._hidden_from is not None:
+            self.hidden += n
+            return
+        if not self._skip_depth and self._a_href is None:
+            self.prose += n
+        super().handle_data(data)
+
+    # ── addresses ───────────────────────────────────────────────────────
+    def _whole(self, address: str) -> str:
+        address = re.sub(r"[\t\r\n]", "", address.strip()).replace(" ", "%20")
+        scheme = address.partition(":")[0].strip().lower()
+        if scheme in ("javascript", "vbscript"):    # leads nowhere without the page
+            return ""
+        if scheme == "data":
+            return address
+        try:
+            return urljoin(self._base, address)
+        except ValueError:
+            return address
+
+    def title(self) -> str:
+        return " ".join("".join(self._title).split())
+
+
+def _not_shown(style: str) -> bool:
+    shown = True
+    for part in style.split(";"):
+        name, _, value = part.partition(":")
+        if name.strip().lower() == "display":
+            shown = value.lower().replace("!important", "").strip() != "none"
+    return not shown
+
+
+def page(html: str, url: str, *, xml: bool = False, keep_forms=()) -> Page:
+    """`url` is where the page is from: its links are relative to that."""
+    parser, failed = _Reader(url, xml=xml, keep_forms=keep_forms), False
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:  # noqa: BLE001 — what there is until then is still worth something
+        failed = True
+    md = parser.result()
+    sig = {**parser.sig, "words": parser.outside_chars, "form_chars": parser.form_chars, "text_chars": len(md),
+           "html_chars": len(html), "structure_loss": _structure_loss(parser.sig, len(md), len(html))}
+    if failed:
+        sig["parse_failed"] = True
+    return Page(md, parser.title(), sig, parser.prose, parser.hidden, parser.scripted)
+
+
+def quick_page(html: str, url: str, *, xml: bool = False) -> Page:
+    """Without a browser nobody can say which forms hold the content. If the forms have most of the text,
+    and there are no scripts that a browser could run, all of them stay."""
+    out = page(html, url, xml=xml)
+    if out.signals["form_chars"] > out.signals["words"] and not out.scripted:
+        out = page(html, url, xml=xml, keep_forms=range(out.signals["forms"]))
+    return out

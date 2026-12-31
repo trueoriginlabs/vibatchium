@@ -1066,7 +1066,7 @@ def register_extra(daemon) -> None:
             raise SessionNotStarted(
                 "fetch with cookies needs a session to reuse — run `vb start` "
                 "first, or pass --no-cookies for an anonymous fetch (no session, "
-                "no browser)."
+                "no browser). To read a public page as text: `vb read URL`."
             )
 
         # SSRF guard (fails fast, before requiring the optional dep): refuse
@@ -1334,6 +1334,9 @@ def register_extra(daemon) -> None:
         # the queries left from; it does not need the credentials back.
         out["proxied"] = proxies is not None
         return out
+
+    from . import read_page
+    read_page.register(daemon, _proxy_arg)
 
     # ─── console + browser-log capture ───────────────────────────────────
     #

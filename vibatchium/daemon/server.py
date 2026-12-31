@@ -87,6 +87,7 @@ _REDACTED_ARG_FIELDS: dict[str, set[str]] = {
     "route_add":         {"body", "headers"},  # mock body + headers may carry auth
     "fetch":             {"headers", "json", "data", "params", "proxy"},  # may carry Authorization / login payloads / API keys / proxy user:pass
     "search":            {"proxy"},          # same egress override, same user:pass risk
+    "read":              {"proxy"},
 }
 
 
@@ -97,6 +98,7 @@ _URL_ARG_FIELDS: dict[str, set[str]] = {
     "verify_url": {"url"},
     "wait_url":   {"pattern"},
     "fetch":      {"url"},
+    "read":       {"url"},
 }
 
 
@@ -352,6 +354,7 @@ class Daemon:
         # session nor its lock — parallel research fan-out must not serialise
         # behind whatever the browser happens to be doing.
         "search",
+        "read",
         "set_log_verbs",   # runtime toggle for the per-verb DEBUG audit log
         # Wave 7.7.5: high-level orchestration verbs that manage their own
         # session lifecycle — they call into other handlers explicitly
@@ -914,7 +917,7 @@ class Daemon:
                                             "session recovered after a crash")}
             # Wave 6.3c: prompt-injection middleware. Per-session flag controls
             # activation.
-            entry = self.registry.get(session_name)
+            entry = self.registry.peek(session_name) if cmd == "read" else self.registry.get(session_name)
             from .. import safety as _safety
             if isinstance(result, dict) and (cmd in _safety.CONTENT_FIELDS or any(
                     f in result for f in _safety.EVENT_FIELDS)):
@@ -924,7 +927,7 @@ class Daemon:
                 # the daemon default, not "skip": that skip left explore, the
                 # START HERE verb, unscanned.
                 routed = (entry.flags.get("safety_mode") if entry is not None else None) or pre_mode
-                if cmd == "search" or (cmd == "explore" and result.get("lane") == "ephemeral"):
+                if cmd in ("search", "read") or (cmd == "explore" and result.get("lane") == "ephemeral"):
                     # These calls use no state of the session they were routed
                     # under (`default`, or the active-session file's): someone
                     # else's `safety set off` there must not switch this scan
@@ -947,10 +950,10 @@ class Daemon:
             log.info("%s (session=%s)", exc, session_name)
             return {"id": req_id, "ok": False, "error": str(exc)}
         except Exception as exc:  # noqa: BLE001
-            if cmd == "fetch" and type(exc).__module__.startswith("curl_cffi."):
+            if cmd in ("fetch", "read") and type(exc).__module__.startswith("curl_cffi."):
                 # The remote end failed (dead host, bad certificate, timeout),
                 # not the daemon. The caller gets the error either way.
-                log.warning("fetch failed (session=%s): %s: %s", session_name,
+                log.warning("%s failed (session=%s): %s: %s", cmd, session_name,
                             type(exc).__name__, exc)
             elif _on_purpose(exc) or _from_outside(exc):
                 log.warning("%s refused or gave up (session=%s): %s", cmd, session_name, _one_line(exc))

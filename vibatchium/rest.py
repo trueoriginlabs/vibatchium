@@ -71,6 +71,7 @@ def _allowed_verbs(caps: str | None) -> set[str] | None:
     """
     if not caps:
         return None  # unrestricted
+    from .caps import look_only
     from .mcp_server import _CAP_BUCKETS, _ALWAYS_EXPOSED
     parts = {p.strip().lower() for p in caps.split(",") if p.strip()}
     if "all" in parts:
@@ -81,6 +82,9 @@ def _allowed_verbs(caps: str | None) -> set[str] | None:
             f"unknown REST caps: {sorted(bad)}. "
             f"Available: {sorted(_CAP_BUCKETS.keys())}"
         )
+    if look_only(parts):
+        raise ValueError("`--caps read` alone is the look-only set, and that is for `vb mcp` only: "
+                         "REST doesn't check its rules")
     allowed: set[str] = set(_ALWAYS_EXPOSED)
     for bucket in parts - GONE_BUCKETS:
         allowed |= _CAP_BUCKETS[bucket]
@@ -342,7 +346,7 @@ def build_app(*, require_auth: bool = True, token: str | None = None,
         import asyncio
         try:
             # Same as the CLI and MCP: an explore can outlast the 120s default.
-            extra = {"timeout": 240.0} if cmd == "explore" else {}
+            extra = {"timeout": 240.0} if cmd in ("explore", "read") else {}
             result = await asyncio.to_thread(daemon_call, cmd, call_args,
                                               session=session, **extra)
         except Exception as exc:  # noqa: BLE001
