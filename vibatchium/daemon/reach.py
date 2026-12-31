@@ -12,8 +12,9 @@ from us, the click goes ahead.
 The target itself shouldn't notice: a button can move or be disabled while the mouse is on it. So the
 places beside it come first, and if the iframe has the mouse already, nothing moves at all. That also
 leaves a menu open that is there only as long as the mouse is on it. A target that fills its iframe has
-no place beside it, and does notice: Chrome doesn't tell an iframe that vb's mouse has left it. So the
-click follows at once then."""
+no place beside it, and does notice: Chrome doesn't tell an iframe that vb's mouse has left it.
+Playwright makes sure before the press that the target holds still and has nothing over it. If it never does
+while the mouse is on it, the command ends in an error: something else may be there by then."""
 from __future__ import annotations
 
 import asyncio
@@ -161,22 +162,20 @@ async def _reached_beside(page, loc, what: str, end: float) -> bool:
 
 
 async def reach(page, loc, what: str, timeout_ms: int, *, across: bool | None = None, limit_ms: int = 0,
-                beside: bool = True) -> bool:
-    """Before a click on ``loc``. Does nothing if that isn't in an iframe of another site, or if the mouse
-    is there already. ``beside``: the target shouldn't notice. True if it had to: Playwright has made sure just
-    now that it is visible, holds still and is under the mouse, and may not do so again before the click, because
-    it can move from now on: `force`."""
+                beside: bool = True) -> None:
+    """Before a click on ``loc``. Does nothing if that isn't in an iframe of another site, or if the
+    mouse is there already. ``beside``: the target shouldn't notice."""
     if len(page.frames) < 2:
-        return False
+        return
     if across is None:
         across = await bounded(loc.evaluate("() => {" + ACROSS_JS + " return across(); }"), what, timeout_ms / 1000)
     if not across:
-        return False
+        return
     end = time.monotonic() + timeout_ms / 1000
     if beside:
         try:
             if await _reached_beside(page, loc, what, end):
-                return False
+                return
         except _caller.NotDone:
             raise
         except Exception as exc:  # noqa: BLE001 — what is wrong with the target, the next step says better
@@ -186,8 +185,6 @@ async def reach(page, loc, what: str, timeout_ms: int, *, across: bool | None = 
         await loc.hover(timeout=max(200, int((end - time.monotonic()) * 1000)))
     if not await reached(page, move, what, end, own=loc):
         raise not_drawn(what, limit_ms or timeout_ms)
-    # One that the mouse has disabled is no longer what Playwright saw.
-    return beside and await bounded(loc.is_enabled(), what, _ASK_S)
 
 
 async def reach_point(page, x: float, y: float, what: str, approach=None) -> int:

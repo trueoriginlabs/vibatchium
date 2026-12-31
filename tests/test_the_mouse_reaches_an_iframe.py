@@ -22,7 +22,12 @@ def _box(did):
             f"<script>document.getElementById('buy').addEventListener('{_EVENTS.get(did, 'click')}', () => {_DID})</script>")
 
 
+# As soon as the mouse is on "Buy", "Pay" is over it.
+_PAY = f"""<button id=buy style='position:fixed;inset:0;width:100%' onclick="{_DID}">Buy</button>
+  <button id=pay hidden style='position:fixed;inset:0;width:100%' onclick="fetch('/pay')">Pay</button>
+  <script>buy.addEventListener('mouseenter', () => requestAnimationFrame(() => {{ pay.hidden = false }}))</script>"""
 _INSIDE = {
+    "pay": _PAY, "paybox": _PAY.replace("<button id=buy", "<input type=checkbox id=buy").replace(">Buy</button>", ">"),
     "keeps": _KEEPS_IT + _box("click"), "two": "<button>a</button><button>b</button>",
     "banner": f"<div role=dialog style='position:fixed;top:0'>We use cookies <button onclick=\"{_DID}\">Reject all</button></div>",
     "select": f"""<button id=buy role=combobox onclick="list.hidden = false">State</button>
@@ -43,7 +48,7 @@ def _page(handler):
 @pytest.fixture(scope="module")
 def vb():
     global _site
-    _site = Site({"/p": _page, "/did": "ok"})
+    _site = Site({"/p": _page, "/did": "ok", "/pay": "ok"})
     vb = Vb(_site)
     yield vb
     vb.close()
@@ -186,7 +191,7 @@ def shapes():
         "/between": lambda ask: ask.answer(
             f"<body style='margin:0'><iframe name=two src='http://127.0.0.1:{ask.headers['Host'].split(':')[1]}/in' "
             "style='border:0;width:250px;height:150px'></iframe>"),
-        "/full": _NOTES + _RESTLESS.replace("<button id=buy", "<button id=buy style='position:fixed;inset:0;width:100%'"),
+        "/full": _RESTLESS.replace("<button id=buy", "<button id=buy style='position:fixed;inset:0;width:100%'"),
         "/off": f"""<button id=buy style='position:fixed;inset:0;width:100%' onmouseenter="this.disabled = true;
           setTimeout(() => {{ this.disabled = false }}, 700)" onclick="{_DID}">Buy</button>""",
         "/more": _RESTLESS + f"""<input type=checkbox id=box class=r onchange="{_DID}">
@@ -210,7 +215,26 @@ def shapes():
     site.close()
 
 
-@pytest.mark.parametrize("name", ["plain", "nested", "clipped", "covered", "outside", "below", "full"])
+@pytest.mark.parametrize("speed", ["drawn", "slow"])
+@pytest.mark.parametrize("verb,page", [("click", "pay"), ("dblclick", "pay"), ("check", "paybox")])
+def test_nothing_else_is_pressed_if_it_comes_over_the_target(vb, speed, verb, page):
+    _open(vb, f"{speed}/other/{page}")
+    _site.hits.clear()
+    error = vb.error(verb, target="#buy", timeout_ms=6000)
+    time.sleep(0.3)
+    assert "/pay" not in _site.hits and not _site.posts, (error, _site.hits)
+    assert "covering" in error or "sits over it" in error, error
+
+
+def test_a_target_that_fills_its_iframe_and_never_holds_still(shapes):
+    show, site = shapes
+    vb = show("full")
+    assert "kept moving" in vb.error("click", target="#buy", timeout_ms=1500)
+    time.sleep(0.2)
+    assert not site.posts
+
+
+@pytest.mark.parametrize("name", ["plain", "nested", "clipped", "covered", "outside", "below"])
 def test_a_button_that_moves_while_the_mouse_is_on_it(shapes, name):
     show, site = shapes
     vb = show(name, "two" if name == "nested" else "one")
