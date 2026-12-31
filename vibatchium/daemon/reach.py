@@ -107,7 +107,7 @@ async def reach(page, loc, what: str, timeout_ms: int, *, across: bool | None = 
     if len(page.frames) < 2:
         return False
     if across is None:
-        across = await loc.evaluate("() => {" + ACROSS_JS + " return across(); }")
+        across = await bounded(loc.evaluate("() => {" + ACROSS_JS + " return across(); }"), what, timeout_ms / 1000)
     if not across:
         return False
     end = time.monotonic() + timeout_ms / 1000

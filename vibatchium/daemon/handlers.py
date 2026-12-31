@@ -3588,7 +3588,9 @@ def register_all(daemon) -> None:
         ms = until.at_least_ms()
         if len(page.frames) > 1:
             try:
-                until.across = await loc.evaluate("() => {" + _reach.ACROSS_JS + " return across(); }", timeout=ms)
+                # A second more than the locator's own limit, whose error says what is wrong.
+                until.across = await bounded(loc.evaluate("() => {" + _reach.ACROSS_JS + " return across(); }", timeout=ms),
+                                             "hover", ms / 1000 + 1)
             except Exception as exc:
                 raise _of_command(exc, until, ms) from exc
         if until.across:

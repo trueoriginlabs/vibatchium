@@ -213,3 +213,20 @@ def test_the_error_says_that_nothing_was_done():
             pass
     with pytest.raises(TimeoutError, match="click timed out after 200ms: nothing was done"):
         asyncio.run(reach.reach(_Page(_Frame(1), _Frame(0)), Button(0), "click", 200, across=True))
+
+
+def test_a_page_that_hangs_does_not_outlast_the_limit(vb):
+    _open(vb, "drawn/same/hover")
+    vb("eval", expr="void setTimeout(() => { const t = Date.now(); while (Date.now() - t < 15000); }, 200)")
+    time.sleep(0.6)
+    began = time.monotonic()
+    assert "Timeout" in vb.error("hover", target="#buy", timeout_ms=1500)
+    assert time.monotonic() - began < 8
+
+
+def test_the_look_before_a_click_has_a_limit():
+    async def never(*_a, **_k):
+        await asyncio.sleep(60)
+    page = type("Page", (), {"frames": [1, 2]})
+    with pytest.raises(TimeoutError, match="select"):
+        asyncio.run(asyncio.wait_for(reach.reach(page, type("Loc", (), {"evaluate": never}), "select", 200), 5))
