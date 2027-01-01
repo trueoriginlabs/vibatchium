@@ -1,6 +1,11 @@
 """Pure unit tests for `vb login` helpers (no browser, no daemon)."""
+import os
 import socket
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 from vibatchium import login
 
@@ -338,6 +343,63 @@ def test_kill_singleton_owner_refuses_a_pid_that_is_not_chrome(tmp_path, monkeyp
         prof, pid_alive=lambda pid: True, comm_of=lambda pid: "postgres") is False
     assert killed == []
     assert (prof / "SingletonLock").is_symlink()      # lock left intact
+
+
+@pytest.fixture
+def a_process():
+    """Starts a process that only waits, with the environment given."""
+    started = []
+
+    def start(env):
+        started.append(subprocess.Popen([sys.executable, "-I", "-c", "input()"], env=env, stdin=subprocess.PIPE))
+        return started[-1].pid
+    yield start
+    for p in started:
+        p.kill()
+        p.wait()
+        p.stdin.close()
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the environment is read from /proc")
+@pytest.mark.parametrize("mine", [None, "", "/run/a", "/run/a/"])
+def test_from_this_daemon_goes_by_the_folders_that_decide_on_the_socket(monkeypatch, a_process, mine):
+    monkeypatch.setenv("HOME", "/h")
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    if mine is not None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", mine)
+    env = dict(os.environ)
+    assert login.from_this_daemon(a_process(env)) is True
+    assert login.from_this_daemon(a_process({**env, "XDG_RUNTIME_DIR": "/run/b"})) is False
+    assert login.from_this_daemon(a_process({**env, "HOME": "/other"})) is False
+    if mine is not None:
+        del env["XDG_RUNTIME_DIR"]
+        assert login.from_this_daemon(a_process(env)) is False
+
+
+def test_in_doubt_a_browser_is_left_alone(tmp_path, monkeypatch, caplog):
+    prof = _mklock(tmp_path, 4242)
+    killed = []
+    monkeypatch.setattr(login.os, "kill", lambda p, s: killed.append((p, s)))
+    monkeypatch.setattr(login.Path, "read_bytes", lambda self: (_ for _ in ()).throw(PermissionError("no")))
+    assert login._kill_singleton_owner(prof, pid_alive=lambda pid: True, comm_of=lambda pid: "chrome",
+                                       only_if=login.from_this_daemon) is False
+    assert killed == [] and "4242" in caplog.text
+
+
+def test_the_browser_that_is_asked_about_is_the_one_that_is_ended(tmp_path, monkeypatch):
+    # The lock changes hands between the question and the signal.
+    prof = _mklock(tmp_path, 4242)
+    killed = []
+
+    def only_if(pid):
+        (prof / "SingletonLock").unlink()
+        (prof / "SingletonLock").symlink_to(f"{socket.gethostname()}-{os.getpid()}")
+        return pid == 4242
+    monkeypatch.setattr(login.os, "kill", lambda p, s: killed.append(p) if s else None)
+    assert login._kill_singleton_owner(prof, pid_alive=lambda pid: pid not in killed, comm_of=lambda pid: "chrome",
+                                       only_if=only_if) is True
+    assert killed == [4242]
+    assert (prof / "SingletonLock").is_symlink()        # that of the other one
 
 
 def test_kill_singleton_owner_noop_when_no_lock_or_owner_dead(tmp_path):

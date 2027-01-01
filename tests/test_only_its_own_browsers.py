@@ -1,4 +1,5 @@
-"""An idle session's pages are paused, and only those of the daemon's own browsers. With real browsers."""
+"""A daemon pauses and ends only browsers of its own, also if another one has the same profile open.
+With real browsers."""
 from __future__ import annotations
 
 import os
@@ -30,6 +31,11 @@ def profile(daemon, name: str) -> str:
 
 def browser(daemon, name: str) -> int:
     return int(os.readlink(profile(daemon, name) + "/SingletonLock").rpartition("-")[2])
+
+
+def parent(pid: int) -> int:
+    with open(f"/proc/{pid}/stat") as f:
+        return int(f.read().rpartition(")")[2].split()[1])
 
 
 def states(daemon, name: str) -> str:
@@ -94,3 +100,33 @@ def test_its_own_are_paused_and_go_on(site, kind):
         until(lambda: paused(daemon, "s"), "not paused")
         assert daemon.call("text", {"_session": "s"})["text"].strip() == "hello page"
         assert "T" not in states(daemon, "s")
+
+
+def test_a_failed_close_spares_the_browser_of_another_daemon(site):
+    with IsolatedDaemon(extra_env=QUICK) as first:
+        first.call("go", {"url": site.url + "/", "_session": "s"})
+        os.kill(parent(browser(first, "s")), signal.SIGKILL)        # the driver, so that no close works
+        until(lambda: not states(first, "s"), "the browser didn't follow its driver")
+        with IsolatedDaemon(home=first.home, extra_env=QUICK) as second:
+            second.call("go", {"url": site.url + "/", "_session": "s"})
+            theirs = browser(second, "s")
+            first.call("session_close", {"name": "s"})
+            assert browser(second, "s") == theirs
+            assert second.call("text", {"_session": "s"})["text"].strip() == "hello page"
+            assert f"has the profile open (pid {theirs})" in (first.runtime_dir / "daemon.log").read_text()
+
+
+@pytest.mark.parametrize("driver", ["alive", "dead"])
+def test_a_failed_close_ends_its_own_browser(site, driver):
+    with IsolatedDaemon(extra_env=QUICK) as daemon:
+        daemon.call("go", {"url": site.url + "/", "_session": "s"})
+        pid = browser(daemon, "s")
+        os.kill(pid, signal.SIGSTOP)        # it hangs
+        if driver == "dead":
+            above = parent(pid)
+            os.kill(above, signal.SIGKILL)
+            until(lambda: parent(pid) != above, "nobody has adopted the browser")
+        daemon.call("session_close", {"name": "s"})
+        until(lambda: not os.path.exists(f"/proc/{pid}"), "the browser is still there")
+        if driver == "alive":
+            daemon.call("go", {"url": site.url + "/", "_session": "s"})

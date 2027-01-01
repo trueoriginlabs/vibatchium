@@ -31,6 +31,7 @@ browser; the orchestrators (`run_login`, `close_login`) do the spawn + RPC.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import re
 import shutil
@@ -45,6 +46,8 @@ from typing import Any
 from . import client as _client
 from . import updates as _updates     # not its names: an old daemon that loads this file has the old module
 from .daemon.paths import PROFILES_DIR, validate_name
+
+log = logging.getLogger("vibatchium.login")
 
 
 class NoDisplayError(RuntimeError):
@@ -351,7 +354,8 @@ def _proc_comm(pid: int) -> str | None:
 def _kill_singleton_owner(profile_dir: str | os.PathLike, *,
                           grace: float = 3.0,
                           pid_alive: Callable[[int], bool] = _pid_alive,
-                          comm_of: Callable[[int], str | None] = _proc_comm) -> bool:
+                          comm_of: Callable[[int], str | None] = _proc_comm,
+                          only_if: Callable[[int], bool] = lambda pid: True) -> bool:
     """SIGTERM (then SIGKILL) a Chrome still holding this profile's SingletonLock.
 
     Last resort for a teardown that returned while its browser lived on: the
@@ -360,6 +364,9 @@ def _kill_singleton_owner(profile_dir: str | os.PathLike, *,
     Never signals a pid we cannot positively identify as Chrome — a pid can be
     recycled between Chrome's death and this call, and killing the wrong process
     is far worse than leaving a lock behind. Returns True if it killed something.
+
+    ``only_if(pid)``: is it the right Chrome? Asked about the pid that gets the signal, because the
+    lock can change hands meanwhile.
     """
     lock = Path(profile_dir) / "SingletonLock"
     try:
@@ -372,6 +379,8 @@ def _kill_singleton_owner(profile_dir: str | os.PathLike, *,
     if comm is None:
         return False  # can't confirm it's Chrome → don't touch it
     if "chrome" not in comm and "chromium" not in comm:
+        return False
+    if not only_if(pid):
         return False
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
@@ -396,6 +405,25 @@ def _started_by(profile_dir: Path, runtime_dir: Path) -> bool:
     except OSError:
         return False
     return f"XDG_RUNTIME_DIR={runtime_dir}".encode() in env
+
+
+def from_this_daemon(pid: int) -> bool:
+    """Did this daemon start that Chrome? Its parents don't say so once the driver is dead, but it
+    inherits the daemon's environment as it is, and no two daemons share the two folders that decide
+    on the socket (daemon/paths.py)."""
+    try:
+        env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    except OSError as exc:
+        log.warning("whose the browser with pid %s is can't be read (%s), so it is left alone", pid, exc)
+        return False
+    for name in ("XDG_RUNTIME_DIR", "HOME"):
+        theirs = next((v for v in env if v.startswith(f"{name}=".encode())), None)
+        mine = os.environ.get(name)
+        if theirs != (None if mine is None else os.fsencode(f"{name}={mine}")):
+            log.warning("another daemon, or somebody else, has the profile open (pid %s), so that browser is left "
+                        "alone", pid)
+            return False
+    return True
 
 
 def close_login(name: str, *,

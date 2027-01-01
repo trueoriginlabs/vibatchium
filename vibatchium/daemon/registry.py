@@ -1613,13 +1613,15 @@ class SessionRegistry:
             # then refused outright — the failure looks like a launch bug in a
             # later, unrelated run. Log-and-move-on was how orphans accumulated.
             # `_kill_singleton_owner` never signals a pid it cannot confirm is
-            # Chrome from /proc, so a recycled pid is never at risk.
+            # Chrome from /proc, so a recycled pid is never at risk. If this session's
+            # browser is gone, another daemon can have the profile open: that one stays.
             # After `attach` the browser is the user's, and whoever holds the profile of
             # this name is another one, such as an open `vb login` window.
             if sess.mode == "launch":
                 with contextlib.suppress(Exception):    # best-effort backstop only
                     # In a thread: it waits up to 3 s for the browser to go by itself.
-                    if await asyncio.to_thread(login._kill_singleton_owner, folder):
+                    if await asyncio.to_thread(login._kill_singleton_owner, folder,
+                                               only_if=login.from_this_daemon):
                         log.warning("close_session(%s): killed the Chrome still holding %s", name, folder)
 
     @staticmethod

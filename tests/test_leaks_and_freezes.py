@@ -538,7 +538,7 @@ async def test_a_stuck_close_after_attach_kills_no_other_chrome(daemon, monkeypa
     async def stuck(session):
         raise TimeoutError
     monkeypatch.setattr(backends, "close", stuck)
-    monkeypatch.setattr(login, "_kill_singleton_owner", lambda p: kills.append(p))
+    monkeypatch.setattr(login, "_kill_singleton_owner", lambda p, **_: kills.append(p))
     daemon.entry.session.mode = mode
     await daemon.registry.close("t")
     assert len(kills) == killed

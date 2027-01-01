@@ -367,7 +367,7 @@ def stands_still(monkeypatch):
     monkeypatch.setattr(R.SessionRegistry, "_ensure_pw", driver)
     monkeypatch.setattr("vibatchium.daemon.backends.launch", launch)
     monkeypatch.setattr("vibatchium.daemon.backends.close", close)
-    monkeypatch.setattr("vibatchium.login._kill_singleton_owner", lambda folder: ended.append(folder.name))
+    monkeypatch.setattr("vibatchium.login._kill_singleton_owner", lambda folder, **_: ended.append(folder.name))
     monkeypatch.setattr(R, "CLOSE_S", 0.2, raising=False)
     return ended
 
