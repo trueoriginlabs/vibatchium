@@ -87,11 +87,11 @@ SAFETY CONTRACT (each enforced in code below, and tested):
     pointer there on purpose — on a hover-opened menu or card — and any drift
     or scroll could close it before the click that was coming.
   * Scroll is suppressed after a viewport-pinning verb (screenshot, candidates,
-    vision_find, mouse …) until the next verb that navigates or acts — reads in
+    mouse …) until the next verb that navigates or acts — reads in
     between (text, extract, eval, url, waits, `humanize_ambient status`) keep the
     pin — so an agent that read coordinates off a screenshot never clicks into a
     page ambient scrolled. And because a wheel's scroll lands ~10 ms after its
-    CDP call returns, coordinate verbs (screenshot, mouse, candidates, vision_*)
+    CDP call returns, coordinate verbs (screenshot, mouse, candidates)
     wait until the last notch is >= 50 ms old before running.
   * No teleports: every burst starts from where the DOCUMENT last saw the
     pointer — an isolated-world listener (invisible to page JS) records the
@@ -136,7 +136,7 @@ EDGE_MARGIN_PX = 8
 # into (it read a screenshot / bbox). Ambient keeps pointer drift but suppresses
 # SCROLL until the next verb outside this set, so those coordinates stay valid.
 VIEWPORT_PINNING_VERBS = frozenset({
-    "screenshot", "screenshot_annotate", "candidates", "vision_find",
+    "screenshot", "screenshot_annotate", "candidates",
     "mouse", "highlight", "map", "map_compact", "diff_map",
 })
 
@@ -148,7 +148,6 @@ VIEWPORT_PINNING_VERBS = frozenset({
 WHEEL_SETTLE_S = 0.05
 COORDINATE_VERBS = frozenset({
     "screenshot", "screenshot_annotate", "mouse", "candidates", "highlight",
-    "vision_click", "vision_find", "vision_type",
 })
 
 # Verbs whose PURPOSE is to leave the pointer (or focus) where it is: a hover
@@ -179,7 +178,7 @@ READ_ONLY_VERBS = frozenset({
     "count", "find", "is_state", "url", "title", "frames", "pages",
     "detect_forms", "pdf", "expect", "fingerprint",
     # the pinning reads (they set the pin; they must not clear a park either)
-    "screenshot", "screenshot_annotate", "candidates", "vision_find",
+    "screenshot", "screenshot_annotate", "candidates",
     "highlight", "map", "map_compact", "diff_map",
     # waits
     "wait_selector", "wait_ref", "wait_url", "wait_load", "wait_fn",
@@ -187,7 +186,7 @@ READ_ONLY_VERBS = frozenset({
     # session-state reads
     "console_dump", "network_dump", "route_list", "handle_list",
     "download_list", "cookies", "storage_export", "humanize_status",
-    "humanize_ambient", "vision_stats", "vision_budget",
+    "humanize_ambient",
 })
 
 

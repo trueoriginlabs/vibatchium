@@ -11,7 +11,7 @@ services:
     build:
       context: .
       args:
-        EXTRAS: annotate,llm,liveview,rest
+        EXTRAS: annotate,liveview,rest
     image: vibatchium:0.3.0
     container_name: vibatchium
     restart: unless-stopped
@@ -19,8 +19,6 @@ services:
       - "127.0.0.1:8000:8000"   # REST shim
       - "127.0.0.1:9223:9223"   # live-view
     environment:
-      # Anthropic API key for vision-first (optional)
-      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
       # Max concurrent browser sessions
       VIBATCHIUM_MAX_SESSIONS: "4"
       # Warm pool — pre-launch Playwright driver on container boot

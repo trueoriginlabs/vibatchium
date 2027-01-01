@@ -31,7 +31,7 @@ jobs:
       - name: Install vibatchium + extras
         run: |
           python -m pip install -U pip
-          # [all] = annotate + llm + liveview + rest; [secrets] reads an old vault.
+          # [all] = annotate + fetch + liveview + rest; [secrets] reads an old vault.
           # Required so those tests can actually run rather than
           # crashing on ModuleNotFoundError. GPL/AGPL extras (stealth-mouse,
           # nodriver) remain opt-in and are not exercised by the CI suite.

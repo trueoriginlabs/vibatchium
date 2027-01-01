@@ -31,12 +31,11 @@ ARGS = {
     "select": {"target": "#s", "value": "1"}, "type": {"target": "#i", "text": "a"}, "uncheck": {"target": "#c"},
     "upload": {"target": "#f", "files": [__file__]}, "upload_next": {"files": [__file__]}, "value": {"target": "#i"},
     "wait_fn": {"expr": "1"}, "wait_ref": {"ref": "@e1"}, "wait_selector": {"selector": "h1"},
-    "wait_url": {"pattern": "**"}, "vision_find": {"query": "b"}, "vision_click": {"query": "b"},
-    "vision_type": {"query": "b", "text": "a"},
+    "wait_url": {"pattern": "**"},
 }
 VERBS = sorted(Daemon.PAGE_VERBS)
 READS = sorted(Daemon.READ_VERBS)
-ACTS = sorted(Daemon.PAGE_VERBS - set(READS) - {"vision_click", "vision_type", "handle_eval"})
+ACTS = sorted(Daemon.PAGE_VERBS - set(READS) - {"handle_eval"})
 
 
 def _args(cmd, tmp_path):

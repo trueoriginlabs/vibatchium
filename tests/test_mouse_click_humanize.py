@@ -1,27 +1,14 @@
-"""vision_click must honour humanize like every other click path.
+"""`mouse click` honours humanize: a path and a dwell, and it still lands.
 
-It used to be the one click verb that bypassed the humanization layer: a bare
-`page.mouse.click(cx, cy)` — a teleport, zero dwell, no trajectory. That is
-precisely the interaction shape session-lifetime behavioural scoring is built
-to catch, and vision clicking is the path most likely to be used on a hardened
-target, so it was the worst possible verb to leave unhumanized.
-
-No Anthropic API key is needed here: we prime vibatchium's vision cache with
-the (screenshot, intent) pair the handler is about to look up, so find_element
-returns a cache hit and never calls out. The page itself records the mouse
-events, so the assertions are about what Chrome actually received rather than
-what the daemon claims it sent.
+The page itself records the mouse events, so the assertions are about what Chrome
+received, not what the daemon says it sent.
 """
 from __future__ import annotations
 
-
 import pytest
 
-from vibatchium import vision as _vision
 from vibatchium.client import call
 
-# A static page: no animation, so two successive screenshots are byte-identical
-# and the cache key is stable.
 MARKUP = ('<div id="t" style="position:absolute;left:100px;top:100px;'
           'width:200px;height:120px;background:#39c"></div>')
 
@@ -33,28 +20,6 @@ document.addEventListener('mousedown', e => { window.__ev.down = e.timeStamp; })
 document.addEventListener('mouseup',   e => { window.__ev.up   = e.timeStamp; });
 1
 """
-
-
-def _shot_bytes():
-    """The exact PNG bytes find_element will hash for its cache key.
-
-    With no `path` the verb returns `png_b64`; with one it writes the file and
-    returns the path. Both it and find_element take a default viewport PNG, so
-    the bytes match on a static page.
-    """
-    import base64
-    res = call("screenshot", {})
-    if res.get("png_b64"):
-        return base64.b64decode(res["png_b64"])
-    path = res.get("path") or res.get("file")
-    assert path, f"screenshot returned neither png_b64 nor path: {sorted(res)}"
-    with open(path, "rb") as fh:
-        return fh.read()
-
-
-def _prime(intent, x, y):
-    _vision.cache_put(_shot_bytes(), intent,
-                      {"x": x, "y": y, "confidence": 0.99, "rationale": "test"})
 
 
 def _events():
@@ -69,16 +34,14 @@ def page(local_server):
     return None
 
 
-def _click(intent, x, y):
-    _prime(intent, x, y)
-    return call("vision_click", {"intent": intent})
+def _click(x, y):
+    return call("mouse", {"action": "click", "x": x, "y": y})
 
 
 def test_humanize_on_produces_a_trajectory_and_dwell(page):
     call("humanize_on", {})
     try:
-        res = _click("the blue box", 200, 160)
-        assert res["clicked"] is True
+        res = _click(200, 160)
         assert res["humanized"] is True, "handler must report it humanized"
         ev = _events()
         assert ev["moves"] > 1, \
@@ -92,8 +55,7 @@ def test_humanize_on_produces_a_trajectory_and_dwell(page):
 
 def test_humanize_off_is_unchanged(page):
     call("humanize_off", {})
-    res = _click("the blue box off", 200, 160)
-    assert res["clicked"] is True
+    res = _click(200, 160)
     assert res["humanized"] is False
     ev = _events()
     # A teleport: Chrome synthesises at most the one move implied by the click.
@@ -101,14 +63,14 @@ def test_humanize_off_is_unchanged(page):
         f"unhumanized click should not draw a path, saw {ev['moves']} moves"
 
 
-def test_vision_click_lands_on_target(page):
+def test_the_click_lands_on_target(page):
     """Humanization must not cost accuracy — the click still hits the box."""
     call("humanize_on", {})
     try:
         call("eval", {"expr":
                       "document.getElementById('t').addEventListener("
                       "'click', () => { window.__hit = true; }); 1"})
-        _click("the blue box hit", 200, 160)
+        _click(200, 160)
         assert call("eval", {"expr": "window.__hit === true"})["value"] is True
     finally:
         call("humanize_off", {})

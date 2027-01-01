@@ -6,7 +6,7 @@ If you're a coding agent (Codex, Cursor, Claude Code) and a user said "use vibat
 
 ```bash
 pipx install 'git+https://github.com/trueoriginlabs/vibatchium#egg=vibatchium[all]'  # core install drops the [all] for browse-only
-vb install          # installs Google Chrome if it is missing (on Linux it needs root), then prints core readiness + which optional lanes (fetch/vision/…) are available
+vb install          # installs Google Chrome if it is missing (on Linux it needs root), then prints core readiness + which optional lanes (fetch/liveview/…) are available
 vb setup            # wire vibatchium into Codex / Claude Code / Cursor (idempotent)
 ```
 
@@ -348,7 +348,7 @@ Arkose, DataDome, a Cloudflare interstitial), input verbs (`click`, `fill`,
 meanwhile. After 75s (`VIBATCHIUM_CAPTCHA_WAIT_S`) the verb fails with "still
 showing": tell the human, then re-issue. On a headless daemon the same verbs
 fail with the `vb show` command (after a 10s grace for a Cloudflare/DataDome
-interstitial); `mouse` and `vision_click` stay allowed there. Don't work
+interstitial); `mouse` stays allowed there. Don't work
 around it with `eval` clicks: they skip the hit test, so they do reach the
 page, but as untrusted synthetic events while the challenge is still
 unsolved.
@@ -404,6 +404,7 @@ They answer with one line that says what to use instead.
 | `act` | `click "@role:button[name=Sign up]"`, `fill "@role:textbox[name=Email]" TEXT`, `select "@label:State" --label Texas`, `dismiss-banners --prefer accept` |
 | `observe`, `observe-clear-cache` | `map`, then `click @e3` |
 | `research` | `read URL`, or `explore URL -o DIR` with a folder for each page. `research` marked text that reads like instructions to an agent in what it saved, these two only report it, and `explore -o` not in the file. To have it marked there, run `safety set wrap` first, or start the daemon with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. Its profiles are still there: `session delete research-1`, and so on |
+| `vision-click`, `vision-find`, `vision-type`, `vision ...` | `screenshot -o page.png`, look at it, `mouse click X Y`, then `type :focus TEXT`. After `start --scale 2`, divide X and Y by 2 |
 
 ## Going in 0.28.0
 
@@ -412,7 +413,6 @@ These still work, and say so once per session. If you or your user needs one, sa
 
 | Going | Instead |
 |-|-|
-| `vision-click`, `vision-find`, `vision-type`, `vision ...` | `screenshot -o page.png`, look at it, `mouse click X Y` |
 | `handle ...` (`eval_handle`, `handle_*`) | one `eval` that finds the element and uses it |
 | `skill ...`, `VIBATCHIUM_SKILLS` | your agent's own instructions. The notes are Markdown files in `~/.config/vibatchium/skills` |
 | `profile list / new / use / delete` | `session list / new / use / delete`. With `--json`, `session list` has objects with a `name` where `profile list` has names |

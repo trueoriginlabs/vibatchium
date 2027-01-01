@@ -882,45 +882,6 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      {"type": "object", "properties": {"name": _str("Checkpoint name.")},
       "required": ["name"]},
      "checkpoint_delete", None),
-    # ─── Wave 6.3d: vision-first primitives ──────────────────────────
-    ("vision_click",
-     "Find a UI element by verbal description (via Claude vision) and click it. "
-     "Fallback for canvas/Flutter/Unity pages where AX-tree fails. Requires [llm] extra.",
-     {"type": "object", "properties": {
-         "intent": _str("Verbal description of the element."),
-         "min_confidence": {"type": "number", "default": 0.6,
-                            "description": "Minimum confidence (0..1)."},
-         "button": _str("left | right | middle (default left)."),
-         "max_per_minute": _int("Rate limit.", 30),
-     }, "required": ["intent"]},
-     "vision_click", None),
-    ("vision_find",
-     "Return coords + confidence for a described element (no click).",
-     {"type": "object", "properties": {
-         "intent": _str("Description."),
-         "min_confidence": {"type": "number", "default": 0.0,
-                            "description": "Minimum confidence."},
-     }, "required": ["intent"]},
-     "vision_find", None),
-    ("vision_type",
-     "vision_click the described field, then type the given text.",
-     {"type": "object", "properties": {
-         "intent": _str("Description of the input."),
-         "text": _str("Text to type."),
-         "min_confidence": {"type": "number", "default": 0.6},
-     }, "required": ["intent", "text"]},
-     "vision_type", None),
-    ("vision_stats",
-     "Return cumulative vision API usage (calls, cache_hits, tokens, cost_usd) for session.",
-     {"type": "object", "properties": {}}, "vision_stats", None),
-    ("vision_clear_cache", "Drop the on-disk vision coords cache.",
-     {"type": "object", "properties": {}}, "vision_clear_cache", None),
-    ("vision_budget",
-     "Report today + lifetime vision spend vs VIBATCHIUM_VISION_MAX_*_USD caps. "
-     "reset='today'|'lifetime'|'all' clears the spend log.",
-     {"type": "object", "properties": {
-         "reset": _str("today | lifetime | all"),
-     }}, "vision_budget", None),
     # ─── Wave 6.3c: prompt-injection safety ──────────────────────────
     ("safety_set",
      "Set safety mode for current session: off|flag-only|wrap|redact.",
@@ -1295,13 +1256,13 @@ _READ_ONLY = frozenset({
     "find", "count", "status", "url", "text", "html", "map", "map_compact",
     "attr", "links", "candidates", "detect_forms", "extract", "extract_fields",
     "console_dump", "network_dump", "session_list", "geo_get",
-    "liveview_url", "vision_find",
+    "liveview_url",
 })
 
 # Irreversible from the caller's point of view — data or state is destroyed.
 _DESTRUCTIVE = frozenset({
     "stop", "shutdown", "storage_restore", "session_delete",
-    "clean", "cache_clear", "vision_cache_clear", "close",
+    "clean", "cache_clear", "close",
 })
 
 

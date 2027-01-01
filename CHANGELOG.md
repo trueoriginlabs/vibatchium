@@ -18,11 +18,17 @@ The old commands answer with one line that says what to use instead, and do noth
 | `vb act "accept the cookies"` | `vb dismiss-banners --prefer accept` |
 | `vb observe`, `vb observe-clear-cache` | `vb map`, then `vb click @e3` |
 | `vb research` | `vb read URL`, or `vb explore URL -o DIR` with a folder for each page |
+| `vb vision-click "the blue button"` | `vb screenshot -o page.png`, find it in the picture, `vb mouse click X Y` |
+| `vb vision-type "the search box" TEXT` | the same, then `vb type :focus TEXT` |
 
 - **`research` marked text that reads like instructions to an agent** in the files that it saved. `read` and `explore`
   only report it, and `explore -o` not in the file. To have it marked, run `vb safety set wrap` first, or start the daemon
   with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. With `--session NAME`, `explore` closes the session, and the setting goes with it.
-- The group of tools `agent` is still there, with `expect` and `dismiss_banners`.
+- **vb no longer asks a language model, and no longer needs a key for one.** The extra `llm` is gone, so `vibatchium[llm]`
+  gives a warning of pip and installs the rest. vb doesn't read `ANTHROPIC_API_KEY` or `VIBATCHIUM_VISION_MAX_*_USD` any more.
+- After `vb start --scale 2`, the picture has twice as many pixels as the page: divide X and Y by 2.
+- The groups of tools `agent` and `vision` are still there, `agent` with `expect` and `dismiss_banners`, `vision` with
+  `screenshot`, `screenshot_annotate` and `pdf`.
 - The profiles that `research` made are still there: `vb session delete research-1`, and so on.
 
 ### fix: which running copy of vb a command uses

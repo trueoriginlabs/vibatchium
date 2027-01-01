@@ -626,7 +626,6 @@ def install(ctx, skip_chrome):
     _lane(lambda: load_curl_cffi("fetch"), "fetch",
           "stealth HTTP lane (`vb fetch`, `vb search`)", f"'{CURL_CFFI_SPEC}'")
     _lane("PIL", "annotate", "annotated screenshots (`screenshot --annotate`)", "pillow")
-    _lane("anthropic", "vision", "VLM read/locate (`visual-extract`, vision click)", "anthropic")
     _lane("aiohttp", "liveview", "live-view stream (`vb liveview`)", "aiohttp")
     _lane("fastapi", "rest", "REST shim (`vb serve`)", "fastapi")
 
@@ -1132,8 +1131,7 @@ def _print_clean_report(report: dict, *, applied: bool) -> None:
               help="Skip the Chrome caches of the profiles that stay but are unused.")
 @click.option("--no-locks", is_flag=True, help="Skip stale Chrome lock-file removal.")
 @click.option("--no-cache", is_flag=True,
-              help="Skip cache cleanup (clearing the vision cache means paid "
-                   "re-lookups later).")
+              help="Skip cache cleanup.")
 @click.option("--no-logs", is_flag=True, help="Skip daemon-log truncation.")
 @click.option("--yes", "-y", "assume_yes", is_flag=True,
               help="Skip the confirmation prompt when --apply is set.")
@@ -3133,86 +3131,6 @@ def _logs_basic(ctx, lines, follow):
         cmd.append("-f")
     cmd.append(str(LOG_PATH))
     _sub.call(cmd)
-
-
-# ─── Wave 6.3d: vision-first primitives ──────────────────────────────────
-
-@cli.command("vision-click")
-@click.argument("intent")
-@click.option("--min-confidence", default=0.6, type=float)
-@click.option("--button", default="left", type=click.Choice(["left", "right", "middle"]))
-@click.option("--max-per-minute", default=30, type=int)
-@click.pass_context
-def vision_click(ctx, intent, min_confidence, button, max_per_minute):
-    """Find a UI element by description (via Claude vision) and click it.
-
-    Use when the AX-tree is useless (canvas UIs, Flutter, Unity WebGL).
-    Requires ANTHROPIC_API_KEY + `pip install vibatchium[llm]`.
-
-        vb vision-click "the blue submit button"
-        vb vision-click "the OK button in the modal" --min-confidence 0.8
-    """
-    _emit(call("vision_click", {
-        "intent": intent, "min_confidence": min_confidence,
-        "button": button, "max_per_minute": max_per_minute,
-    }), ctx.obj["json"])
-
-
-@cli.command("vision-find")
-@click.argument("intent")
-@click.option("--min-confidence", default=0.6, type=float)
-@click.pass_context
-def vision_find_cmd(ctx, intent, min_confidence):
-    """Locate a UI element via vision and return coords + confidence (no click)."""
-    _emit(call("vision_find", {"intent": intent, "min_confidence": min_confidence}),
-          ctx.obj["json"])
-
-
-@cli.command("vision-type")
-@click.argument("intent")
-@click.argument("text_arg", metavar="TEXT")
-@click.option("--min-confidence", default=0.6, type=float)
-@click.pass_context
-def vision_type_cmd(ctx, intent, text_arg, min_confidence):
-    """vision-click the described field, then type TEXT."""
-    _emit(call("vision_type", {"intent": intent, "text": text_arg,
-                                "min_confidence": min_confidence}),
-          ctx.obj["json"])
-
-
-@cli.group()
-def vision():
-    """Inspect or reset vision-related state."""
-
-
-@vision.command("stats")
-@click.pass_context
-def vision_stats(ctx):
-    """Cumulative vision API usage for current session (calls, tokens, cost)."""
-    _emit(call("vision_stats"), ctx.obj["json"])
-
-
-@vision.command("clear-cache")
-@click.pass_context
-def vision_clear_cache(ctx):
-    """Drop the on-disk vision (screenshot, intent) → coords cache."""
-    _emit(call("vision_clear_cache"), ctx.obj["json"])
-
-
-@vision.command("budget")
-@click.option("--reset", type=click.Choice(["today", "lifetime", "all"]),
-              default=None, help="Reset today's or lifetime spend tracking.")
-@click.pass_context
-def vision_budget(ctx, reset):
-    """Show today's + lifetime vision spend vs configured caps.
-
-    Caps via env vars: VIBATCHIUM_VISION_MAX_DAILY_USD,
-    VIBATCHIUM_VISION_MAX_LIFETIME_USD. Unset = no cap.
-    """
-    args = {}
-    if reset:
-        args["reset"] = reset
-    _emit(call("vision_budget", args), ctx.obj["json"])
 
 
 # ─── Wave 6.3c: prompt-injection safety ──────────────────────────────────

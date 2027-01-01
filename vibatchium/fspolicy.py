@@ -383,9 +383,8 @@ def _deny_entries(write: bool) -> list[tuple[str, str, tuple[str, ...]]]:
     if vault:
         add(os.path.abspath(os.path.expanduser(vault)), "VIBATCHIUM_VAULT_PATH")
     if write:
-        # daemon.sock / pidfile / lock / observe+vision caches / log: a caller
-        # path must not clobber them (DoS of every bot on the daemon, or a
-        # poisoned observe cache). The two output dirs stay writable.
+        # daemon.sock / pidfile / lock / the caches of old versions / log: a caller
+        # path must not clobber them (DoS of every bot on the daemon). The two output dirs stay writable.
         for d in _runtime_dirs():
             exc = tuple(f for sub in _RUNTIME_WRITABLE
                         for f in _both(os.path.join(d, sub)))

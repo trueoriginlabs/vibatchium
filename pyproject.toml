@@ -38,8 +38,6 @@ dependencies = [
 # Pillow is only needed for `screenshot --annotate`.
 # Floor: 12.3 and older carry the image-decoder holes fixed in 13.0.0 (CVE-2026-112403, CVE-2026-96639 and others).
 annotate = ["pillow>=13.0.0,<14.0"]
-# Claude observe→act LLM backend (heuristic backend is always available).
-llm = ["anthropic>=0.40,<1.0"]
 # 0.9.0: authenticated out-of-browser HTTP lane. curl_cffi (lexiforest fork,
 # MIT) impersonates a Chrome JA3/HTTP2 fingerprint, so the `fetch` verb reuses a
 # session's cookies+proxy to hit JSON/API endpoints behind a login without a
@@ -64,7 +62,6 @@ rest = ["fastapi>=0.110,<2.0", "uvicorn[standard]>=0.27,<1.0"]
 # Matches the README install guidance — keep these in sync.
 all = [
     "pillow>=13.0.0,<14.0",      # annotate
-    "anthropic>=0.40,<1.0",      # llm + vision
     "aiohttp>=3.14.4,<4.0",      # liveview
     "fastapi>=0.110,<2.0",       # rest shim
     "uvicorn[standard]>=0.27,<1.0",  # rest shim

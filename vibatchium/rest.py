@@ -22,7 +22,7 @@ Bearer-token by default. Token is generated on first launch + persisted at
 
 ### Long-running verbs
 
-`explore`, `vision_click`, etc. can take many seconds.
+`explore`, `read`, etc. can take many seconds.
 The shim awaits them inline (FastAPI is async); set the client timeout
 appropriately.
 

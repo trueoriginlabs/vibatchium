@@ -22,7 +22,7 @@ first. When a challenge is showing:
 * anywhere else (headless, no human) the verb fails with ``CaptchaPending``
   and the ``vb show`` hand-off command — after a short grace for the
   interstitials that usually clear by themselves (Cloudflare, DataDome).
-  Raw coordinate input (``mouse``, ``vision_click``) is not gated there: it
+  Raw coordinate input (``mouse``) is not gated there: it
   has no actionability retry to jitter, and with no human to collide with it
   may be the agent's own way through (a Turnstile checkbox).
 
@@ -49,10 +49,10 @@ log = logging.getLogger("vibatchium.captcha_gate")
 GATED_VERBS = frozenset({
     "click", "dblclick", "fill", "type", "keys", "press", "hover",
     "focus", "check", "uncheck", "select", "upload", "mouse", "scroll",
-    "vision_click", "vision_type", "dismiss_banners",
+    "dismiss_banners",
 })
 # Raw coordinate input: gated only where a human is solving (see module doc).
-RAW_POINTER_VERBS = frozenset({"mouse", "vision_click"})
+RAW_POINTER_VERBS = frozenset({"mouse"})
 # Interstitials that usually clear on their own within a few seconds.
 SELF_CLEARING = frozenset({"cloudflare", "datadome"})
 

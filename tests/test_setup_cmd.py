@@ -514,8 +514,7 @@ def test_skill_teaches_the_wall_escalation_ladder():
 
 
 def test_skill_names_only_extras_that_actually_exist():
-    """`[vision]` was written here once; the lane is `vision`, the extra is
-    `[llm]`. A skill naming a nonexistent extra sends the agent to a failing
+    """`[vision]` was written here once, and there is no such extra. A skill naming a nonexistent extra sends the agent to a failing
     install command."""
     import tomllib
     real = set(tomllib.loads(Path("pyproject.toml").read_text())

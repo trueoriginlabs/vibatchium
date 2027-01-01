@@ -76,7 +76,6 @@ MAX_REQUEST = 64 << 20      # one request, in bytes; asyncio's own limit is 64 K
 _REDACTED_ARG_FIELDS: dict[str, set[str]] = {
     "fill":              {"text"},           # may be a password / secret value
     "type":              {"text"},           # same
-    "vision_type":       {"text"},           # typed via the vision verb — same
     "keys":              {"keys"},           # may be typed password
     "press":             {"keys"},
     "proxy_set":         {"url"},            # contains user:pass@host
@@ -440,7 +439,7 @@ class Daemon:
         "frames", "handle_eval", "highlight", "hover", "html", "is", "keys", "map",
         "map_compact", "mouse", "pdf", "press", "reload", "screenshot",
         "screenshot_annotate", "scroll", "select", "text", "title", "type", "uncheck",
-        "upload", "upload_next", "url", "value", "vision_click", "vision_find", "vision_type",
+        "upload", "upload_next", "url", "value",
         "wait_fn", "wait_load", "wait_ref", "wait_selector", "wait_url",
     })
 
@@ -451,7 +450,7 @@ class Daemon:
         "attr", "back", "candidates", "count", "detect_forms", "diff_map", "expect", "extract",
         "extract_fields", "find", "forward", "frame", "frames", "html", "is", "map",
         "map_compact", "pdf", "reload", "screenshot", "screenshot_annotate", "text",
-        "title", "url", "value", "vision_find",
+        "title", "url", "value",
         "wait_fn", "wait_load", "wait_ref", "wait_selector", "wait_url",
     })
 

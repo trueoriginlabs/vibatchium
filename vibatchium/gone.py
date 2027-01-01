@@ -10,6 +10,10 @@ _SIGN_IN = ("The vault and one-time codes were removed in 0.23.0. Sign in by han
 _GOALS = ("Goals were removed in 0.23.0. Drive the session with the normal commands. "
           "The old goals.db was left where it is.")
 
+_VISION = ("The vision commands were removed in 0.28.0. Take `vb screenshot -o page.png`, find the place in the picture "
+           "and click it with `vb mouse click X Y`; then `vb type :focus TEXT` types there. After `vb start --scale 2`, "
+           "divide X and Y by 2.")
+
 GONE: dict[str, str] = {
     **dict.fromkeys(("secret_init", "secret_set", "secret_list", "secret_delete",
                      "secret_totp", "wait_email_code"), _SIGN_IN),
@@ -26,6 +30,8 @@ GONE: dict[str, str] = {
                "each, as in `vb click @e3`.",
     "observe_clear_cache": "`vb observe-clear-cache` was removed in 0.28.0. It cleared what `observe` had kept, and that "
                            "is gone too: nothing reads the file any more.",
+    **dict.fromkeys(("vision_click", "vision_find", "vision_type", "vision_stats", "vision_clear_cache",
+                     "vision_budget"), _VISION),
 }
 USE_SECRET = "Nothing was filled. " + _SIGN_IN
 
@@ -38,6 +44,10 @@ CLI_NAMES: dict[str, str] = {
     "act": "act",
     "observe": "observe",
     "observe-clear-cache": "observe_clear_cache",
+    "vision-click": "vision_click",
+    "vision-find": "vision_find",
+    "vision-type": "vision_type",
+    "vision": "vision_stats",
 }
 
 
@@ -75,9 +85,6 @@ def _notice(what: str, instead: str) -> str:
 
 
 GOING: dict[str, str] = {
-    "vision": _notice(
-        "The vision commands are", "An agent that can see takes `vb screenshot -o page.png`, finds the place in the "
-        "picture and clicks it with `vb mouse click X Y`."),
     "handles": _notice(
         "JavaScript handles are", "Do it in one `vb eval`: an expression can find an element and use it."),
     "skills": _notice(
@@ -89,8 +96,6 @@ GOING: dict[str, str] = {
         "The nodriver backend is", "Start without `--backend`: in vb's own measurements both backends scored the same."),
 }
 _GOING_COMMANDS = {
-    **dict.fromkeys(("vision_click", "vision_find", "vision_type", "vision_stats", "vision_clear_cache",
-                     "vision_budget"), "vision"),
     **dict.fromkeys(("eval_handle", "handle_eval", "handle_list", "handle_dispose", "handle_dispose_all"), "handles"),
     **dict.fromkeys(("skill_list", "skill_show", "skill_write", "skill_rm", "skill_import"), "skills"),
     **dict.fromkeys(("profile_list", "profile_new", "profile_use", "profile_delete"), "profile"),

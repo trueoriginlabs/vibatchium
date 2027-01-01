@@ -261,21 +261,6 @@ def test_har_file_is_0600(local_server, tmp_path):
         assert mode == 0o600, f"HAR {target} mode 0o{mode:03o} != 0o600"
 
 
-def test_vision_cache_is_0600(monkeypatch, tmp_path):
-    """Vision cache holds (screenshot hash, intent) → coords entries.
-    The intent corpus can describe sensitive workflows. 0600."""
-    from vibatchium import vision
-    # Redirect cache to tmp so we don't clobber the user's real cache
-    cache_file = tmp_path / "vision-cache.json"
-    monkeypatch.setattr(vision, "_cache_path", lambda: cache_file)
-    vision.cache_put(b"fake-screenshot-bytes", "click the login button",
-                     {"x": 100, "y": 200, "confidence": 0.9})
-    mode = _mode_bits(cache_file)
-    assert mode == 0o600, (
-        f"vision cache {cache_file} mode 0o{mode:03o} != 0o600"
-    )
-
-
 # ─── 3. Sanity: secure_write actually does what it claims ────────────────
 
 

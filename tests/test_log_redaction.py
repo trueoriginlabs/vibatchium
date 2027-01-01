@@ -31,15 +31,6 @@ def test_route_add_redacts_headers_and_body_not_phantom_json():
     assert out["pattern"] == "**/api"  # non-sensitive field untouched
 
 
-def test_vision_type_text_is_redacted():
-    """vision_type's handler types args['text'] — same password-leak risk as the
-    plain `type`/`fill` verbs, which were already redacted. It wasn't."""
-    assert _REDACTED_ARG_FIELDS["vision_type"] == {"text"}
-    out = _redact_for_log("vision_type", {"text": "hunter2", "target": "#pw"})
-    assert out["text"] == "<redacted>"
-    assert out["target"] == "#pw"
-
-
 def test_existing_text_and_url_redactions_still_hold():
     """Guard the regressions don't touch the entries that already worked."""
     assert _redact_for_log("type", {"text": "pw"})["text"] == "<redacted>"

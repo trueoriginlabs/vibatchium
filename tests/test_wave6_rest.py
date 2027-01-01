@@ -84,7 +84,7 @@ def test_tools_list(client_auth):
     names = {t["name"] for t in tools}
     # Sanity-check key verbs are present
     for need in ("start", "go", "click", "session_new", "fingerprint",
-                 "vision_click", "safety_set", "liveview_start"):
+                 "screenshot", "safety_set", "liveview_start"):
         assert need in names, f"{need!r} missing from /v1/tools"
 
 

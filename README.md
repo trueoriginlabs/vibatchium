@@ -99,7 +99,7 @@ vb --session work fetch https://api.example.com/v1/me
 vb search "site reliability postmortem" -n 20 --urls
 ```
 
-**Status:** alpha, active development. **4,639 tests** green in CI (Linux,
+**Status:** alpha, active development. **4,619 tests** green in CI (Linux,
 Python 3.11–3.14). Coding agents: read [`AGENTS.md`](AGENTS.md) first — the
 one-call recipes and the traps worth skipping.
 
@@ -109,8 +109,8 @@ one-call recipes and the traps worth skipping.
 
 ```
 pipx install vibatchium             # core: browse / extract / screenshot / N parallel sessions
-pipx install 'vibatchium[all]'      # + fetch/search lanes, VLM read, live view, REST shim
-                                    #   (or pick extras: [fetch], [llm], [liveview], [rest])
+pipx install 'vibatchium[all]'      # + fetch/search lanes, annotated screenshots, live view, REST shim
+                                    #   (or pick extras: [fetch], [annotate], [liveview], [rest])
 vb install                          # install Google Chrome if it is missing; report the optional lanes
 vb setup                            # register MCP + an auto-discoverable skill (idempotent)
 ```
@@ -525,7 +525,6 @@ signed-in profile. It can still do anything on that site that your login allows.
 ## Honest limits
 
 - **5+ concurrent sessions = 1-2GB RAM.** Each persistent-context Chrome is ~200-400MB. Bump cap with `VIBATCHIUM_MAX_SESSIONS=8`.
-- **Vision spend cap is process-wide.** N fan-out agents share one daily/lifetime budget.
 - **Init scripts don't work on patchright backend.** `chrome.runtime` stays `undefined` — accepted trade for stealth wins.
 - **Login walls (X, LinkedIn) require attach mode.** Cold-launch fan-out can't defeat sites requiring authenticated sessions.
 - **Synthetic input has a CDP coordinate signature.** Every `click`/`type`/`hover`/`scroll` rides Playwright over CDP `Input.dispatchMouseEvent`/`dispatchKeyEvent` (`pageX==screenX`, no `CoalescedEvents`). Patchright patches the JS-context leaks, not the Input domain, and `humanize on` improves trajectory/timing realism but does **not** change the per-event signature. Behavioral walls that fingerprint it (DataDome/Kasada/HUMAN) want **attach-mode against a real headful Chrome you drive** — OS-level synthetic input (CDP-Patches) is headful + active-tab only and doesn't fit a headless, N-parallel daemon.

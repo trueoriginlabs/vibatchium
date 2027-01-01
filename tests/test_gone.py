@@ -20,7 +20,8 @@ from vibatchium.gone import GONE
 SIGN_IN = ("secret_init", "secret_set", "secret_list", "secret_delete", "secret_totp",
            "wait_email_code")
 REMOVED_IN = {"0.23.0": {*SIGN_IN, *(c for c in GONE if c.startswith("goal_"))},
-              "0.28.0": {"research", "act", "observe", "observe_clear_cache"}}
+              "0.28.0": {"research", "act", "observe", "observe_clear_cache", "vision_click", "vision_find",
+                        "vision_type", "vision_stats", "vision_clear_cache", "vision_budget"}}
 KEY = base64.b64encode(b"\x07" * 32).decode()
 
 
@@ -101,7 +102,8 @@ async def test_mcp_and_rest_say_so_under_any_caps(monkeypatch):
     ["fill", "#p", "--use-secret", "x.test:password"],
     ["fill", "#p", "--use-secret", "x.test:password", "--allow-cross-origin"],
     ["research", "--target", "https://x.test", "--intent", "hunter2"], ["research", "--help"],
-    ["act", "fill Password with hunter2"], ["--session", "s", "observe", "hunter2", "--llm"], ["observe-clear-cache"]])
+    ["act", "fill Password with hunter2"], ["--session", "s", "observe", "hunter2", "--llm"], ["observe-clear-cache"],
+    ["vision-type", "the box", "hunter2"], ["vision", "budget", "--reset", "all"], ["vision"]])
 def test_the_cli_says_so_without_calling_the_daemon(monkeypatch, args):
     monkeypatch.setattr("vibatchium.cli.call", lambda *a, **k: pytest.fail("called the daemon"))
     r = CliRunner().invoke(cli, args)
@@ -133,7 +135,7 @@ def test_a_server_that_was_started_before_the_update_goes_on_working():
 NEW_NAMES = {"updates": ("driver_too_old", "installed_extras", "repair_command", "why_no_daemon"),
              "proxy": ("short_address",), "daemon.paths": ("session_path",), "daemon.settle": ("left_s", "picture"),
              "daemon.backends": ("check_backend", "check_page"), "daemon.browser": ("KEEP_NO_PAGES", "Pulse")}
-LATE = ("login", "signin", "vision", "browser_binary", "display", "extract", "fetch", "geo", "gpu", "humanize", "persona",
+LATE = ("login", "signin", "browser_binary", "display", "extract", "fetch", "geo", "gpu", "humanize", "persona",
         "search", "skills.store", "tiles")
 
 
@@ -148,7 +150,7 @@ def test_a_daemon_that_was_started_before_the_update_can_load_the_new_files():
         for module, gone in names.items():
             for name in gone:
                 vars(importlib.import_module("vibatchium." + module)).pop(name, None)
-        assert not [m for m in ("login", "vision") if "vibatchium." + m in sys.modules]
+        assert not [m for m in ("login", "signin") if "vibatchium." + m in sys.modules]
         for module in late:
             importlib.import_module("vibatchium." + module)"""
     r = subprocess.run([sys.executable, "-c", code, json.dumps([NEW_NAMES, LATE])], capture_output=True, text=True, timeout=60)

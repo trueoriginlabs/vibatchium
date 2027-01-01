@@ -128,8 +128,6 @@ MORE = {
     "something that isn't there": ([], ("expect", {"target": "#none", "text_contains": "nowhere", "timeout_ms": 700})),
 }
 LEFT_OUT = {
-    "asks Claude, with a key; its pictures and clicks are those of `screenshot` and `mouse`": {
-        "vision_budget", "vision_clear_cache", "vision_click", "vision_find", "vision_stats", "vision_type"},
     "opens public test pages": {"fingerprint", "search"},
     "a person's own Chrome, with the same commands": {"attach"},
     "a picture stream for a person": {"liveview_start", "liveview_stop", "liveview_url"},

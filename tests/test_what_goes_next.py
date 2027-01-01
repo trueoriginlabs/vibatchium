@@ -44,7 +44,6 @@ def test_every_notice_says_when_what_instead_and_where_to_object():
 
 
 @pytest.mark.parametrize("cmd, args, result, what", [
-    ("vision_budget", {}, {}, "vision"),
     ("handle_dispose_all", {}, {}, "handles"), ("skill_rm", {}, {}, "skills"), ("profile_use", {}, {}, "profile"),
     ("start", {"backend": "nodriver"}, {}, "nodriver"), ("start", {"backend": "auto"}, {}, None), ("start", {}, {}, None),
     ("go", {}, {"skills": {"host": "x.test"}}, "skills"), ("go", {}, {}, None), ("session_list", {}, {}, None),
