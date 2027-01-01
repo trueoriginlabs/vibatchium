@@ -26,8 +26,8 @@ The old commands answer with one line that says what to use instead, and do noth
 | `vb vision-type "the search box" TEXT` | the same, then `vb type :focus TEXT` |
 
 - **`research` marked text that reads like instructions to an agent** in the files that it saved. `read` and `explore`
-  only report it, and `explore -o` not in the file. To have it marked, run `vb safety set wrap` first, or start the daemon
-  with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. With `--session NAME`, `explore` closes the session, and the setting goes with it.
+  report it, and `explore -o` now also in the first line of its file. To have the text itself marked, run
+  `vb safety set wrap` first, without `--session`, or start the daemon with `VIBATCHIUM_DEFAULT_SAFETY=wrap`.
 - **vb no longer asks a language model, and no longer needs a key for one.** The extra `llm` is gone, so `vibatchium[llm]`
   gives a warning of pip and installs the rest. vb doesn't read `ANTHROPIC_API_KEY` or `VIBATCHIUM_VISION_MAX_*_USD` any more.
 - After `vb start --scale 2`, the picture has twice as many pixels as the page: divide X and Y by 2.

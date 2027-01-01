@@ -21,8 +21,8 @@ GONE: dict[str, str] = {
         "new", "list", "show", "events", "next", "step", "ask", "answer", "done", "fail",
         "pause", "resume", "cancel", "spawn", "tree", "artifacts")), _GOALS),
     "research": "`vb research` was removed in 0.28.0. Use `vb read URL`, or `vb explore URL -o DIR` with a folder for "
-                "each page. `research` marked text that reads like instructions to an agent; if you want that too, run "
-                "`vb safety set wrap` first. Its profiles are still there: `vb session delete research-1`, and so on.",
+                "each page. If a page has text that reads like instructions to an agent, the first line of the file says "
+                "so; `vb safety set wrap` before marks it, as `research` did. Its profiles are still there: `vb session delete research-1`, and so on.",
     "act": "`vb act` was removed in 0.28.0. Name the element: `vb click \"@role:button[name=Sign up]\"`, "
            "`vb fill \"@role:textbox[name=Email]\" TEXT` or `vb select \"@label:State\" --label Texas`. `vb map` lists "
            "what there is. For cookie banners there is `vb dismiss-banners --prefer accept`.",
