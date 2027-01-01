@@ -57,11 +57,6 @@ class IsolatedDaemon:
         pdir.mkdir(parents=True, exist_ok=True)
         (pdir / "__init__.py").write_text(textwrap.dedent(body))
 
-    def write_skill(self, host: str, filename: str, body: str) -> None:
-        hdir = self.config / "skills" / host
-        hdir.mkdir(parents=True, exist_ok=True)
-        (hdir / filename).write_text(body)
-
     # ─── lifecycle ───────────────────────────────────────────────────────────
 
     def start(self, wait: float = 20.0) -> IsolatedDaemon:
@@ -197,22 +192,3 @@ async def test_mcp_exposes_and_forwards_plugin_verb(tmp_path, monkeypatch):
         assert getattr(refused, "isError", False) is True
 
 
-# ─── 3.2 skill surfacing on a real navigation (needs Chrome) ────────────────
-
-def test_skill_surfacing_on_real_go(tmp_path_factory, local_server):
-    """With VIBATCHIUM_SKILLS=1, a real `go` attaches a `skills` key naming the
-    host's notes. (The disabled-by-default path is covered without Chrome in
-    test_skills.py::test_surfacing_off_by_default — kept out of here to avoid a
-    second Chrome spawn that can destabilize the shared session under memory
-    pressure.)"""
-    host = "127.0.0.1"
-    on_dir = tmp_path_factory.mktemp("skills-on")
-    d_on = IsolatedDaemon(on_dir, env_extra={"VIBATCHIUM_SKILLS": "1"})
-    d_on.write_skill(host, "tips.md", "# tips\n\nUse the search box.\n")
-    with d_on:
-        r = d_on.call("go", {"url": local_server + "/"}, timeout=90)
-        assert r["ok"], (r.get("error"), d_on._stderr())
-        sk = r["result"].get("skills")
-        assert sk is not None, "expected a skills key with VIBATCHIUM_SKILLS=1"
-        assert sk["host"] == host
-        assert "tips.md" in sk["notes"]

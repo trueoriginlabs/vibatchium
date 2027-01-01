@@ -105,7 +105,6 @@ def test_fetch_proxy_is_redacted_alongside_the_auth_bearing_fields():
     ("fingerprint", "url", "https://user:s3cr3t@example.com/x"),
     ("wait_response", "pattern", "https://user:s3cr3t@example.com/**"),
     ("route_add", "pattern", "https://user:s3cr3t@example.com/**"),
-    ("skill_import", "source", "git+https://user:s3cr3t@example.com/x"),
     ("a_verb_from_next_year", "anything", "https://user:s3cr3t@example.com/x"),
     ("attach", "cdp_url", "wss://user:s3cr3t@example.com/?token=s3cr3t"),
 ])

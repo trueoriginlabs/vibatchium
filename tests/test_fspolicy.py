@@ -287,29 +287,10 @@ async def test_write_handlers_refuse(home, verb, args):
     assert not (home / ".bashrc").exists()
 
 
-async def test_proxy_set_and_skill_import_refuse(home, work):
+async def test_proxy_set_refuses(home, work):
     d = _daemon()
     with pytest.raises(FileAccessDenied):
         await d._handlers["proxy_set"](d, {"path": "~/.ssh/id_ed25519"})
-    with pytest.raises(FileAccessDenied):
-        await d._handlers["skill_import"](d, {"source": "~/.ssh"})
-
-
-async def test_skill_import_skips_note_symlinked_out_of_source(home, work, tmp_path,
-                                                               monkeypatch):
-    from vibatchium.skills import store
-    monkeypatch.setattr(store, "SKILLS_DIR", tmp_path / "skills")
-    src = work / "domain-skills"
-    (src / "kayak.com").mkdir(parents=True)
-    (src / "kayak.com" / "ok.md").write_text("Prefer the search box.")
-    outside = tmp_path / "private.md"
-    outside.write_text("private notes")
-    (src / "kayak.com" / "leak.md").symlink_to(outside)
-    d = _daemon()
-    res = await d._handlers["skill_import"](d, {"source": str(src)})
-    assert "kayak.com/ok.md" in res["imported"]
-    assert "kayak.com/leak.md" not in res["imported"]
-    assert any("escapes" in s.get("reason", "") for s in res["skipped"])
 
 
 # ─── end to end through the isolated test daemon (real Chrome) ─────────
@@ -557,28 +538,27 @@ def test_scope_malformed_fails_closed(bad):
 
 
 async def test_dispatch_applies_scope(home, work, tmp_path, monkeypatch):
-    """Through Daemon.dispatch with a sessionless (unlocked) path verb."""
-    from vibatchium.skills import store
-    monkeypatch.setattr(store, "SKILLS_DIR", tmp_path / "skills-store")
-    src = tmp_path / "elsewhere"
-    (src / "kayak.com").mkdir(parents=True)
-    (src / "kayak.com" / "n.md").write_text("note")
+    """Through Daemon.dispatch with a path verb that needs no browser."""
+    saved = []
+    monkeypatch.setattr("vibatchium.proxy.save_session_proxy", lambda folder, url: saved.append(url))
+    src = tmp_path / "elsewhere" / "proxy.txt"
+    src.parent.mkdir()
+    src.write_text("http://proxy.test:8080")
+    src.chmod(0o600)
     d = _daemon()
-    res = await d.dispatch({"id": "1", "cmd": "skill_import", "args": {
-        "source": str(src), "_fs_scope": {"roots": [str(work)], "cwd": str(work)}}})
+
+    async def proxy_set(path, **scope):
+        return await d.dispatch({"id": "1", "cmd": "proxy_set", "args": {"path": path, "_session": "scoped", **scope}})
+    res = await proxy_set(str(src), _fs_scope={"roots": [str(work)], "cwd": str(work)})
     assert not res["ok"] and "file roots" in res["error"]
-    res = await d.dispatch({"id": "2", "cmd": "skill_import", "args": {
-        "source": str(src), "_fs_scope": "garbage"}})
-    assert not res["ok"] and "_fs_scope" in res["error"]
-    # relative source resolves against the scope's cwd, not the daemon's
-    res = await d.dispatch({"id": "3", "cmd": "skill_import", "args": {
-        "source": "elsewhere", "_fs_scope": {"roots": [str(tmp_path)],
-                                             "cwd": str(tmp_path)}}})
-    assert res["ok"] and "kayak.com/n.md" in res["result"]["imported"]
+    res = await proxy_set(str(src), _fs_scope="garbage")
+    assert not res["ok"] and "_fs_scope" in res["error"] and not saved
+    # A relative path counts from the scope's cwd, not the daemon's.
+    res = await proxy_set("elsewhere/proxy.txt", _fs_scope={"roots": [str(tmp_path)], "cwd": str(tmp_path)})
+    assert res["ok"] and len(saved) == 1, res
     # CLI/SDK calls carry no scope → only the deny list applies
-    res = await d.dispatch({"id": "4", "cmd": "skill_import",
-                            "args": {"source": str(src)}})
-    assert res["ok"], res
+    res = await proxy_set(str(src))
+    assert res["ok"] and len(saved) == 2, res
     assert fspolicy._scope_roots.get() == ()           # scope didn't leak
 
 
@@ -785,37 +765,6 @@ def test_case_insensitive_sys_deny(home):
         check_read("/PROC/self/environ")
     with pytest.raises(FileAccessDenied):
         check_write("/ETC/x")
-
-
-# ─── finding 7: skill_import of a local git source ──────────────────────
-
-@pytest.mark.parametrize("spec", [
-    "git+{home}/.ssh", "git+file://{home}/.ssh", "git+file://localhost{home}/.ssh",
-    "git+~/.ssh", "git+{home}/.ssh#sub", "git+./../home/.ssh",
-])
-async def test_skill_import_local_git_checked(home, work, monkeypatch, spec):
-    import subprocess
-    monkeypatch.chdir(work)
-
-    def no_clone(*a, **k):
-        raise AssertionError("git clone ran before the path check")
-
-    monkeypatch.setattr(subprocess, "call", no_clone)
-    d = _daemon()
-    with pytest.raises(FileAccessDenied):
-        await d._handlers["skill_import"](d, {"source": spec.format(home=home)})
-
-
-@pytest.mark.parametrize("spec,expected", [
-    ("git+https://github.com/a/b#x", None), ("git+ssh://git@host/a/b", None),
-    ("git@github.com:a/b.git", None), ("git+host:repo", None),
-    ("https://github.com/a/b", None), ("git+/srv/repo", "/srv/repo"),
-    ("git+file:///srv/r%20x", "/srv/r x"), ("git+./a:b", "./a:b"),
-    ("git+weird://srv/repo", "srv/repo"),
-])
-def test_local_git_path_classification(spec, expected):
-    from vibatchium.skills.handlers import _local_git_path
-    assert _local_git_path(spec) == expected
 
 
 # ─── review 2, item 3: secret-shaped names + project exec files ─────────

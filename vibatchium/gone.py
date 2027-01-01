@@ -35,6 +35,9 @@ GONE: dict[str, str] = {
     **dict.fromkeys(("eval_handle", "handle_eval", "handle_list", "handle_dispose", "handle_dispose_all"),
                     "JavaScript handles were removed in 0.28.0. Do it in one `vb eval`: an expression can find an element "
                     "and use it, as in `vb eval \"document.querySelectorAll('p').length\"`."),
+    **dict.fromkeys(("skill_list", "skill_show", "skill_write", "skill_rm", "skill_import"),
+                    "Skill notes per site were removed in 0.28.0. Keep them where your agent keeps its own instructions. "
+                    "Your notes are still there, as Markdown files in ~/.config/vibatchium/skills."),
 }
 USE_SECRET = "Nothing was filled. " + _SIGN_IN
 
@@ -52,6 +55,7 @@ CLI_NAMES: dict[str, str] = {
     "vision-type": "vision_type",
     "vision": "vision_stats",
     "handle": "eval_handle",
+    "skill": "skill_list",
 }
 
 
@@ -75,7 +79,7 @@ def refusal(cmd: str, args: dict | None) -> str | None:
 
 # Capability buckets that held only removed commands. A `--caps` written into an agent's
 # config long ago must not stop its MCP server from starting.
-GONE_BUCKETS = frozenset({"secrets", "goals"})
+GONE_BUCKETS = frozenset({"secrets", "goals", "skills"})
 
 
 # ─── what the next version removes ──────────────────────────────────────────
@@ -89,16 +93,12 @@ def _notice(what: str, instead: str) -> str:
 
 
 GOING: dict[str, str] = {
-    "skills": _notice(
-        "Skill notes per site are", "Keep them where your agent keeps its own instructions. The notes are Markdown "
-        "files in ~/.config/vibatchium/skills."),
     "profile": _notice(
         "The `profile` commands are", "`vb session list`, `new`, `use` and `delete` do the same."),
     "nodriver": _notice(
         "The nodriver backend is", "Start without `--backend`: in vb's own measurements both backends scored the same."),
 }
 _GOING_COMMANDS = {
-    **dict.fromkeys(("skill_list", "skill_show", "skill_write", "skill_rm", "skill_import"), "skills"),
     **dict.fromkeys(("profile_list", "profile_new", "profile_use", "profile_delete"), "profile"),
 }
 
@@ -107,6 +107,4 @@ def going(cmd: str, args: dict | None = None, result: dict | None = None) -> str
     """The key in GOING of what this command used, or None."""
     if cmd == "start" and (args or {}).get("backend") == "nodriver":
         return "nodriver"
-    if cmd in ("go", "explore") and (result or {}).get("skills"):
-        return "skills"
     return _GOING_COMMANDS.get(cmd)

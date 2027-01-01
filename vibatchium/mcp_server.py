@@ -962,48 +962,6 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
      "har_start", None),
     ("har_stop", "Stop HAR recording and flush.",
      {"type": "object", "properties": {}}, "har_stop", None),
-    # ─── Skills: per-host markdown field-notes ───────────────────────────
-    ("skill_list",
-     "List skill-note hosts, or the notes for one host. Skills are per-host "
-     "markdown field-notes surfaced on `go`/`explore` when VIBATCHIUM_SKILLS=1.",
-     {"type": "object", "properties": {"host": _str("Filter to one host.")}},
-     "skill_list", None),
-    ("skill_show",
-     "Show one skill note's content + its prompt-injection scan.",
-     {"type": "object", "properties": {
-         "host": _str("Host, e.g. github.com."),
-         "file": _str("Note filename, e.g. scraping.md.")},
-      "required": ["host", "file"]},
-     "skill_show", None),
-    ("skill_write",
-     "Write/overwrite a skill note for a host. Call this when you learn "
-     "something non-obvious about a site (a working selector, 'use the API "
-     "here', a login quirk) so future runs benefit. Refused if the body "
-     "contains secret-like material (tokens/passwords/keys) — notes are "
-     "shareable and must never carry secrets.",
-     {"type": "object", "properties": {
-         "host": _str("Host, e.g. github.com."),
-         "title": _str("Note title (derives the filename if `file` omitted)."),
-         "file": _str("Explicit filename (foo.md)."),
-         "body": _str("Markdown note body."),
-         "allow_secrets": _bool(
-             "Persist even if the body looks like it contains a secret "
-             "(only for a confirmed false positive).")},
-      "required": ["host", "body"]},
-     "skill_write", None),
-    ("skill_rm", "Delete a skill note (host + file).",
-     {"type": "object", "properties": {
-         "host": _str("Host."), "file": _str("Note filename.")},
-      "required": ["host", "file"]},
-     "skill_rm", None),
-    ("skill_import",
-     "Import skill notes from a git+URL[#subpath] or local dir "
-     "(browser-use domain-skills format-compatible). Secret-bearing notes "
-     "are skipped.",
-     {"type": "object", "properties": {
-         "source": _str("git+https://...#subpath or a local directory path.")},
-      "required": ["source"]},
-     "skill_import", None),
 ]
 
 

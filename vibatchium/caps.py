@@ -80,8 +80,6 @@ CAP_BUCKETS: dict[str, set[str]] = {
     "read":     {"read"},
     "liveview": {"liveview_start", "liveview_stop", "liveview_url"},
     "safety":   {"safety_set", "safety_status", "safety_scan", "safety_scan_html"},
-    "skills":   {"skill_list", "skill_show", "skill_write", "skill_rm",
-                 "skill_import"},
     # Plugin verbs are discovered dynamically (not in the static TOOLS list).
     # The bucket holds no static names; it's a switch — when caps are active,
     # dotted plugin verbs are permitted only if `plugins` is in the cap set.

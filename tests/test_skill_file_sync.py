@@ -143,9 +143,8 @@ def test_skill_body_within_recommended_size():
 
 
 def test_only_one_skill_md_in_skills_dir():
-    """skills.sh walks skills/ three levels deep; a stray SKILL.md (or one
-    under vibatchium/skills/, the unrelated per-host notes feature) would show
-    up as a second installable skill."""
+    """skills.sh walks skills/ three levels deep; a stray SKILL.md would show up as a
+    second installable skill."""
     found = sorted(p.relative_to(REPO) for p in (REPO / "skills").rglob("SKILL.md"))
     assert found == [setup_cmd.REPO_SKILL_PATH]
     assert not list((REPO / "vibatchium").rglob("SKILL.md"))

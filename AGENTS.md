@@ -405,6 +405,7 @@ They answer with one line that says what to use instead.
 | `handle ...` (`eval_handle`, `handle_*`) | one `eval` that finds the element and uses it, such as `eval "document.querySelectorAll('p').length"` |
 | `observe`, `observe-clear-cache` | `map`, then `click @e3` |
 | `research` | `read URL`, or `explore URL -o DIR` with a folder for each page. `research` marked text that reads like instructions to an agent in what it saved, these two only report it, and `explore -o` not in the file. To have it marked there, run `safety set wrap` first, or start the daemon with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. Its profiles are still there: `session delete research-1`, and so on |
+| `skill ...`, `VIBATCHIUM_SKILLS` | your agent's own instructions. The notes are still there, as Markdown files in `~/.config/vibatchium/skills` |
 | `vision-click`, `vision-find`, `vision-type`, `vision ...` | `screenshot -o page.png`, look at it, `mouse click X Y`, then `type :focus TEXT`. After `start --scale 2`, divide X and Y by 2 |
 
 ## Going in 0.28.0
@@ -414,7 +415,6 @@ These still work, and say so once per session. If you or your user needs one, sa
 
 | Going | Instead |
 |-|-|
-| `skill ...`, `VIBATCHIUM_SKILLS` | your agent's own instructions. The notes are Markdown files in `~/.config/vibatchium/skills` |
 | `profile list / new / use / delete` | `session list / new / use / delete`. With `--json`, `session list` has objects with a `name` where `profile list` has names |
 | `start --backend nodriver` | `start` |
 
@@ -776,7 +776,7 @@ Chromes = `MAX_SESSIONS + MAX_EPHEMERAL` (+ any warms).
 Every path you hand the daemon — `upload` files, `pdf` / `screenshot --path` /
 `--tile-dir` / `download save` / `record stop` / `har start` / `network dump` /
 `console dump` / `storage export` / `screenshot --annotate` outputs, the
-`storage restore` / `proxy set --path` / `skill import` inputs, and
+`storage restore` / `proxy set --path` inputs, and
 `start --profile <abs-dir>` — is checked in the daemon (so CLI, MCP, REST and
 SDK all get it) after `~` expansion and **symlink resolution**. So is every
 navigation URL (`go`, `explore`, `storage restore` origins, `checkpoint load`
@@ -896,7 +896,6 @@ VIBATCHIUM_LEASE=<token>        # client-side lease token presented on every cal
 VIBATCHIUM_NO_UPDATE_CHECK=1    # never ask pypi.org for a newer version, never mention one (a running daemon needs the file ~/.config/vibatchium/no-update-check instead)
 VIBATCHIUM_LOG_VERBS=1          # per-verb DEBUG audit trail
 VIBATCHIUM_DEFAULT_SAFETY=wrap  # session-default injection safety mode (alias: VIBATCHIUM_SAFETY_MODE)
-VIBATCHIUM_SKILLS=1             # surface per-host skill notes on go/explore (opt-in)
 VIBATCHIUM_PLUGINS=0            # disable plugin discovery at daemon startup
 VIBATCHIUM_AUTO_INSTALL=0       # disable one-time Chrome auto-install on first launch (offline/CI)
 VIBATCHIUM_DAEMON_IDLE_TIMEOUT=0  # seconds; >0 self-shuts an idle (0-session) daemon; 0/unset = disabled (default)
@@ -989,26 +988,6 @@ Local-dir plugins live in `~/.config/vibatchium/plugins/<name>/__init__.py` with
 a top-level `register(daemon)` that calls `daemon.add_verb(name="ns.verb", …)`.
 **Trust boundary:** plugin code runs in-process as your user — `caps_required`
 is descriptive only, never enforced against plugin code.
-
-## Skills — per-host field notes the agent writes for itself
-
-Skills are per-host Markdown notes under `~/.config/vibatchium/skills/<host>/`.
-When you learn something non-obvious about driving a site (the real search box,
-a rate-limit quirk, a login gotcha), **write it down** so the next run starts
-ahead:
-
-```bash
-vb skill write github.com --title "scraping" --body "Use /api/v3 — faster than UI."
-vb skill list                   # hosts with notes
-vb skill show github.com scraping.md
-vb skill import git+https://… # browser-use domain-skills format compatible
-```
-
-Surfacing is opt-in: with `VIBATCHIUM_SKILLS=1`, `go`/`explore` attach a `skills`
-key listing matching notes for the host. Notes are **injection-scanned on read**
-(high-risk content withheld) and **secret-scanned on write** (refused if they
-look like they contain a token/key — use `--allow-secrets` only when you're sure
-it's a false positive).
 
 ## Going deeper
 

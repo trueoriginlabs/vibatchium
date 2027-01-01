@@ -22,7 +22,8 @@ SIGN_IN = ("secret_init", "secret_set", "secret_list", "secret_delete", "secret_
 REMOVED_IN = {"0.23.0": {*SIGN_IN, *(c for c in GONE if c.startswith("goal_"))},
               "0.28.0": {"research", "act", "observe", "observe_clear_cache", "vision_click", "vision_find",
                         "vision_type", "vision_stats", "vision_clear_cache", "vision_budget",
-                        "eval_handle", "handle_eval", "handle_list", "handle_dispose", "handle_dispose_all"}}
+                        "eval_handle", "handle_eval", "handle_list", "handle_dispose", "handle_dispose_all",
+                        "skill_list", "skill_show", "skill_write", "skill_rm", "skill_import"}}
 KEY = base64.b64encode(b"\x07" * 32).decode()
 
 
@@ -105,7 +106,8 @@ async def test_mcp_and_rest_say_so_under_any_caps(monkeypatch):
     ["research", "--target", "https://x.test", "--intent", "hunter2"], ["research", "--help"],
     ["act", "fill Password with hunter2"], ["--session", "s", "observe", "hunter2", "--llm"], ["observe-clear-cache"],
     ["vision-type", "the box", "hunter2"], ["vision", "budget", "--reset", "all"], ["vision"],
-    ["handle", "create", "hunter2"], ["handle", "clear"]])
+    ["handle", "create", "hunter2"], ["handle", "clear"],
+    ["skill", "write", "x.test", "--body", "hunter2"]])
 def test_the_cli_says_so_without_calling_the_daemon(monkeypatch, args):
     monkeypatch.setattr("vibatchium.cli.call", lambda *a, **k: pytest.fail("called the daemon"))
     r = CliRunner().invoke(cli, args)
@@ -138,7 +140,7 @@ NEW_NAMES = {"updates": ("driver_too_old", "installed_extras", "repair_command",
              "proxy": ("short_address",), "daemon.paths": ("session_path",), "daemon.settle": ("left_s", "picture"),
              "daemon.backends": ("check_backend", "check_page"), "daemon.browser": ("KEEP_NO_PAGES", "Pulse")}
 LATE = ("login", "signin", "browser_binary", "display", "extract", "fetch", "geo", "gpu", "humanize", "persona",
-        "search", "skills.store", "tiles")
+        "search", "tiles")
 
 
 def test_a_daemon_that_was_started_before_the_update_can_load_the_new_files():
@@ -200,7 +202,7 @@ async def test_fill_without_text_says_what_is_missing(monkeypatch):
         await d._handlers["fill"](d, {"target": "#p"})
 
 
-@pytest.mark.parametrize("spec", ["nav,secrets", "nav,goals"])
+@pytest.mark.parametrize("spec", ["nav,secrets", "nav,goals", "nav,skills"])
 def test_serve_starts_with_old_caps(spec):
     from vibatchium.rest import _allowed_verbs
     assert _allowed_verbs(spec) == _allowed_verbs("nav")
@@ -208,7 +210,7 @@ def test_serve_starts_with_old_caps(spec):
 
 
 def test_old_caps_in_an_agents_config_still_start_the_server():
-    assert caps.verb_in_caps("go", caps.resolve_caps("lean,secrets,goals"))
+    assert caps.verb_in_caps("go", caps.resolve_caps("lean,secrets,goals,skills"))
     only = caps.resolve_caps("secrets")          # must not turn into "no filter"
     assert only is not None and not caps.verb_in_caps("go", only)
     with pytest.raises(caps.CapsError):

@@ -19,6 +19,7 @@ The old commands answer with one line that says what to use instead, and do noth
 | `vb observe`, `vb observe-clear-cache` | `vb map`, then `vb click @e3` |
 | `vb handle create`, `eval`, `list`, `dispose`, `clear` | one `vb eval`, such as `vb eval "document.querySelectorAll('p').length"` |
 | `vb research` | `vb read URL`, or `vb explore URL -o DIR` with a folder for each page |
+| `vb skill ...`, `VIBATCHIUM_SKILLS=1` | the place where your agent keeps its own instructions |
 | `vb vision-click "the blue button"` | `vb screenshot -o page.png`, find it in the picture, `vb mouse click X Y` |
 | `vb vision-type "the search box" TEXT` | the same, then `vb type :focus TEXT` |
 
@@ -28,6 +29,8 @@ The old commands answer with one line that says what to use instead, and do noth
 - **vb no longer asks a language model, and no longer needs a key for one.** The extra `llm` is gone, so `vibatchium[llm]`
   gives a warning of pip and installs the rest. vb doesn't read `ANTHROPIC_API_KEY` or `VIBATCHIUM_VISION_MAX_*_USD` any more.
 - After `vb start --scale 2`, the picture has twice as many pixels as the page: divide X and Y by 2.
+- **Your skill notes are still there**, as Markdown files in `~/.config/vibatchium/skills`. `go` and `explore` no longer
+  name them. What `vb setup` installs for your agent is something else, and stays. A `--caps` with `skills` in it still works.
 - The groups of tools `agent` and `vision` are still there, `agent` with `expect` and `dismiss_banners`, `vision` with
   `screenshot`, `screenshot_annotate` and `pdf`.
 - The profiles that `research` made are still there: `vb session delete research-1`, and so on.

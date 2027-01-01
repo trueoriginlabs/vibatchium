@@ -2510,9 +2510,6 @@ def register_all(daemon) -> None:
             for key in ("blocked", "hint", "still_rendering", "title_error"):
                 if key in go_res:
                     body[key] = go_res[key]
-            # Skills surfaced during the inner `go` (opt-in via VIBATCHIUM_SKILLS).
-            if go_res.get("skills"):
-                body["skills"] = go_res["skills"]
             # Decide whether the text path "couldn't" deliver — fall back to a
             # screenshot only when there's no usable text to read, OR the page is
             # a challenge/login wall (where the pixels are the whole point and the
@@ -2950,15 +2947,6 @@ def register_all(daemon) -> None:
                     out["advice"] += (
                         f" Or an AUTOMATIC retry with a headed browser, no human: `vb session close {name} "
                         f"&& vb --session {name} start --headed` (renders off-screen: evasion, not viewing).")
-        # Skills: surface per-host field-notes (opt-in via VIBATCHIUM_SKILLS).
-        # Best-effort — a skills-store hiccup must never break navigation.
-        try:
-            from ..skills.handlers import surface_for_url
-            sk = surface_for_url(out["url"])
-            if sk:
-                out["skills"] = sk
-        except Exception:  # noqa: BLE001
-            log.debug("skill surfacing failed", exc_info=True)
         return out
 
     async def _stop_its_script(s, limit: float) -> None:

@@ -533,9 +533,6 @@ class Daemon:
         # Built-in plugin-admin verbs (plugin_list/show/reload, list_verbs).
         from ..plugins.handlers import register_admin_verbs
         register_admin_verbs(self)
-        # Built-in Skills verbs (skill_list/show/write/rm/import).
-        from ..skills.handlers import register_skill_verbs
-        register_skill_verbs(self)
         # Discover + load plugins. Opt out with VIBATCHIUM_PLUGINS=0. Isolated
         # per plugin — a broken plugin is logged and skipped, never fatal.
         if os.environ.get("VIBATCHIUM_PLUGINS", "1").lower() not in ("0", "false", "no", "off"):

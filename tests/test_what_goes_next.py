@@ -25,7 +25,7 @@ GOES = re.compile(r"\b(vb research|vb act|vb observe|`observe`|`act`|nodriver|vi
 @pytest.fixture(scope="module")
 def vb():
     site = Site({"/": PAGE})
-    vb = Vb(site, VIBATCHIUM_SKILLS="1")
+    vb = Vb(site)
     yield vb
     vb.close()
     site.close()
@@ -44,9 +44,9 @@ def test_every_notice_says_when_what_instead_and_where_to_object():
 
 
 @pytest.mark.parametrize("cmd, args, result, what", [
-    ("skill_rm", {}, {}, "skills"), ("profile_use", {}, {}, "profile"),
+    ("profile_use", {}, {}, "profile"),
     ("start", {"backend": "nodriver"}, {}, "nodriver"), ("start", {"backend": "auto"}, {}, None), ("start", {}, {}, None),
-    ("go", {}, {"skills": {"host": "x.test"}}, "skills"), ("go", {}, {}, None), ("session_list", {}, {}, None),
+    ("go", {}, {}, None), ("session_list", {}, {}, None),
     ("checkpoint_save", {}, {}, None), ("eval", {}, {}, None), ("geo_set", {}, {}, None)])
 def test_what_goes(cmd, args, result, what):
     assert going(cmd, args, result) == what and (what is None or what in GOING)
@@ -61,9 +61,6 @@ def test_once_per_session_and_first_in_the_answer(vb):
     first = vb("profile_list")
     assert next(iter(first)) == "going_away" and first["going_away"] == GOING["profile"] and first["profiles"]
     assert "going_away" not in vb("profile_list")
-    # Another group has its own.
-    assert vb("skill_list")["going_away"] == GOING["skills"]
-    assert "going_away" not in vb("skill_list")
     # Another session hears it too.
     vb("start", _session="second", headless=True)
     try:
@@ -78,18 +75,6 @@ def test_without_an_open_session_once_a_day(vb):
     assert vb("profile_list", _session="idle")["going_away"] == GOING["profile"]
     assert "going_away" not in vb("profile_list", _session="idle")
     assert "going_away" not in vb("profile_list", _session="never-seen")
-
-
-def test_a_note_that_comes_with_a_page_says_it(vb):
-    vb("skill_write", host="127.0.0.1", title="t", body="hello")
-    try:
-        vb("start", _session="notes", headless=True)
-        out = vb("go", _session="notes", url=vb.site.url + "/")
-        assert out["skills"] and out["going_away"] == GOING["skills"]
-        assert "going_away" not in vb("go", _session="notes", url=vb.site.url + "/")
-    finally:
-        vb("skill_rm", host="127.0.0.1", file="t.md")
-        vb("session_close", name="notes")
 
 
 def test_the_command_line_says_it_on_stderr_and_keeps_its_output(vb):

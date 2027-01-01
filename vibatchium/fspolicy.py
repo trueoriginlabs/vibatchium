@@ -2,8 +2,8 @@
 
 Every verb that takes a path from the caller (``upload`` files, ``pdf`` /
 ``screenshot --path`` / ``download_save`` / ``record_stop`` / ``har_start`` /
-``storage_export`` / ... output paths, ``storage_restore`` / ``proxy_set`` /
-``skill_import`` input paths, ``start --profile <abs-dir>``) routes it through
+``storage_export`` / ... output paths, ``storage_restore`` / ``proxy_set``
+input paths, ``start --profile <abs-dir>``) routes it through
 :func:`check_read` or :func:`check_write` **in the daemon**, before touching the
 disk. Every navigation entry point routes its URL through
 :func:`check_nav_url`, so ``go file:///home/me/.ssh/id_ed25519`` is the same

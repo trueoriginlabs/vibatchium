@@ -142,7 +142,7 @@ LEFT_OUT = {
         "plugin_show", "profile_delete", "profile_list", "profile_new", "profile_use", "proxy_clear", "proxy_info", "proxy_set",
         "safety_scan", "safety_set", "safety_status", "session_close", "session_close_all", "session_delete", "session_lease",
         "session_lease_info", "session_list", "session_new", "session_release", "session_switch", "session_use", "set_log_verbs",
-        "shutdown", "skill_import", "skill_list", "skill_rm", "skill_show", "skill_write", "sleep", "start", "status", "stop",
+        "shutdown", "sleep", "start", "status", "stop",
         "verify_url"},
 }
 # Those that open a page: it counts from its first moment on.
