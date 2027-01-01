@@ -108,6 +108,7 @@ def build_app(*, require_auth: bool = True, token: str | None = None,
             f"(import error: {exc})"
         ) from exc
 
+    from .caps import same_as
     from .client import call as daemon_call, daemon_is_running, spawn_daemon
     from .mcp_server import TOOLS
 
@@ -142,7 +143,7 @@ def build_app(*, require_auth: bool = True, token: str | None = None,
             raise HTTPException(
                 status_code=403,
                 detail=f"verb {verb!r} not in allowed caps: "
-                       f"add the bucket via --caps to expose it"
+                       f"add the bucket via --caps to expose it" + same_as(verb, _allowed)
             )
 
     @app.get("/v1/health")

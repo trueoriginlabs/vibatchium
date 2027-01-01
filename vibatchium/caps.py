@@ -13,16 +13,15 @@ from __future__ import annotations
 from .gone import GONE_BUCKETS
 
 CAP_BUCKETS: dict[str, set[str]] = {
-    "core":     {"start", "attach", "stop", "status", "set_log_verbs",
-                 "explore"},
-    "session":  {"session_new", "session_list", "session_use", "session_switch",
+    "core":     {"start", "attach", "stop", "status", "explore"},
+    "session":  {"session_new", "session_list", "session_use",
                  "session_close", "login_check",
                  "session_lease", "session_release", "session_lease_info"},
     # These reach sessions and saved logins of others, so they are not in LEAN_CAPS.
     "cleanup":  {"session_close_all", "session_delete", "clean"},
     "nav":      {"go", "back", "forward", "reload", "url", "title",
                  "wait_url", "wait_load", "wait_fn",
-                 "wait_selector", "wait_ref",
+                 "wait_selector",
                  "verify_url"},
     "content":  {"text", "html", "extract", "extract_fields", "eval", "attr",
                  "value", "content", "count", "find"},
@@ -48,7 +47,9 @@ CAP_BUCKETS: dict[str, set[str]] = {
     "overrides": {"geolocation", "media", "viewport"},
     "vision":   {"screenshot", "screenshot_annotate", "pdf"},
     "devtools": {"record_start", "record_stop",
-                 "console_start", "console_stop", "console_dump"},
+                 "console_start", "console_stop", "console_dump",
+                 # Two that others do as well (see `same_as`), and a switch for the daemon's log.
+                 "session_switch", "wait_ref", "set_log_verbs"},
     "agent":    {"dismiss_banners", "expect"},
     "stealth":  {"fingerprint"},
     # 0.9.0: `fetch` is a curl_cffi authenticated HTTP lane that reuses the
@@ -87,7 +88,7 @@ CAP_BUCKETS: dict[str, set[str]] = {
 
 # The `min` profile — for MCP clients that load EVERY tool schema up front on
 # every turn (no tool search / deferred loading). There, each tool is context
-# the model pays for whether it calls it or not, so `lean`'s ~86 tools are a tax.
+# the model pays for whether it calls it or not, so `lean`'s ~70 tools are a tax.
 # This is the smallest set that still finishes the common job: read a walled
 # page, drive a short form/search flow, confirm it landed, clean up. Each verb
 # has to earn its slot:
@@ -125,7 +126,7 @@ CAP_BUCKETS["min"] = set(MIN_VERBS)
 ALWAYS_EXPOSED: set[str] = {"status"}
 
 # 0.8.0 (Vibium lesson): named cap PROFILES. `vb mcp` defaults to the `lean`
-# profile — the ~80-verb 80%-case agent surface (browse, extract, interact,
+# profile — the ~70-verb 80%-case agent surface (browse, extract, interact,
 # screenshot, switch tabs, run parallel sessions, the agent loop) — instead of
 # dumping all ~150 tools into the model's context and taxing tool-selection.
 # `--caps=full` (or `all`) restores everything. This is the SAME set `vb setup`
@@ -191,3 +192,9 @@ def verb_in_caps(verb: str, caps: set[str] | None) -> bool:
     for bucket in caps:
         allowed |= CAP_BUCKETS.get(bucket, set())
     return verb in allowed
+
+
+def same_as(verb: str, allowed: set[str]) -> str:
+    """For the refusal of a verb that isn't among these: the one that does the same, if that is."""
+    other = {"session_switch": "session_use", "wait_ref": "wait_selector"}.get(verb)
+    return f". Use `{other}`: it does the same" if other in allowed else ""

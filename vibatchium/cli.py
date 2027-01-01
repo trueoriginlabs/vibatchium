@@ -4130,7 +4130,7 @@ def fingerprint(ctx, target, url, extract, settle_ms):
 @cli.command()
 @click.option("--caps", default=None,
               help="Comma-separated capability list to expose. Default: the "
-                   "`lean` profile (~80-verb 80%-case surface) — pass `--caps=full` "
+                   "`lean` profile (~70-verb 80%-case surface) — pass `--caps=full` "
                    "(or `all`) to expose every tool, or `--caps=min` for the "
                    "12-tool surface (clients that load every schema up front, "
                    "no tool search). Buckets: core,session,nav,"

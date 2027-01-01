@@ -120,3 +120,21 @@ def test_every_tool_classified():
         f"tools missing from _CAP_BUCKETS: {sorted(unclassified)}. "
         f"Add them to a bucket or to _ALWAYS_EXPOSED."
     )
+
+
+async def test_a_default_tool_less_names_the_one_that_does_the_same(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from vibatchium import caps, mcp_server
+    from vibatchium.rest import build_app
+    web = TestClient(build_app(require_auth=False, caps=caps.LEAN_CAPS))
+    monkeypatch.setattr(mcp_server, "_ACTIVE_CAPS", caps.resolve_caps("lean"))
+    for verb, other in (("session_switch", "session_use"), ("wait_ref", "wait_selector"), ("set_log_verbs", None)):
+        assert not caps.verb_in_caps(verb, mcp_server._ACTIVE_CAPS) and caps.verb_in_caps(verb, {"devtools"})
+        over_mcp = (await mcp_server.call_tool(verb, {})).content[0].text
+        over_rest = web.post(f"/v1/{verb}", json={}).json()["detail"]
+        for said in (over_mcp, over_rest):
+            assert said.endswith(f"Use `{other}`: it does the same") if other else "does the same" not in said
+    # Not if that one isn't there either.
+    monkeypatch.setattr(mcp_server, "_ACTIVE_CAPS", {"input"})
+    assert "does the same" not in (await mcp_server.call_tool("wait_ref", {})).content[0].text

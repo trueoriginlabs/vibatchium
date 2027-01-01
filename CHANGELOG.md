@@ -41,6 +41,14 @@ The old commands answer with one line that says what to use instead, and do noth
   `screenshot`, `screenshot_annotate` and `pdf`.
 - The profiles that `research` made are still there: `vb session delete research-1`, and so on.
 
+### changed: 72 tools by default instead of 86
+
+- `session_switch`, `wait_ref` and `set_log_verbs` aren't in the default tools any more, and not in the groups `session`,
+  `nav` and `core`. `session_use` and `wait_selector` do the same as the first two, and the refusal says so. To have
+  them, add the group `devtools`. On the command line nothing changes.
+- With the removed commands, the list that a client without tool search loads on each turn went from 52.7 to 45.6 KB, and
+  with `--caps full` from 145 tools and 88.2 KB to 123 and 77.2 KB.
+
 ### fix: `extract` keeps a part of the page that is in a button
 
 - Pages put cards and the questions of an FAQ into buttons, and `extract` left all of them out. Now a button's text stays

@@ -1,7 +1,7 @@
 """Vibatchium MCP server — exposes the daemon's verbs as MCP tools over stdio.
 
 Wire-up: `claude mcp add vibatchium python -m vibatchium.mcp_server` (prefer
-`vb setup`). 0.8.0: this entrypoint defaults to the `lean` tool profile (~80
+`vb setup`). 0.8.0: this entrypoint defaults to the `lean` tool profile (~70
 verbs) like `vb mcp`; set caps explicitly (`--caps full`) for the full surface.
 
 The MCP server talks to the SAME daemon that the CLI uses. A browser session
@@ -972,6 +972,7 @@ from .caps import (  # noqa: E402
     CAP_BUCKETS as _CAP_BUCKETS,
     look_only as _look_only,
     resolve_caps as _resolve_caps,
+    same_as as _same_as,
 )
 
 
@@ -1333,7 +1334,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.Content]
             if name not in allowed:
                 return _err(
                     f"tool {name!r} is not in the enabled capabilities "
-                    f"({sorted(_ACTIVE_CAPS)})"
+                    f"({sorted(_ACTIVE_CAPS)})" + _same_as(name, allowed)
                 )
     if entry is None and not is_plugin_verb:
         return _err(f"unknown tool: {name}")

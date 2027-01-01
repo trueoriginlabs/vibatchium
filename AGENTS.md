@@ -935,16 +935,18 @@ VIBATCHIUM_FILE_ROOTS=<a>:<b>   # daemon env: every caller path must resolve ins
 
 **MCP output limits.** `text`, `html`, `map`, `map_compact` and `explore` return at most 40,000 characters over MCP, with `truncated: true` and `total_chars`; pass `max_chars` for more. The CLI is uncapped.
 
-**MCP tool surface (0.8.0).** `vb mcp` exposes the **lean** profile (86 verbs — the 80%-case: browse, extract, interact, screenshot, tabs, multi-session, the agent loop incl. `explore`/`expect`) by default, not all 145. Pass `vb mcp --caps=full` (or `all`) for everything, or a custom bucket CSV. The long tail (network, devtools incl. `console_*`, safety, liveview, storage, **and plugin verbs**) is one re-registration away — note the lean default also hides dotted plugin verbs, so pass `--caps=full` or `--caps=lean,plugins` if an agent needs them over MCP.
+**MCP tool surface (0.8.0).** `vb mcp` exposes the **lean** profile (72 verbs — the 80%-case: browse, extract, interact, screenshot, tabs, multi-session, the agent loop incl. `explore`/`expect`) by default, not all 123. Pass `vb mcp --caps=full` (or `all`) for everything, or a custom bucket CSV. The long tail (network, devtools incl. `console_*`, safety, liveview, storage, **and plugin verbs**) is one re-registration away — note the lean default also hides dotted plugin verbs, so pass `--caps=full` or `--caps=lean,plugins` if an agent needs them over MCP.
 
 **Not in the default tools:** `clean`, `session_close_all` and `session_delete`,
 because they reach other agents' sessions and saved logins. If a user wants
-an agent to have them, add the bucket: `--caps lean,cleanup`.
+an agent to have them, add the bucket: `--caps lean,cleanup`. Nor are `session_switch`, `wait_ref` and
+`set_log_verbs` since 0.28.0: `session_use` and `wait_selector` do the same as the first two, and the third is a
+switch for the daemon's log. All three are in the bucket `devtools`.
 
 **`--caps min` — for clients without tool search.** Claude Code defers MCP tools
 behind tool search, so `lean` costs it little. A client that loads every schema
-on every turn pays for all 86 — about 52 KB, ~13.1k tokens of `tools/list`
-(`full`: 145 tools, ~88 KB, ~22k). `vb mcp --caps min` (or `vb setup --caps
+on every turn pays for all 72 — about 46 KB, ~11.4k tokens of `tools/list`
+(`full`: 123 tools, ~77 KB, ~19.3k). `vb mcp --caps min` (or `vb setup --caps
 min`) exposes 12 tools in ~14 KB, ~3.4k tokens: `explore`, `go`, `extract`,
 `screenshot`, `text`, `map_compact`, `click`, `fill`, `press`, `expect`,
 `session_close` and the always-on `status`. That covers reading a walled page and a short
