@@ -19,7 +19,8 @@ from vibatchium.gone import GONE
 
 SIGN_IN = ("secret_init", "secret_set", "secret_list", "secret_delete", "secret_totp",
            "wait_email_code")
-REMOVED_IN = {"0.23.0": {*SIGN_IN, *(c for c in GONE if c.startswith("goal_"))}}
+REMOVED_IN = {"0.23.0": {*SIGN_IN, *(c for c in GONE if c.startswith("goal_"))},
+              "0.28.0": {"research"}}
 KEY = base64.b64encode(b"\x07" * 32).decode()
 
 
@@ -47,9 +48,10 @@ def test_every_text_says_when_and_is_one_line():
     assert all(("vb login" in GONE[cmd]) is (cmd in SIGN_IN) for cmd in REMOVED_IN["0.23.0"])
 
 
-def test_every_command_that_a_text_names_exists():
+def test_every_command_that_a_text_names_instead_exists():
     for text in {*GONE.values(), gone.USE_SECRET}:
-        for line in re.findall(r"`vb ([^`]+)`", text):
+        instead = re.split(r"removed in [\d.]+\. ", text)[1]
+        for line in re.findall(r"`vb ([^`]+)`", instead):
             group = cli
             for word in line.split():
                 if (found := getattr(group, "commands", {}).get(word)) is None:
@@ -97,11 +99,12 @@ async def test_mcp_and_rest_say_so_under_any_caps(monkeypatch):
     ["secret", "set", "x.test", "password", "--stdin"], ["wait-email-code", "x.test", "--timeout", "5"],
     ["goal", "new", "buy it", "--budget", "steps=3"], ["goal"],
     ["fill", "#p", "--use-secret", "x.test:password"],
-    ["fill", "#p", "--use-secret", "x.test:password", "--allow-cross-origin"]])
+    ["fill", "#p", "--use-secret", "x.test:password", "--allow-cross-origin"],
+    ["research", "--target", "https://x.test", "--intent", "hunter2"], ["research", "--help"]])
 def test_the_cli_says_so_without_calling_the_daemon(monkeypatch, args):
     monkeypatch.setattr("vibatchium.cli.call", lambda *a, **k: pytest.fail("called the daemon"))
     r = CliRunner().invoke(cli, args)
-    assert r.exit_code == 2 and "removed in 0.23.0" in r.output and "hunter2" not in r.output
+    assert r.exit_code == 2 and re.search(r"removed in 0\.2[38]\.0", r.output) and "hunter2" not in r.output
     assert r.output.count("\n") == 1
 
 

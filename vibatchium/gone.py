@@ -16,6 +16,9 @@ GONE: dict[str, str] = {
     **dict.fromkeys((f"goal_{verb}" for verb in (
         "new", "list", "show", "events", "next", "step", "ask", "answer", "done", "fail",
         "pause", "resume", "cancel", "spawn", "tree", "artifacts")), _GOALS),
+    "research": "`vb research` was removed in 0.28.0. Use `vb read URL`, or `vb explore URL -o DIR` with a folder for "
+                "each page. `research` marked text that reads like instructions to an agent; if you want that too, run "
+                "`vb safety set wrap` first. Its profiles are still there: `vb session delete research-1`, and so on.",
 }
 USE_SECRET = "Nothing was filled. " + _SIGN_IN
 
@@ -24,6 +27,7 @@ USE_SECRET = "Nothing was filled. " + _SIGN_IN
 CLI_NAMES: dict[str, str] = {
     "goal": "goal_new",
     "wait-email-code": "wait_email_code",
+    "research": "research",
 }
 
 
@@ -78,9 +82,6 @@ GOING: dict[str, str] = {
         "The `profile` commands are", "`vb session list`, `new`, `use` and `delete` do the same."),
     "nodriver": _notice(
         "The nodriver backend is", "Start without `--backend`: in vb's own measurements both backends scored the same."),
-    "research": _notice(
-        "`vb research` is", "Run `vb read URL` or `vb explore URL` for each page. One difference: `research` marks "
-        "suspicious text in what it saves, these two only report it."),
 }
 _GOING_COMMANDS = {
     "act": "act", "observe": "observe",

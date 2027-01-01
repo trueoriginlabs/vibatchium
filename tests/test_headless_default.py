@@ -1,7 +1,6 @@
 """0.6.4: headless-by-default for the daemon + CLI.
 
-A background daemon owns no display, so programmatic callers (plugins, research
-fan-out) default headless; only an interactive human TTY
+A background daemon owns no display, so programmatic callers (plugins) default headless; only an interactive human TTY
 running `vb start` gets a visible window. Env knobs and explicit flags override.
 """
 from __future__ import annotations
@@ -12,7 +11,7 @@ from vibatchium import cli
 from vibatchium.daemon.handlers import resolve_headless
 
 
-# ─── daemon-side resolver (governs plugins / research / direct start) ───────
+# ─── daemon-side resolver (governs plugins / direct start) ───────
 
 def test_daemon_default_is_headless(monkeypatch):
     monkeypatch.delenv("VIBATCHIUM_DEFAULT_HEADLESS", raising=False)

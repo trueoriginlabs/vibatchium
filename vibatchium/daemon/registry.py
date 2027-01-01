@@ -1103,7 +1103,7 @@ class SessionRegistry:
 
     def _check_memory(self, name: str) -> None:
         """0.12.0: the memory admission floor. Opt-in; default 0 = no-op. Raised as SessionLimitError so
-        callers that degrade on a full cap (e.g. `vb research`) treat it the same way."""
+        callers that handle a full cap treat it the same way."""
         blocked = _ram_floor_blocked()
         if blocked is not None:
             log.warning("session refused name=%s reason=ram-floor "

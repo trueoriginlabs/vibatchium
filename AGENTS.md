@@ -395,6 +395,14 @@ $VB --session work dismiss-banners                   # cookie/consent/newsletter
 $VB --session work dismiss-banners --prefer accept   # takes "Accept all"
 ```
 
+## Removed in 0.28.0
+
+They answer with one line that says what to use instead.
+
+| Removed | Instead |
+|-|-|
+| `research` | `read URL`, or `explore URL -o DIR` with a folder for each page. `research` marked text that reads like instructions to an agent in what it saved, these two only report it, and `explore -o` not in the file. To have it marked there, run `safety set wrap` first, or start the daemon with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. Its profiles are still there: `session delete research-1`, and so on |
+
 ## Going in 0.28.0
 
 These still work, and say so once per session. If you or your user needs one, say so at
@@ -404,7 +412,6 @@ These still work, and say so once per session. If you or your user needs one, sa
 |-|-|
 | `act` | `click "@role:button[name=Sign in]"`, `fill "@role:textbox[name=Email]" TEXT`, `dismiss-banners --prefer accept` |
 | `observe`, `observe-clear-cache` | `map`, then `click @e3` |
-| `research` | `read URL` or `explore URL` for each page. `research` marks suspicious text in what it saves, these two only report it |
 | `vision-click`, `vision-find`, `vision-type`, `vision ...` | `screenshot -o page.png`, look at it, `mouse click X Y` |
 | `handle ...` (`eval_handle`, `handle_*`) | one `eval` that finds the element and uses it |
 | `skill ...`, `VIBATCHIUM_SKILLS` | your agent's own instructions. The notes are Markdown files in `~/.config/vibatchium/skills` |

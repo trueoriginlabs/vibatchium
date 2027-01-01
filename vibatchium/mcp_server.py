@@ -1301,7 +1301,7 @@ def _plugin_tools() -> list[types.Tool]:
 
 _OPEN_WORLD = frozenset({
     "explore", "extract", "extract_fields", "detect_forms", "candidates",
-    "map", "map_compact", "text", "html", "fetch", "read", "research",
+    "map", "map_compact", "text", "html", "fetch", "read",
     "console_dump", "network_dump", "har_stop", "links", "attr",
     "screenshot", "tiles", "expect", "find", "observe", "eval",
 })

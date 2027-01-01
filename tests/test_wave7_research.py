@@ -1,16 +1,11 @@
-"""Wave 7.6 — verify_url, set_log_verbs, research command.
+"""Wave 7.6 — verify_url, set_log_verbs.
 
-These verify the three primitives that came out of dogfooding the
+These verify the two primitives that came out of dogfooding the
 parallel fan-out: a URL pre-check (so bad guesses don't burn 30s
-navigation timeouts), a runtime toggle for the per-verb audit log
-(so you don't need to restart the daemon for full telemetry), and
-the `research` CLI that orchestrates a parallel fan-out.
+navigation timeouts) and a runtime toggle for the per-verb audit log
+(so you don't need to restart the daemon for full telemetry).
 """
 from __future__ import annotations
-
-import json
-import subprocess
-import sys
 
 import pytest
 
@@ -115,83 +110,3 @@ def test_set_log_verbs_actually_logs_when_on(local_server):
     after = LOG_PATH.stat().st_size if LOG_PATH.exists() else 0
     # At minimum the log_verbs toggle itself produced two INFO lines:
     assert after >= baseline
-
-
-# ─── research CLI smoke test ────────────────────────────────────────────
-
-
-def test_research_cli_help_lists_options():
-    """The new command is wired into the cli group and prints help."""
-    out = subprocess.run(
-        [sys.executable, "-m", "vibatchium.cli", "research", "--help"],
-        capture_output=True, text=True, timeout=10,
-    )
-    assert out.returncode == 0, out.stderr
-    assert "--target" in out.stdout
-    assert "--intent" in out.stdout
-    assert "--threads" in out.stdout
-    assert "--safety" in out.stdout
-
-
-def test_research_cli_two_threads_against_local_server(local_server, tmp_path):
-    """End-to-end: fan out 2 threads against the local server. Each thread
-    should write a per-thread markdown + screenshot; an index.md should
-    list both. Verifies the orchestration + the artifact contract."""
-    out_dir = tmp_path / "research-out"
-    result = subprocess.run(
-        [sys.executable, "-m", "vibatchium.cli", "--json",
-         "research",
-         "--target", local_server + "/simple.html",
-         "--intent", "find the main heading",
-         "--intent", "list the page links",
-         "--output-dir", str(out_dir),
-         "--no-verify-urls"],  # local_server isn't always reachable by name
-        capture_output=True, text=True, timeout=120,
-    )
-    if result.returncode != 0:
-        pytest.fail(f"research failed: stdout={result.stdout!r} stderr={result.stderr!r}")
-    # _emit with --json writes a single multi-line JSON object to stdout.
-    # All progress output goes to stderr (err=True), so stdout IS the JSON.
-    payload = json.loads(result.stdout.strip())
-    assert payload["threads"] == 2
-    assert payload["target"].endswith("/simple.html")
-    # Two thread summaries
-    assert len(payload["threads_summary"]) == 2
-    for t in payload["threads_summary"]:
-        assert t["name"] in ("research-1", "research-2")
-        assert t["ok"] is True
-    # Artifacts on disk
-    assert (out_dir / "index.md").exists()
-    assert (out_dir / "research-1.md").exists()
-    assert (out_dir / "research-2.md").exists()
-    assert (out_dir / "research-1-landing.png").exists()
-    assert (out_dir / "research-2-landing.png").exists()
-    # Index should reference both
-    index_text = (out_dir / "index.md").read_text()
-    assert "research-1" in index_text
-    assert "research-2" in index_text
-    assert "find the main heading" in index_text
-
-
-def test_research_cli_aborts_on_bad_target_url(tmp_path):
-    """With --verify-urls (default), a nonexistent target should abort
-    BEFORE spawning any sessions — saving 5 × 30s timeouts."""
-    out_dir = tmp_path / "research-bad"
-    import time
-    t0 = time.time()
-    result = subprocess.run(
-        [sys.executable, "-m", "vibatchium.cli",
-         "research",
-         "--target", "https://does-not-exist-zzz123456.invalid/",
-         "--intent", "fail fast",
-         "--output-dir", str(out_dir)],
-        capture_output=True, text=True, timeout=15,
-    )
-    elapsed = time.time() - t0
-    # Should fail quickly (pre-check, not navigation timeout)
-    assert result.returncode != 0
-    assert elapsed < 10, (
-        f"expected fast pre-check failure, took {elapsed:.1f}s "
-        f"(probably hit the 30s navigation timeout instead)"
-    )
-    assert "verify_url" in result.stderr or "verify_url" in result.stdout

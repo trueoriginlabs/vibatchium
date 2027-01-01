@@ -73,7 +73,7 @@ def resolve_headless(args: dict) -> bool:
     ``VIBATCHIUM_DEFAULT_HEADLESS`` forces headless; then
     ``VIBATCHIUM_DEFAULT_HEADED`` forces headed; otherwise **headless** — a
     background daemon has no display to own, so popping visible windows for
-    programmatic callers (plugins, research fan-out) is the wrong default.
+    programmatic callers (plugins) is the wrong default.
     Interactive `vb start` from a human TTY asks for headed explicitly (see
     cli.py), so humans still get a window.
     """

@@ -6,6 +6,19 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+### removed: commands that 0.27.0 announced
+
+The old commands answer with one line that says what to use instead, and do nothing.
+
+| Removed | Instead |
+|-|-|
+| `vb research` | `vb read URL`, or `vb explore URL -o DIR` with a folder for each page |
+
+- **`research` marked text that reads like instructions to an agent** in the files that it saved. `read` and `explore`
+  only report it, and `explore -o` not in the file. To have it marked, run `vb safety set wrap` first, or start the daemon
+  with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. With `--session NAME`, `explore` closes the session, and the setting goes with it.
+- The profiles that `research` made are still there: `vb session delete research-1`, and so on.
+
 ### fix: which running copy of vb a command uses
 
 - **Without `XDG_RUNTIME_DIR`**, as in most cron jobs, vb used a daemon of its own under `~/.cache/vibatchium`, beside the
