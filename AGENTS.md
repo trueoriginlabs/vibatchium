@@ -402,6 +402,7 @@ They answer with one line that says what to use instead.
 | Removed | Instead |
 |-|-|
 | `act` | `click "@role:button[name=Sign up]"`, `fill "@role:textbox[name=Email]" TEXT`, `select "@label:State" --label Texas`, `dismiss-banners --prefer accept` |
+| `handle ...` (`eval_handle`, `handle_*`) | one `eval` that finds the element and uses it, such as `eval "document.querySelectorAll('p').length"` |
 | `observe`, `observe-clear-cache` | `map`, then `click @e3` |
 | `research` | `read URL`, or `explore URL -o DIR` with a folder for each page. `research` marked text that reads like instructions to an agent in what it saved, these two only report it, and `explore -o` not in the file. To have it marked there, run `safety set wrap` first, or start the daemon with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. Its profiles are still there: `session delete research-1`, and so on |
 | `vision-click`, `vision-find`, `vision-type`, `vision ...` | `screenshot -o page.png`, look at it, `mouse click X Y`, then `type :focus TEXT`. After `start --scale 2`, divide X and Y by 2 |
@@ -413,7 +414,6 @@ These still work, and say so once per session. If you or your user needs one, sa
 
 | Going | Instead |
 |-|-|
-| `handle ...` (`eval_handle`, `handle_*`) | one `eval` that finds the element and uses it |
 | `skill ...`, `VIBATCHIUM_SKILLS` | your agent's own instructions. The notes are Markdown files in `~/.config/vibatchium/skills` |
 | `profile list / new / use / delete` | `session list / new / use / delete`. With `--json`, `session list` has objects with a `name` where `profile list` has names |
 | `start --backend nodriver` | `start` |

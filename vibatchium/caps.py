@@ -49,9 +49,7 @@ CAP_BUCKETS: dict[str, set[str]] = {
     "overrides": {"geolocation", "media", "viewport"},
     "vision":   {"screenshot", "screenshot_annotate", "pdf"},
     "devtools": {"record_start", "record_stop",
-                 "console_start", "console_stop", "console_dump",
-                 "eval_handle", "handle_eval", "handle_list",
-                 "handle_dispose", "handle_dispose_all"},
+                 "console_start", "console_stop", "console_dump"},
     "agent":    {"dismiss_banners", "expect"},
     "stealth":  {"fingerprint"},
     # 0.9.0: `fetch` is a curl_cffi authenticated HTTP lane that reuses the

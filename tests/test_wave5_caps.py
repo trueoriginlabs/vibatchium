@@ -95,7 +95,7 @@ def test_caps_compact_set_for_basic_agent():
         assert need in names, f"{need!r} missing from compact agent caps"
     # Heavy/specialized stuff is OUT
     for omit in ("screenshot_annotate", "har_start", "record_start",
-                 "eval_handle", "geolocation"):
+                 "console_start", "geolocation"):
         assert omit not in names, f"{omit!r} should be off the compact list"
 
 

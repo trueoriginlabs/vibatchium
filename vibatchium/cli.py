@@ -2207,51 +2207,6 @@ def eval_cmd(ctx, expr, stdin, timeout_ms):
           ctx.obj["json"], "value")
 
 
-@cli.group()
-def handle():
-    """JSHandle table — hold DOM references across calls (eval_handle / dispose / list)."""
-
-
-@handle.command("create")
-@click.argument("expr")
-@click.pass_context
-def handle_create(ctx, expr):
-    """Eval JS and store the result as a handle (`h_N`)."""
-    _emit(call("eval_handle", {"expr": expr}), ctx.obj["json"])
-
-
-@handle.command("eval")
-@click.argument("handle_id")
-@click.argument("expr")
-@click.pass_context
-def handle_eval(ctx, handle_id, expr):
-    """Run JS with a stored handle as `arg`."""
-    _emit(call("handle_eval", {"handle": handle_id, "expr": expr}),
-          ctx.obj["json"], "value")
-
-
-@handle.command("list")
-@click.pass_context
-def handle_list(ctx):
-    """List active handles."""
-    _emit(call("handle_list"), ctx.obj["json"])
-
-
-@handle.command("dispose")
-@click.argument("handle_id")
-@click.pass_context
-def handle_dispose(ctx, handle_id):
-    """Release a single handle."""
-    _emit(call("handle_dispose", {"handle": handle_id}), ctx.obj["json"])
-
-
-@handle.command("clear")
-@click.pass_context
-def handle_clear(ctx):
-    """Dispose ALL active handles."""
-    _emit(call("handle_dispose_all"), ctx.obj["json"])
-
-
 @cli.command()
 @click.argument("selector")
 @click.argument("name")

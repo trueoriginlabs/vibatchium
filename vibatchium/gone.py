@@ -32,6 +32,9 @@ GONE: dict[str, str] = {
                            "is gone too: nothing reads the file any more.",
     **dict.fromkeys(("vision_click", "vision_find", "vision_type", "vision_stats", "vision_clear_cache",
                      "vision_budget"), _VISION),
+    **dict.fromkeys(("eval_handle", "handle_eval", "handle_list", "handle_dispose", "handle_dispose_all"),
+                    "JavaScript handles were removed in 0.28.0. Do it in one `vb eval`: an expression can find an element "
+                    "and use it, as in `vb eval \"document.querySelectorAll('p').length\"`."),
 }
 USE_SECRET = "Nothing was filled. " + _SIGN_IN
 
@@ -48,6 +51,7 @@ CLI_NAMES: dict[str, str] = {
     "vision-find": "vision_find",
     "vision-type": "vision_type",
     "vision": "vision_stats",
+    "handle": "eval_handle",
 }
 
 
@@ -85,8 +89,6 @@ def _notice(what: str, instead: str) -> str:
 
 
 GOING: dict[str, str] = {
-    "handles": _notice(
-        "JavaScript handles are", "Do it in one `vb eval`: an expression can find an element and use it."),
     "skills": _notice(
         "Skill notes per site are", "Keep them where your agent keeps its own instructions. The notes are Markdown "
         "files in ~/.config/vibatchium/skills."),
@@ -96,7 +98,6 @@ GOING: dict[str, str] = {
         "The nodriver backend is", "Start without `--backend`: in vb's own measurements both backends scored the same."),
 }
 _GOING_COMMANDS = {
-    **dict.fromkeys(("eval_handle", "handle_eval", "handle_list", "handle_dispose", "handle_dispose_all"), "handles"),
     **dict.fromkeys(("skill_list", "skill_show", "skill_write", "skill_rm", "skill_import"), "skills"),
     **dict.fromkeys(("profile_list", "profile_new", "profile_use", "profile_delete"), "profile"),
 }

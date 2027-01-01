@@ -104,8 +104,6 @@ CONTENT_FIELDS: dict[str, tuple[str, ...]] = {
     "network_dump": ("events",),
     "pages": ("pages",),
     "frames": ("frames",),
-    "handle_eval": ("value",),
-    "eval_handle": ("preview",),
     # 0.26.0: the last ones with words of a page in them.
     "go": ("title",),
     "back": ("title",),
@@ -127,7 +125,7 @@ _MAX_SCAN_DEPTH = 6
 # as it is (a wrapper's quotes break the JSON); an HTML or text body is page
 # text and is rewritten.
 _JSON_FIELDS = frozenset({("fetch", "body"), ("wait_response", "text"), ("network_dump", "events"),
-                          ("eval", "value"), ("handle_eval", "value")})
+                          ("eval", "value")})
 # Any command's answer can have these, and what is in them comes from the page. Each with its keys
 # that hold a URL.
 EVENT_FIELDS: dict[str, frozenset[str]] = {"page_events": frozenset({"new_tab"}), "refused_fields": frozenset()}

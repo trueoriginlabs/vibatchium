@@ -21,7 +21,8 @@ SIGN_IN = ("secret_init", "secret_set", "secret_list", "secret_delete", "secret_
            "wait_email_code")
 REMOVED_IN = {"0.23.0": {*SIGN_IN, *(c for c in GONE if c.startswith("goal_"))},
               "0.28.0": {"research", "act", "observe", "observe_clear_cache", "vision_click", "vision_find",
-                        "vision_type", "vision_stats", "vision_clear_cache", "vision_budget"}}
+                        "vision_type", "vision_stats", "vision_clear_cache", "vision_budget",
+                        "eval_handle", "handle_eval", "handle_list", "handle_dispose", "handle_dispose_all"}}
 KEY = base64.b64encode(b"\x07" * 32).decode()
 
 
@@ -103,7 +104,8 @@ async def test_mcp_and_rest_say_so_under_any_caps(monkeypatch):
     ["fill", "#p", "--use-secret", "x.test:password", "--allow-cross-origin"],
     ["research", "--target", "https://x.test", "--intent", "hunter2"], ["research", "--help"],
     ["act", "fill Password with hunter2"], ["--session", "s", "observe", "hunter2", "--llm"], ["observe-clear-cache"],
-    ["vision-type", "the box", "hunter2"], ["vision", "budget", "--reset", "all"], ["vision"]])
+    ["vision-type", "the box", "hunter2"], ["vision", "budget", "--reset", "all"], ["vision"],
+    ["handle", "create", "hunter2"], ["handle", "clear"]])
 def test_the_cli_says_so_without_calling_the_daemon(monkeypatch, args):
     monkeypatch.setattr("vibatchium.cli.call", lambda *a, **k: pytest.fail("called the daemon"))
     r = CliRunner().invoke(cli, args)

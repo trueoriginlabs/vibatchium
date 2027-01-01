@@ -1,4 +1,4 @@
-"""Tests for Wave 4: HAR export, eval_handle."""
+"""Tests for Wave 4: HAR export."""
 import json
 
 from vibatchium.client import call
@@ -39,43 +39,3 @@ def test_har_url_filter(local_server, tmp_path):
     # should only contain api-test entries, NOT simple.html
     urls = [e["request"]["url"] for e in doc["log"]["entries"]]
     assert all("api-test" in u for u in urls), f"non-filtered URL leaked: {urls}"
-
-
-def test_eval_handle_lifecycle(local_server):
-    """Create handle, eval against it, dispose."""
-    call("go", {"url": f"{local_server}/simple.html"})
-    # clear any prior handles from earlier tests
-    call("handle_dispose_all")
-    res = call("eval_handle", {"expr": "document.querySelectorAll('p')"})
-    assert res["handle"].startswith("h_")
-    hid = res["handle"]
-    # count via the handle
-    n = call("handle_eval", {"handle": hid, "expr": "(nl) => nl.length"})["value"]
-    assert n == 1  # only one <p> in simple.html (the #lead)
-    # list shows it
-    lst = call("handle_list")
-    assert hid in lst["handles"]
-    # dispose
-    call("handle_dispose", {"handle": hid})
-    lst = call("handle_list")
-    assert hid not in lst["handles"]
-
-
-def test_handle_invalidates_on_navigation(local_server):
-    """Handles are auto-disposed when the page navigates."""
-    call("go", {"url": f"{local_server}/simple.html"})
-    res = call("eval_handle", {"expr": "document.body"})
-    hid = res["handle"]
-    # navigate
-    call("go", {"url": f"{local_server}/second.html"})
-    # handle should be gone (best-effort: list reports empty)
-    lst = call("handle_list")
-    assert hid not in lst["handles"], "handle survived navigation — should be invalidated"
-
-
-def test_handle_eval_unknown_id_errors(local_server):
-    """Using an unknown handle id gives a clear error."""
-    import pytest
-    from vibatchium.client import DaemonError
-    with pytest.raises(DaemonError, match="unknown handle"):
-        call("handle_eval", {"handle": "h_nonexistent", "expr": "(x) => x"})

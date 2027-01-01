@@ -184,7 +184,7 @@ READ_ONLY_VERBS = frozenset({
     "wait_selector", "wait_ref", "wait_url", "wait_load", "wait_fn",
     "wait_response",
     # session-state reads
-    "console_dump", "network_dump", "route_list", "handle_list",
+    "console_dump", "network_dump", "route_list",
     "download_list", "cookies", "storage_export", "humanize_status",
     "humanize_ambient",
 })

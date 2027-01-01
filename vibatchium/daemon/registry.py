@@ -398,7 +398,7 @@ def get_warm_mode() -> str:
 class SessionEntry:
     """All per-session state lives here.
 
-    What used to live on `Daemon` (session, _snapshot, _handles, _lock) moves
+    What used to live on `Daemon` (session, _snapshot, _lock) moves
     onto the entry; the daemon resolves which entry to operate on via the
     `current_session_ctx` ContextVar. Handlers can keep using `d.session`,
     `d._snapshot`, etc. — those are now properties on Daemon that route to
@@ -411,9 +411,6 @@ class SessionEntry:
     # AX snapshot cache (was Daemon._snapshot / _prev_snapshot)
     snapshot: object = None
     prev_snapshot: object = None
-    # JSHandle table (was Daemon._handles / _handle_counter)
-    handles: dict = field(default_factory=dict)
-    handle_counter: int = 0
     # Misc per-session flags (extensible).
     # Wave 7.7.1: default safety_mode is `flag-only` — every scraped
     # content field gets `prompt_injection_risk` + `signals` metadata
@@ -1475,10 +1472,7 @@ class SessionRegistry:
         # session must never START in a half-frozen bookkeeping state).
         entry.freeze_pids.clear()
         entry.frozen = False
-        # Drop stale handles/snapshot — their execution contexts died with the
-        # old renderer.
-        await self._drop_handles(entry)
-        entry.handle_counter = 0
+        # The refs of the snapshot died with the old renderer.
         entry.snapshot = None
         entry.prev_snapshot = None
         entry.recovered += 1
@@ -1628,16 +1622,6 @@ class SessionRegistry:
                                                only_if=login.from_this_daemon):
                         log.warning("close_session(%s): killed the Chrome still holding %s", name, folder)
 
-    @staticmethod
-    async def _drop_handles(entry: SessionEntry) -> None:
-        """Best-effort, and a browser that stands still answers none of them."""
-        handles = [asyncio.ensure_future(h.dispose()) for h in entry.handles.values()]
-        entry.handles.clear()
-        for h in handles:
-            h.add_done_callback(lambda t: t.cancelled() or t.exception())
-        if handles:
-            await asyncio.wait(handles, timeout=2)
-
     async def _shut(self, name: str, entry: SessionEntry) -> None:
         """End the browser of a session that isn't registered any more."""
         profile_dir = entry.profile_dir
@@ -1646,7 +1630,6 @@ class SessionRegistry:
         # waiting on a SIGSTOPped renderer until the force-kill timeout.
         from . import freeze as _freeze
         await _freeze.lift(entry)
-        await self._drop_handles(entry)
         await self._end_browser(name, profile_dir, entry.session)
         log.info("session closed name=%s", name)
         # Wave 7.8: ephemeral session — remove the profile dir now that Chrome

@@ -105,7 +105,7 @@ ARGS = {
     "expect": {"target": "#p", "text_contains": "words", "url_contains": "http"},
     "extract_fields": {"fields": {"a": "#p", "b": "#a@href"}}, "find": {"kind": "text", "query": "words"},
     "wait_fn": {"expr": "document.querySelector('p')"}, "wait_url": {"pattern": "**/*"}, "text": {"settle": True},
-    "eval": {"expr": "document.body.innerText"}, "eval_handle": {"expr": "document.body"},
+    "eval": {"expr": "document.body.innerText"},
 }
 # Other ways to use a command: what they need first, and the command itself.
 MORE = {
@@ -133,7 +133,7 @@ LEFT_OUT = {
     "a picture stream for a person": {"liveview_start", "liveview_stop", "liveview_url"},
     "asks the browser, not the page": {
         "console_dump", "console_start", "console_stop", "cookies", "dialog_policy", "download_arm", "download_list",
-        "download_save", "geolocation", "handle_dispose", "handle_dispose_all", "handle_list", "har_start", "har_stop",
+        "download_save", "geolocation", "har_start", "har_stop",
         "media", "network_dump", "network_start", "network_stop", "page_close", "page_new", "page_switch", "pages",
         "record_start", "record_stop", "route_add", "route_clear", "route_list", "viewport", "wait_response"},
     "has nothing to do with a page": {
@@ -232,8 +232,6 @@ def test_a_page_does_not_notice_a_command(own, monkeypatch, tmp_path, place, ver
             if cmd == "wait_ref":
                 await do("map")
                 args["ref"] = entry.snapshot.refs[0]
-            if cmd == "handle_eval":
-                args["handle"] = (await do("eval_handle", expr="document.body"))["result"]["handle"]
             if cmd == "pdf":
                 args["path"] = str(tmp_path / "p.pdf")
             await _ready(entry)

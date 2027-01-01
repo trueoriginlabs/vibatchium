@@ -224,7 +224,7 @@ def test_relaunch_preserves_flags():
             assert e2 is entry                       # SAME entry object
             assert e2.session is not old_session     # NEW browser session
             assert e2.flags.get("safety_mode") == "wrap"   # flags preserved
-            assert e2.snapshot is None and e2.handles == {}
+            assert e2.snapshot is None
             assert e2.recovered == 1
             await e2.session.page.goto("about:blank")  # fresh page is usable
         finally:

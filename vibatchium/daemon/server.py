@@ -81,8 +81,6 @@ _REDACTED_ARG_FIELDS: dict[str, set[str]] = {
     "proxy_set":         {"url"},            # contains user:pass@host
     "attach":            {"cdp_url"},        # hosted browsers put the key in the query
     "eval":              {"expr"},           # may include inline credentials
-    "eval_handle":       {"expr"},
-    "handle_eval":       {"expr"},
     "route_add":         {"body", "headers"},  # mock body + headers may carry auth
     "fetch":             {"headers", "json", "data", "params", "proxy"},  # may carry Authorization / login payloads / API keys / proxy user:pass
     "search":            {"proxy"},          # same egress override, same user:pass risk
@@ -434,9 +432,9 @@ class Daemon:
     # took the page's place. (Plugin verbs aren't here: they often open a page themselves.)
     PAGE_VERBS = frozenset({
         "attr", "back", "candidates", "check", "checkpoint_save", "click", "count",
-        "dblclick", "detect_forms", "diff_map", "dismiss_banners", "eval", "eval_handle",
+        "dblclick", "detect_forms", "diff_map", "dismiss_banners", "eval",
         "expect", "extract", "extract_fields", "fill", "find", "focus", "forward", "frame",
-        "frames", "handle_eval", "highlight", "hover", "html", "is", "keys", "map",
+        "frames", "highlight", "hover", "html", "is", "keys", "map",
         "map_compact", "mouse", "pdf", "press", "reload", "screenshot",
         "screenshot_annotate", "scroll", "select", "text", "title", "type", "uncheck",
         "upload", "upload_next", "url", "value",
@@ -664,28 +662,6 @@ class Daemon:
         entry = self._current_entry()
         if entry is not None:
             entry.prev_snapshot = value
-
-    @property
-    def _handles(self) -> dict:
-        entry = self._current_entry()
-        if entry is None:
-            # Return a throwaway dict so handlers that do `d._handles[hid] = h`
-            # don't blow up when there's no session — the write will simply be
-            # lost (which matches the "no session" precondition error we'd
-            # raise anyway in the session-needing handler).
-            return {}
-        return entry.handles
-
-    @property
-    def _handle_counter(self) -> int:
-        entry = self._current_entry()
-        return entry.handle_counter if entry else 0
-
-    @_handle_counter.setter
-    def _handle_counter(self, value: int) -> None:
-        entry = self._current_entry()
-        if entry is not None:
-            entry.handle_counter = value
 
     # ─── dispatch ────────────────────────────────────────────────────────
 

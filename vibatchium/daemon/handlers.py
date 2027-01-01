@@ -218,24 +218,9 @@ def _need_session(daemon):
 
 
 def _invalidate_snapshot(daemon) -> None:
-    """Clear the cached AX snapshot AND any held JS handles — refs and handles
-    from before navigation no longer apply."""
+    """Clear the cached AX snapshot: refs from before navigation no longer apply."""
     daemon._prev_snapshot = getattr(daemon, "_snapshot", None)
     daemon._snapshot = None
-    # Best-effort dispose of held handles
-    handles = getattr(daemon, "_handles", {})
-    for h in list(handles.values()):
-        try:
-            # JSHandle.dispose() returns a coroutine but we can't await here
-            # — schedule a fire-and-forget. The handle becomes invalid anyway
-            # since navigation tears down the execution context.
-            import asyncio as _aio
-            coro = h.dispose()
-            if _aio.iscoroutine(coro):
-                _aio.create_task(coro)
-        except Exception:  # noqa: BLE001
-            pass
-    handles.clear()
 
 
 def _is_ref_target(target: str) -> bool:

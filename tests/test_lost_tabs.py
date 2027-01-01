@@ -22,10 +22,10 @@ PAGES["/closer"] = """<title>closer</title><button id=x onclick='window.close()'
 ARGS = {
     "attr": {"target": "h1", "name": "id"}, "candidates": {"target": "h1"},
     "check": {"target": "#c"}, "checkpoint_save": {"name": "c"}, "click": {"target": "#b"}, "count": {"target": "h1"},
-    "dblclick": {"target": "#b"}, "eval": {"expr": "1"}, "eval_handle": {"expr": "1"},
+    "dblclick": {"target": "#b"}, "eval": {"expr": "1"},
     "expect": {"url_contains": "http", "text_contains": "Form"}, "extract_fields": {"fields": {"a": "h1"}},
     "fill": {"target": "#i", "text": "a"}, "find": {"kind": "text", "query": "Form"}, "focus": {"target": "#i"},
-    "frame": {"name": "q"}, "handle_eval": {"handle": "h_1", "expr": "x => 1"}, "highlight": {"target": "h1"},
+    "frame": {"name": "q"}, "highlight": {"target": "h1"},
     "hover": {"target": "h1"}, "is": {"target": "h1"}, "keys": {"keys": "a"}, "mouse": {"action": "move", "x": 5, "y": 5},
     "press": {"target": "#i", "keys": "a"}, "scroll": {"dy": 5},
     "select": {"target": "#s", "value": "1"}, "type": {"target": "#i", "text": "a"}, "uncheck": {"target": "#c"},
@@ -35,7 +35,7 @@ ARGS = {
 }
 VERBS = sorted(Daemon.PAGE_VERBS)
 READS = sorted(Daemon.READ_VERBS)
-ACTS = sorted(Daemon.PAGE_VERBS - set(READS) - {"handle_eval"})
+ACTS = sorted(Daemon.PAGE_VERBS - set(READS))
 
 
 def _args(cmd, tmp_path):
@@ -554,4 +554,4 @@ def test_a_wait_does_not_take_over_the_tab_that_was_chosen_meanwhile(site, monke
 def test_each_page_command_is_a_read_or_acts():
     assert Daemon.READ_VERBS < Daemon.PAGE_VERBS
     assert not Daemon.READ_VERBS & {"click", "press", "keys", "mouse", "fill", "type", "select", "check", "eval",
-                                    "eval_handle", "upload", "dismiss_banners", "checkpoint_save"}
+                                    "upload", "dismiss_banners", "checkpoint_save"}

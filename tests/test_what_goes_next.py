@@ -44,7 +44,7 @@ def test_every_notice_says_when_what_instead_and_where_to_object():
 
 
 @pytest.mark.parametrize("cmd, args, result, what", [
-    ("handle_dispose_all", {}, {}, "handles"), ("skill_rm", {}, {}, "skills"), ("profile_use", {}, {}, "profile"),
+    ("skill_rm", {}, {}, "skills"), ("profile_use", {}, {}, "profile"),
     ("start", {"backend": "nodriver"}, {}, "nodriver"), ("start", {"backend": "auto"}, {}, None), ("start", {}, {}, None),
     ("go", {}, {"skills": {"host": "x.test"}}, "skills"), ("go", {}, {}, None), ("session_list", {}, {}, None),
     ("checkpoint_save", {}, {}, None), ("eval", {}, {}, None), ("geo_set", {}, {}, None)])
@@ -62,8 +62,8 @@ def test_once_per_session_and_first_in_the_answer(vb):
     assert next(iter(first)) == "going_away" and first["going_away"] == GOING["profile"] and first["profiles"]
     assert "going_away" not in vb("profile_list")
     # Another group has its own.
-    assert vb("eval_handle", expr="document.body")["going_away"] == GOING["handles"]
-    assert "going_away" not in vb("handle_list")
+    assert vb("skill_list")["going_away"] == GOING["skills"]
+    assert "going_away" not in vb("skill_list")
     # Another session hears it too.
     vb("start", _session="second", headless=True)
     try:
@@ -169,7 +169,6 @@ def test_the_tool_list_says_what_goes(monkeypatch):
     tools = {t.name: t.description for t in asyncio.run(mcp_server.list_tools())}
     said = {name for name, text in tools.items() if text.startswith("To be removed in 0.28.0. ")}
     assert said == set(gone._GOING_COMMANDS)
-    assert "eval_handle" not in tools["eval"]
 
 
 # ─── what setup does to a file of the user ──────────────────────────────────

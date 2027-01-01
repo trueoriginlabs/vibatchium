@@ -268,14 +268,10 @@ def test_what_the_web_does_is_one_line_in_the_log(vb, cmd, args):
 
 @pytest.mark.parametrize("cmd, args", [
     ("html", {"timeout_ms": 0}), ("extract", {"timeout_ms": 0}), ("extract_fields", {"fields": {"a": "b"}, "timeout_ms": 0}),
-    ("detect_forms", {"timeout_ms": 0}), ("candidates", {"target": "body", "timeout_ms": 0}),
-    ("eval_handle", {"expr": "new Promise(() => {})", "timeout_ms": 100}),
-    ("handle_eval", {"expr": "() => new Promise(() => {})", "timeout_ms": 100})],
-    ids=["html", "extract", "extract_fields", "detect_forms", "candidates", "eval_handle", "handle_eval"])
+    ("detect_forms", {"timeout_ms": 0}), ("candidates", {"target": "body", "timeout_ms": 0})],
+    ids=["html", "extract", "extract_fields", "detect_forms", "candidates"])
 def test_nor_is_a_time_limit_of_vb_itself_on_a_page_that_answers(vb, cmd, args):
     vb("go", url=vb.site.url + "/one")
-    if cmd == "handle_eval":
-        args = {**args, "handle": vb("eval_handle", expr="document.body")["handle"]}
     _, log = _new_lines(vb, lambda: vb.error(cmd, **args))
     [line] = [x for x in log.splitlines() if f"{cmd} refused or gave up" in x]
     says = "TimeoutError: the page's HTML: no answer from the page in" if cmd in ("html", "extract") else "TimeoutError: the time limit was over"

@@ -385,9 +385,8 @@ async def test_a_wedged_browser_that_was_started_ahead_is_ended(reg, stands_stil
     assert stands_still == ["brief"] and reg.user_of(R.PROFILES_DIR / "brief") is None
 
 
-async def test_a_wedged_browser_with_handles_is_ended(reg, stands_still):
+async def test_a_wedged_browser_of_a_session_is_ended(reg, stands_still):
     entry = R.SessionEntry(name="s", profile_dir=R.PROFILES_DIR / "s", session=types.SimpleNamespace(mode="launch"))
-    entry.handles["@h1"] = types.SimpleNamespace(dispose=asyncio.Event().wait)
     reg._entries["s"] = entry
     await asyncio.wait_for(reg.close("s"), 5)
     assert stands_still == ["s"]
