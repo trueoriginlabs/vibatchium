@@ -65,6 +65,8 @@ The old commands answer with one line that says what to use instead, and do noth
   form that has all of its text in buttons is still left out.
 - What vb decides by the amount of text, such as whether a form holds the page, goes by the text beside the buttons. In
   `read` a few cards in buttons could take the place of the order form next to them.
+- `read` opens a browser for a page that has scripts and more text in its forms than outside of them: only a browser can
+  say whether such a form is the page.
 - `read` lost everything after a `<noscript>` with a tag in it that has no end tag, and after an `<svg>` without one.
 - **A page with half a character in it**, which a script can write, made commands such as `text`, `title` and
   `explore -o` end with an error and no text. Now there is a `?` in its place.

@@ -765,7 +765,8 @@ async def _beside_the_visible_text(md: str, sig: dict, read) -> tuple[str, dict]
     visible text comes after it (`plain_text`). A short one stays as it is, because a confirmation
     is short, and `more_text` says how many characters more the page shows. ``read``: gets that text."""
     broken = sig.get("parse_failed") or not sig.get("words")
-    short = sig.get("beside_buttons", len(md))      # a few cards in buttons don't make it a long one
+    beside = sig.get("beside_buttons", md)
+    short = len(beside)         # a few cards in buttons don't make it a long one
     if short >= _NEARLY_EMPTY and not broken:
         return md, {}
     try:
@@ -775,6 +776,8 @@ async def _beside_the_visible_text(md: str, sig: dict, read) -> tuple[str, dict]
             raise
         log.debug("no visible text: %s", exc)
         return md, {}
+    if text and not sig.get("parse_failed") and not sig.get("words"):
+        md = beside             # the visible text has that of the buttons too
     if broken:
         return (f"{md}\n\n{text}".strip(), {"plain_text": True}) if text else (md, {})
     more = len(text) - len(md)

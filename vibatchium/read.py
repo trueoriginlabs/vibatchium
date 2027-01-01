@@ -378,7 +378,7 @@ def _read(html: str, url: str, **how) -> tuple[Page, set[int]]:
         failed = True
         parser._end_link()
     md = parser.result()
-    sig = {**parser.sig, **parser.amounts(), "text_chars": len(md), "beside_buttons": len(md),
+    sig = {**parser.sig, **parser.amounts(), "text_chars": len(md), "beside_buttons": md,
            "html_chars": len(html), "structure_loss": _structure_loss(parser.sig, len(md), len(html))}
     if failed:
         sig["parse_failed"] = True

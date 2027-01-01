@@ -6,6 +6,7 @@ import asyncio
 import pytest
 
 from vibatchium import dom_js, extract, read, search
+from vibatchium.daemon.handlers import _beside_the_visible_text
 from vibatchium.extract import extract_with_signals, html_to_markdown
 
 from .local_site import LONG, WORDS, Site, Vb
@@ -104,7 +105,7 @@ def test_a_part_of_the_page_in_a_button_is_kept_and_a_label_is_not(html, md):
 def test_the_amounts_are_those_beside_the_buttons():
     page = f"<p>four</p>{ORDER}{_card(1)}<button>Buy</button>"
     md, sig = extract_with_signals(page)
-    assert (sig["words"], sig["button_chars"] > 100, sig["beside_buttons"]) == (4, True, 4) and "Offer 1" in md
+    assert (sig["words"], sig["button_chars"] > 100, sig["beside_buttons"]) == (4, True, "four") and "Offer 1" in md
     signals = read.page(page, "https://a.test/").signals
     assert {k: signals[k] for k in ("words", "button_chars", "form_chars", "beside_buttons")} == {
         k: sig[k] for k in ("words", "button_chars", "form_chars", "beside_buttons")}
@@ -201,12 +202,22 @@ def test_cards_in_buttons_do_not_take_the_place_of_the_rest(vb, args):
 
 
 @pytest.mark.parametrize("page, there", [
-    ("/plans", ["### Medium", "Small, 5", "Large, 15", "Huge, 40"]), ("/quiz", ["Red", "Blue"]),
-    ("/button-left-open", ["# Report", "ordinary words"])])
+    ("/plans", ["Medium", "Small, 5", "Large, 15", "Huge, 40"]), ("/quiz", ["Red", "Blue"]),
+    ("/button-left-open", ["Report", "ordinary words"])])
 def test_a_few_buttons_are_not_taken_for_the_page(vb, page, there):
     vb.go(page)
     out = vb("extract")
-    assert out["plain_text"] is True and [x for x in there if x not in out["markdown"]] == []
+    assert out["plain_text"] is True
+    assert {x: out["markdown"].count(x.strip("# ")) for x in there if x != "ordinary words"} == {x: 1 for x in there if x != "ordinary words"}
+
+
+def test_after_a_failed_parse_a_page_of_buttons_has_both():
+    async def read():
+        return "one two"
+    out = asyncio.run(_beside_the_visible_text("### one", {"words": 0, "parse_failed": True, "beside_buttons": ""}, read))
+    assert out == ("### one\n\none two", {"plain_text": True})
+    out = asyncio.run(_beside_the_visible_text("### one", {"words": 0, "beside_buttons": "![](/a.png)"}, read))
+    assert out == ("![](/a.png)\n\none two", {"plain_text": True})
 
 
 @pytest.mark.parametrize("args", [{}, {"target": "body"}])

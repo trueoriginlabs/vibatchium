@@ -425,7 +425,7 @@ def html_to_markdown(html: str) -> str:
 _EMPTY_SIGNALS: dict[str, object] = {
     "tables": 0, "table_rows": 0, "table_cells": 0, "svg": 0, "svg_icon": 0,
     "canvas": 0, "img": 0, "forms": 0, "text_chars": 0, "html_chars": 0,
-    "structure_loss": False, "words": 0, "button_chars": 0, "form_chars": 0, "beside_buttons": 0,
+    "structure_loss": False, "words": 0, "button_chars": 0, "form_chars": 0, "beside_buttons": "",
 }
 
 # With less text than this outside of the forms, a form is the page.
@@ -531,7 +531,7 @@ def extract_with_signals(html: str, *, inside_content: bool = False, keep_forms=
     ``parse_failed`` is there if the parser gave up on the way. ``words`` is how much text went
     into the Markdown, without names of pictures and addresses, ``button_chars`` how much from buttons
     comes on top of that, and ``form_chars`` how much is in the forms that are left out.
-    ``beside_buttons`` is the length of the Markdown without any button.
+    ``beside_buttons`` is the Markdown without any button.
     ``keep_forms``: the numbers of those that stay (`forms_to_keep`), counted from 0 without those
     in other boxes that are left out.
     ``inside_content``: the HTML is from inside an article, main or section.
@@ -541,8 +541,7 @@ def extract_with_signals(html: str, *, inside_content: bool = False, keep_forms=
         return "", dict(_EMPTY_SIGNALS)
     how = {"inside_content": inside_content, "keep_forms": keep_forms}
     parser, failed = _parse(html, **how)
-    md = parser.result()
-    beside_buttons = len(md)
+    md = beside_buttons = parser.result()
     if parser.content_buttons and not failed:       # what a button is, is known only when it ends
         again, failed = _parse(html, **how, keep_buttons=parser.content_buttons)
         if not failed:
