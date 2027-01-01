@@ -26,6 +26,10 @@ _SKIP_SUBTREE = {
     "option", "iframe", "object", "canvas",
     "noframes", "noembed",      # for browsers without frames: no other one shows it
 }
+# Left out as well, but nothing that a reader misses: it isn't shown, or it is there to be chosen or filled in.
+_NO_TEXT = _SKIP_SUBTREE - {"header", "nav", "aside", "footer", "form", "button"} | {"textarea"}
+# A button with more characters than this is no label. It holds a part of the page, or its end tag is missing.
+_LABEL = 200
 # In these a <header> holds the headline, not the menu of the site.
 _CONTENT = {"article", "main", "section"}
 # Boxes that a browser starts on a line of their own.
@@ -65,11 +69,16 @@ class TooLong(Exception):
 
 
 class _MarkdownExtractor(HTMLParser):
-    def __init__(self, *, keep_forms=(), inside_content: bool = False) -> None:
+    def __init__(self, *, keep_forms=(), keep_buttons=(), inside_content: bool = False) -> None:
         super().__init__(convert_charrefs=True)
         self._keep_forms = keep_forms                   # their numbers, from 0
         self._forms = 0
         self._in_kept_form = False
+        self._keep_buttons = keep_buttons               # their numbers, from 0
+        self._buttons = self._headings = self._chars = 0
+        self._in_buttons: list[tuple] = []              # each open one: its number, and what there was before it
+        self.content_buttons: set[int] = set()          # those that hold content, known only when they end
+        self._no_text = self._open_headings = 0         # open ones of `_NO_TEXT` and `_HEADINGS`
         self._content_depth = int(inside_content)       # open article, main and section
         # How much text is outside of forms, and how much in the forms that are dropped.
         self._in_form = False
@@ -152,12 +161,43 @@ class _MarkdownExtractor(HTMLParser):
     def _drops(self, tag: str) -> bool:
         if tag == "header":
             return not self._content_depth
-        if tag == "form":
-            return not self._in_kept_form and self._forms not in self._keep_forms
+        if tag == "button":
+            return self._in_buttons[-1][0] not in self._keep_buttons
+        if tag == "form":       # one in a button isn't counted here, nor in the page (dom_js._FORMS_OF)
+            return bool(self._in_buttons) or not self._in_kept_form and self._forms not in self._keep_forms
         return tag in _SKIP_SUBTREE or tag == "textarea" and self._in_kept_form
+
+    # ── buttons: the label of one is left out, a part of the page in one is kept ──
+    def _enter(self, tag: str) -> None:
+        self._no_text += tag in _NO_TEXT
+        self._open_headings += tag in _HEADINGS
+
+    def _leave(self, tag: str) -> None:
+        self._no_text = max(0, self._no_text - (tag in _NO_TEXT))
+        self._open_headings = max(0, self._open_headings - (tag in _HEADINGS))
+        if tag == "button" and self._in_buttons:
+            self._judge_button()
+
+    def _in_heading(self) -> bool:
+        return self._open_headings > 0
+
+    def _judge_button(self) -> None:
+        number, headings, chars = self._in_buttons.pop()
+        if self._headings > headings or self._chars - chars > _LABEL:
+            self.content_buttons.add(number)
+
+    def close(self) -> None:
+        super().close()
+        while self._in_buttons:
+            self._judge_button()
 
     # ── tags ────────────────────────────────────────────────────────────
     def handle_starttag(self, tag, attrs):
+        self._enter(tag)
+        if tag == "button":
+            self._in_buttons.append((self._buttons, self._headings - self._in_heading(), self._chars))
+            self._buttons += 1
+        self._headings += tag in _HEADINGS and not self._no_text
         if self._skip_depth:
             if tag in _SKIP_SUBTREE or tag == "textarea":
                 self._skip_depth += 1
@@ -175,7 +215,7 @@ class _MarkdownExtractor(HTMLParser):
             # instead of silently swallowing the page's forms. A form nested in an
             # already-skipped subtree (nav>form) returns above, so only top-level
             # content forms are tallied.
-            elif tag == "form":
+            elif tag == "form" and not self._in_buttons:
                 self._forms += 1
                 self.sig["forms"] += 1
                 self._in_form = True
@@ -202,7 +242,7 @@ class _MarkdownExtractor(HTMLParser):
             self._emit("#" * _HEADINGS[tag] + " ")
             self._around.append(self._one_line)
             self._one_line = True
-        elif tag in _BOXES or tag in ("table", "header", "form"):
+        elif tag in _BOXES or tag in ("table", "header", "form", "button"):
             self._box_edge = True
             if tag == "table":
                 self._around.append(self._one_line)
@@ -263,6 +303,7 @@ class _MarkdownExtractor(HTMLParser):
             self._one_line = False
 
     def handle_endtag(self, tag):
+        self._leave(tag)
         if self._skip_depth:
             if tag in _SKIP_SUBTREE or tag == "textarea":
                 self._skip_depth -= 1
@@ -275,7 +316,7 @@ class _MarkdownExtractor(HTMLParser):
         if tag in _HEADINGS:
             self._nl(2)
             self._one_line = self._around.pop() if self._around else False
-        elif tag in _BOXES or tag in ("header", "form"):
+        elif tag in _BOXES or tag in ("header", "form", "button"):
             self._box_edge = True
         elif tag == "table":
             self._one_line = self._around.pop() if self._around else False
@@ -324,11 +365,13 @@ class _MarkdownExtractor(HTMLParser):
         return ""
 
     def handle_data(self, data):
+        chars = len(" ".join(data.split()))
+        self._chars += 0 if self._no_text else chars
         if self._skip_depth:
             if self._in_form and self._skip_depth == 1:
-                self.form_chars += len(" ".join(data.split()))
+                self.form_chars += chars
             return
-        self.outside_chars += len(" ".join(data.split()))
+        self.outside_chars += chars
         if self._pre_depth:
             if data.startswith("\n"):
                 self._box_edge = False
@@ -361,7 +404,8 @@ class _MarkdownExtractor(HTMLParser):
 def html_to_markdown(html: str) -> str:
     """Convert an HTML string to clean, LLM-ready Markdown. Boilerplate
     subtrees (script/style/nav/footer/aside/form/…) are dropped, and the header
-    of the site."""
+    of the site. So is the label of a button, but not a part of the page in one: a heading
+    is in it or around it, or it has more than 200 characters."""
     md, _sig = extract_with_signals(html)
     return md
 
@@ -481,7 +525,11 @@ def extract_with_signals(html: str, *, inside_content: bool = False, keep_forms=
     """
     if not html:
         return "", dict(_EMPTY_SIGNALS)
-    parser, failed = _parse(html, inside_content=inside_content, keep_forms=keep_forms)
+    how = {"inside_content": inside_content, "keep_forms": keep_forms}
+    parser, failed = _parse(html, **how)
+    if parser.content_buttons and not failed:       # what a button is, is known only when it ends
+        again, failed = _parse(html, **how, keep_buttons=parser.content_buttons)
+        parser = parser if failed else again
     md = parser.result()
     sig = dict(parser.sig)
     if failed:

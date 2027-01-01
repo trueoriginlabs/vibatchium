@@ -7,7 +7,7 @@ import dataclasses
 import re
 from urllib.parse import urljoin
 
-from .extract import _HEADINGS, _SKIP_SUBTREE, _MarkdownExtractor, _structure_loss
+from .extract import _CONTENT, _HEADINGS, _NO_TEXT, _SKIP_SUBTREE, _MarkdownExtractor, _structure_loss
 
 #: With scripts, a page is read in a browser if it has fewer characters than this outside of links, or less
 #: text than this part of its HTML. Shops and lists can send a few entries and fetch the rest.
@@ -86,10 +86,6 @@ _ENDS_P = frozenset(
 _BLOCKS = _ENDS_P | _ROW_GROUPS | _WALLS | {"body", "iframe", "select", "button", "textarea", "title", "script", "style"}
 _INNER = _BLOCKS - _WALLS - _ROW_GROUPS
 _NOT_WALLED = _WALLS | _ROW_GROUPS
-#: Left out as well, but nothing that a reader misses: it isn't shown, or it is there to be chosen or filled in.
-_NO_TEXT = _SKIP_SUBTREE - {"header", "nav", "aside", "footer", "form", "button"} | {"textarea"}
-#: A button with more characters than this is no label. It holds a part of the page, or its end tag is missing.
-_LABEL = 200
 #: Whatever else begins ends the <head>, also without its end tag.
 _IN_HEAD = frozenset("html head base basefont bgsound link meta title noscript noframes style script template".split())
 #: Whole addresses may add so many characters to a page. After that, links stay as the page wrote them.
@@ -125,7 +121,7 @@ class _Reader(_MarkdownExtractor):
     An element ends where a browser would end it, also without its end tag: `<p hidden>` must not take
     the rest of the page with it."""
 
-    def __init__(self, url: str, *, xml: bool = False, keep_buttons=(), until=None, **how) -> None:
+    def __init__(self, url: str, *, xml: bool = False, until=None, **how) -> None:
         super().__init__(**how)
         self._base, self._based, self._xml = url, False, xml
         self._open: list[str] = []                  # the elements that are open here
@@ -135,15 +131,11 @@ class _Reader(_MarkdownExtractor):
         self._deep: list[int] = []                  # for each open one: how much deeper in what is left out it is
         self._title: list[str] = []
         self.titled = self.scripted = self.framed = False
-        self._no_text = 0                           # open ones of `_NO_TEXT`
         self._shadows: list[int] = []               # the places of the open templates whose text is shown
         self._until, self._steps, self._added = until, 0, 0
         self.prose = self.hidden = self.left_out = 0
-        self._keep_buttons = keep_buttons           # their numbers, from 0
-        self._buttons = self._headings = self._chars = 0
-        self._in_buttons: list[tuple] = []          # each open one: its place, its number, and what there was before it
+        self._button_places: list[int] = []         # of each in `_in_buttons`
         self._kept: list[int] = []                  # the places of the open ones that are kept
-        self.content_buttons: set[int] = set()      # those that hold content, known only when they end
 
     # ── which elements are open ─────────────────────────────────────────
     def _last(self, kinds) -> int:
@@ -167,7 +159,8 @@ class _Reader(_MarkdownExtractor):
         while len(self._open) > place:
             tag = self._open.pop()
             self._at[tag].pop()
-            if tag == "button" and self._in_buttons and self._in_buttons[-1][0] == len(self._open):
+            if self._button_places and self._button_places[-1] == len(self._open):
+                self._button_places.pop()
                 self._judge_button()
             if self._kept and self._kept[-1] == len(self._open):
                 self._kept.pop()
@@ -185,30 +178,25 @@ class _Reader(_MarkdownExtractor):
         if self._a_href is not None and not self._at.get("a"):     # without this it would take all that follows
             self._end_link()
 
-    # ── buttons ─────────────────────────────────────────────────────────
-    def _begin_button(self) -> None:
-        in_heading = any(self._at.get(h) for h in _HEADINGS)
-        self._in_buttons.append((len(self._open) - 1, self._buttons, self._headings - in_heading, self._chars))
-        if self._buttons in self._keep_buttons:
-            self._kept.append(len(self._open) - 1)
-            self._skipped -= 1
-            self._box_edge = True
-        self._buttons += 1
+    # It finds the ends by itself, also those without a tag.
+    def _enter(self, tag: str) -> None:
+        pass
 
-    def _judge_button(self) -> None:
-        """Is it a label, or does it hold a part of the page?"""
-        _, number, headings, chars = self._in_buttons.pop()
-        if self._headings > headings or self._chars - chars > _LABEL:
-            self.content_buttons.add(number)
+    _leave = _enter
+
+    def _in_heading(self) -> bool:
+        return any(self._at.get(h) for h in _HEADINGS)
+
+    def _in_a_box(self) -> bool:
+        """Is the form that began last in a box that `extract` leaves out? Like `skipped` in dom_js._FORMS_OF."""
+        header = self._at.get("header") or [len(self._open)]
+        content = min((at[0] for k in _CONTENT if (at := self._at.get(k))), default=len(self._open))
+        return len(self._at["form"]) > 1 or header[0] < content or any(
+            self._at.get(k) for k in ("nav", "footer", "aside", "button", "select", "svg", "object", "canvas"))
 
     def close(self) -> None:
         super().close()
         self._end_link()
-        while self._in_buttons:
-            self._judge_button()
-
-    def _drops(self, tag: str) -> bool:
-        return super()._drops(tag) and not (tag == "button" and self._buttons in self._keep_buttons)
 
     def _end_before(self, tag: str) -> None:
         """What a start tag ends without a word."""
@@ -260,7 +248,7 @@ class _Reader(_MarkdownExtractor):
                 self._hidden_from = len(self._open)
             self._begin(tag, tag == "template" and had.get("shadowrootmode", "").lower() in ("open", "closed"))
         if self._hidden_from is not None or hides and tag in _VOID:
-            if tag == "form" and not self._skip_depth:      # the page counts it too, see forms_to_keep
+            if tag == "form" and not self._skip_depth and not self._in_a_box():     # the page counts it too, see forms_to_keep
                 self._forms += 1
                 self.sig["forms"] += 1
             return
@@ -270,8 +258,10 @@ class _Reader(_MarkdownExtractor):
         if tag not in _VOID:
             self._deep[-1] = self._skip_depth - before
         if tag == "button":
-            self._begin_button()
-        self._headings += tag in _HEADINGS and not self._no_text
+            self._button_places.append(len(self._open) - 1)
+            if not self._drops(tag):
+                self._kept.append(len(self._open) - 1)
+                self._skipped -= 1
 
     def handle_endtag(self, tag):
         self._step()
@@ -304,7 +294,6 @@ class _Reader(_MarkdownExtractor):
         if self._hidden_from is not None:
             self.hidden += n
             return
-        self._chars += 0 if self._no_text else chars
         if self._skip_depth:
             if not self._no_text:
                 self.left_out += chars

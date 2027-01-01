@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from vibatchium import extract, search
+from vibatchium import dom_js, extract, read, search
 from vibatchium.extract import extract_with_signals, html_to_markdown
 
 from .local_site import LONG, WORDS, Site, Vb
@@ -86,6 +86,25 @@ def test_a_parser_that_fails_says_so(monkeypatch):
     monkeypatch.setattr(extract._MarkdownExtractor, "handle_data", breaks)
     md, sig = extract_with_signals("<p>one</p><p>bad</p><p>two</p>")
     assert md == "one" and sig["parse_failed"] is True
+
+
+@pytest.mark.parametrize("html, md", [
+    ("<p>a</p><button>Add to cart</button><p>b</p>", "a\n\nb"), (f"<button>{'x' * 200}</button>", ""),
+    (f"<p>a</p><button>{'x' * 201}</button>", "a\n\n" + "x" * 201),
+    ("<button><div>3:02</div><h3>Headline</h3></button><button>Share</button>", "3:02\n\n### Headline"),
+    ("<h2><button>How long?</button></h2><p>Three days.</p>", "## How long?\n\nThree days."),
+    ("<nav><h3><button>Menu</button></h3></nav><p>a</p>", "a"), ("<button><svg><title>no</title></svg><script>no</script></button>", ""),
+    ("<button><h3>Card</h3><form>name</form>text</button>", "### Card\n\ntext"),
+    ("<button>one</button><nav><button>two</button></nav><button><h4>Three</h4></button>", "#### Three")])
+def test_a_part_of_the_page_in_a_button_is_kept_and_a_label_is_not(html, md):
+    out, sig = extract_with_signals(html)
+    assert out == md == read.page(html, "https://a.test/").markdown and not sig["forms"]
+
+
+def test_a_second_look_that_fails_leaves_the_first(monkeypatch):
+    monkeypatch.setattr(extract, "_LONGEST", 300)
+    md, sig = extract_with_signals(f"<p>first</p><button><h3>{'x' * 290}</h3></button><p>last</p>")
+    assert md == "first\n\nlast" and sig["parse_failed"] is True
 
 
 # ─── with a real page ────────────────────────────────────────────────────
@@ -304,3 +323,19 @@ def test_a_daemon_of_0_24_can_use_these_modules():
         assert "forms_kept" not in sig              # it only knows that they are left out
     # handlers._extract_fields
     assert extract.parse_field_specs({"a[]": "img@src"}) == [{"name": "a", "selector": "img", "mode": "src", "array": True}]
+
+
+FORMS = ["<form>a</form>", "<button><h3>Card</h3><form>a</form></button><form>b</form>", "<button>go<form>a</form></button>",
+         "<button hidden><form>a</form></button><form>b</form>", "<nav hidden><form>a</form></nav><form>b</form>",
+         "<div hidden><form>a</form></div>", "<header hidden><form>a</form></header>",
+         "<main><header hidden><form>a</form></header></main>", "<header><section hidden><form>a</form></section></header>",
+         "<aside><button><h3>x</h3><form>a</form></button></aside><form><button>x</button></form>"]
+
+
+def test_the_page_and_both_parsers_count_the_same_forms(vb):
+    """If they don't, none is kept: `forms_to_keep` takes it that the page has changed."""
+    for html in FORMS:
+        vb("content", html=html)
+        page = vb("eval", expr="document.documentElement.outerHTML")["value"]
+        count = len(vb("eval", expr=f"({dom_js.KEEP_FORMS_PAGE})()")["value"])
+        assert (extract_with_signals(page)[1]["forms"], read.page(page, "https://a.test/").signals["forms"]) == (count, count), html

@@ -41,6 +41,14 @@ The old commands answer with one line that says what to use instead, and do noth
   `screenshot`, `screenshot_annotate` and `pdf`.
 - The profiles that `research` made are still there: `vb session delete research-1`, and so on.
 
+### fix: `extract` keeps a part of the page that is in a button
+
+- Pages put cards and the questions of an FAQ into buttons, and `extract` left all of them out. Now a button's text stays
+  if a heading is in it or around it, or if it has more than 200 characters. Labels such as "Add to cart" are left out as
+  before; `map_compact` lists them. `read` had this rule already, and both use the same code now.
+- `read` and `extract` keep a form if it holds the page. They kept none if there was another one in a button that holds
+  a part of the page, and `read` not if there was one in a hidden menu.
+
 ### fix: which running copy of vb a command uses
 
 - **Without `XDG_RUNTIME_DIR`**, as in most cron jobs, vb used a daemon of its own under `~/.cache/vibatchium`, beside the
