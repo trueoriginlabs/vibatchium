@@ -14,7 +14,8 @@ minor bumps may include breaking changes; we'll always call them out here.
   pages of browsers that it started itself.
 - If a browser doesn't close when its session does, vb ends it. It took whichever browser had the profile open, so it
   could end that of a second daemon. Now it ends only one that it started itself. If it can't tell, it leaves the browser
-  alone and writes its process number to the log.
+  alone and writes its process number to the log. Limit: a Chrome that somebody starts by hand on a profile of vb, in the
+  same desktop session, looks like its own, so a failed close can still end it.
 
 ## [0.27.0] — 2026-12-31
 
