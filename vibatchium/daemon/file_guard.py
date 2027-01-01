@@ -17,8 +17,7 @@ Why a BROWSER-level CDP ``Fetch.enable`` and not ``context.route``:
 * On the browser target the interceptor sits in the network layer for every
   target of that browser — existing pages, new tabs, popups, iframes — so
   there is no window between a popup's creation and a per-page hook.
-* It is installed by the launch seam (``browser.launch_session``, which the
-  nodriver backend reuses), so a self-heal relaunch and a pre-warmed session
+* It is installed by the launch seam (``browser.launch_session``), so a self-heal relaunch and a pre-warmed session
   get it. NOT in attach mode: that browser is the user's own, and a
   browser-wide interceptor would police their tabs too.
 

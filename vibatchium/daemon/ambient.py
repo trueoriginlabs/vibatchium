@@ -100,7 +100,7 @@ SAFETY CONTRACT (each enforced in code below, and tested):
     can't answer this: measured empty in headless Chrome after plain moves and
     locator clicks.) Humanize and ambient share one per-page cursor.
   * Visible + focused pages only; only the session's ACTIVE page; headless
-    launch-mode patchright only (never attach — that browser is the user's
+    launch-mode only (never attach — that browser is the user's
     own — and never a headed window, which a human may be using).
 
 HONEST LIMIT. This is CDP-synthesised input: it fires NO `pointerrawupdate`
@@ -714,8 +714,6 @@ class AmbientManager:
                 "have a human at it (`vb show` / `vb login`, a captcha hand-off), "
                 "and synthetic pointer drift would fight their mouse. Use it on "
                 "headless sessions")
-        if entry.flags.get("backend", "patchright") != "patchright":
-            raise RuntimeError("ambient needs the patchright backend")
         old = self._st.get(name)
         if old is not None:
             self._stop_state(old)

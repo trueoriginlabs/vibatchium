@@ -20,6 +20,7 @@ The old commands answer with one line that says what to use instead, and do noth
 | `vb handle create`, `eval`, `list`, `dispose`, `clear` | one `vb eval`, such as `vb eval "document.querySelectorAll('p').length"` |
 | `vb research` | `vb read URL`, or `vb explore URL -o DIR` with a folder for each page |
 | `vb skill ...`, `VIBATCHIUM_SKILLS=1` | the place where your agent keeps its own instructions |
+| `vb start --backend nodriver` | `vb start` |
 | `vb vision-click "the blue button"` | `vb screenshot -o page.png`, find it in the picture, `vb mouse click X Y` |
 | `vb vision-type "the search box" TEXT` | the same, then `vb type :focus TEXT` |
 
@@ -31,6 +32,9 @@ The old commands answer with one line that says what to use instead, and do noth
 - After `vb start --scale 2`, the picture has twice as many pixels as the page: divide X and Y by 2.
 - **Your skill notes are still there**, as Markdown files in `~/.config/vibatchium/skills`. `go` and `explore` no longer
   name them. What `vb setup` installs for your agent is something else, and stays. A `--caps` with `skills` in it still works.
+- **There is one backend now, patchright.** In vb's own measurements nodriver scored the same. `--backend patchright` and
+  `auto` still work and mean the same. The extra `nodriver` is gone as `llm` is, and so are `scale_ignored` and
+  `browser_binary_ignored` in the answer of `start`: only nodriver ignored these settings.
 - The groups of tools `agent` and `vision` are still there, `agent` with `expect` and `dismiss_banners`, `vision` with
   `screenshot`, `screenshot_annotate` and `pdf`.
 - The profiles that `research` made are still there: `vb session delete research-1`, and so on.

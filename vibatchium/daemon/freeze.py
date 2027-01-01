@@ -34,8 +34,7 @@ so Chrome's graceful shutdown IPC isn't left waiting on a stopped child.
 Eligibility (`eligible`): launched sessions only (attach-mode can be a human's
 real browser — and its renderers may not carry our profile dir anyway),
 headless only (a headed window may be human-driven with zero daemon traffic —
-e.g. a manual login), patchright backend only (posture parity with the other
-maintenance paths).
+e.g. a manual login).
 
 Knobs:
   VIBATCHIUM_IDLE_FREEZE        default on; 0/false/no/off disables
@@ -78,8 +77,6 @@ def eligible(entry) -> bool:
     if sess is None or getattr(sess, "mode", None) != "launch":
         return False
     if not getattr(sess, "headless", False):
-        return False
-    if entry.flags.get("backend", "patchright") != "patchright":
         return False
     return True
 

@@ -582,8 +582,7 @@ def register_extra(daemon) -> None:
 
     @daemon.handler("download_arm")
     async def _download_arm(d, args):
-        """Record downloads from now on. Only an attached Chrome and the nodriver backend need it:
-        other sessions do so from the start."""
+        """Record downloads from now on. Only an attached Chrome needs it: other sessions do so from the start."""
         from .browser import arm_downloads
         s = _session(d)
         arm_downloads(s)
@@ -1056,7 +1055,7 @@ def register_extra(daemon) -> None:
     # fingerprint-correct at the TLS+HTTP2 layer. HARD LIMIT: no JavaScript, so
     # it does NOT defeat a DataDome/Kasada/Turnstile JS challenge — fall back to
     # the real browser for those. Optional dep (`vibatchium[fetch]`), import-
-    # guarded like the nodriver backend. Lives in its own `fetch` cap bucket
+    # guarded. Lives in its own `fetch` cap bucket
     # (authenticated arbitrary-URL egress is higher blast-radius than browsing).
     @daemon.handler("fetch")
     async def _fetch(d, args):

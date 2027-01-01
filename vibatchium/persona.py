@@ -45,8 +45,7 @@ a persona.json planted inside such a dir is ignored), generated ONCE from a rand
 come back with the same screen on every launch and every self-heal relaunch (a
 logged-in account whose monitor changes size every restart is its own tell).
 Default sessions launch byte-identically to before: no persona.json, no args.
-Headless patchright only; headed/attach sessions already have a real screen and
-window, and the nodriver backend spawns Chrome itself.
+Headless only; headed/attach sessions already have a real screen and window.
 """
 from __future__ import annotations
 

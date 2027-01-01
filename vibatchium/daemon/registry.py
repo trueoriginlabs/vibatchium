@@ -693,7 +693,7 @@ class SessionRegistry:
                 bin_kw = {"executable_path": binary} if binary else {}
                 _keep_logins(profile_dir)
                 sess = await _starting.launch(
-                    _backends.launch("patchright", profile_dir, headless=headless, pw=pw, **bin_kw),
+                    _backends.launch(profile_dir, headless=headless, pw=pw, **bin_kw),
                     note, _backends.close)
                 # Only stash if still unclaimed (might race with real create)
                 if name not in self._entries and name not in self._warm_sessions and not note.closed:
@@ -952,7 +952,6 @@ class SessionRegistry:
         *,
         profile_dir: Path | None = None,
         headless: bool = False,
-        backend: str = "patchright",
         ephemeral: bool = False,
     ) -> SessionEntry:
         """Launch Chrome for a new session. `mutate_lock` is taken for it, if the caller doesn't hold
@@ -970,9 +969,6 @@ class SessionRegistry:
                 Sec-CH-UA client hints don't leak in new-headless mode (already
                 report `Google Chrome`). Residual headless tells (SwiftShader
                 WebGL, 800x600 screen, 0px scrollbar) remain — headed clears those.
-          backend: 'patchright' (default), 'nodriver', or 'auto'.
-                   nodriver requires `pip install vibatchium[nodriver]` and
-                   uses its hardened launch flags + Patchright connect_over_cdp.
           ephemeral: delete the profile dir when this session closes (one-shot
                    work that should leave no state on disk). Never deletes the
                    'default' profile.
@@ -989,10 +985,10 @@ class SessionRegistry:
 
             async def bring() -> SessionEntry:
                 await note.wait_for_a_place(self._starting)
-                return await self._start(note, headless=headless, backend=backend)
+                return await self._start(note, headless=headless)
             entry = await self._bring_up(note, bring)
-        log.info("session created name=%s profile=%s mode=%s backend=%s",
-                 name, pdir, entry.session.mode, backend)
+        log.info("session created name=%s profile=%s mode=%s backend=patchright",
+                 name, pdir, entry.session.mode)
         return entry
 
     async def _bring_up(self, note: _starting.Starting, bring) -> SessionEntry:
@@ -1084,19 +1080,15 @@ class SessionRegistry:
         if name not in self._warm_sessions and name not in self._warm_tasks:       # see _start
             self._check_memory(name)
 
-    def check_launch(self, name: str, pdir: Path, backend: str, binary: str | None) -> None:
+    def check_launch(self, name: str, pdir: Path, binary: str | None) -> None:
         """Raise if it is certain that the launch would: the launch asks the same again. Writes nothing.
         ``binary``: what the start saves first, "" if it takes the saved one away, None if that stays."""
         there = next(p for p in (pdir, *pdir.parents) if os.path.lexists(p))
         if not there.is_dir() or not os.access(there, os.W_OK | os.X_OK):
             raise RuntimeError(f"{pdir} can't be a profile: {there} is no folder, or vb can't write there")
         self._saved_proxy(name, pdir)
-        from . import backends as _backends
         from ..browser_binary import resolve_browser_binary
-        path, source = resolve_browser_binary(pdir, name=name, **({} if binary is None else {"pinned": binary or None}))
-        _backends.check_binary(backend, path, source)
-        if backend == "nodriver":
-            _backends.nodriver_library()
+        resolve_browser_binary(pdir, name=name, **({} if binary is None else {"pinned": binary or None}))
 
     def _check_memory(self, name: str) -> None:
         """0.12.0: the memory admission floor. Opt-in; default 0 = no-op. Raised as SessionLimitError so
@@ -1155,7 +1147,7 @@ class SessionRegistry:
                     f"work via `vb explore` (off-budget ephemeral lane)."
                 )
 
-    async def _start(self, note: _starting.Starting, *, headless: bool, backend: str) -> SessionEntry:
+    async def _start(self, note: _starting.Starting, *, headless: bool) -> SessionEntry:
         """The part of `create` that takes long. Without `mutate_lock`: the note keeps others away."""
         name, pdir, ephemeral = note.name, note.profile_dir, note.ephemeral
         pdir.mkdir(parents=True, exist_ok=True)
@@ -1183,7 +1175,7 @@ class SessionRegistry:
         from ..persona import load_session_persona
         persona_cfg = load_session_persona(pdir)
         # Wave 6.1b: prefer a pre-warmed session if one is available for this
-        # name AND the requested config matches (backend, headless, no proxy,
+        # name AND the requested config matches (headless, no proxy,
         # no geo, no gpu, no scale). Proxy-/geo-/gpu-/scale-configured sessions
         # always launch fresh because the warm session was launched without those
         # overrides.
@@ -1199,8 +1191,7 @@ class SessionRegistry:
         note.stop_if_closed()
         warm = self._warm_sessions.pop(name, None)
         await self._send_away_warm(pdir)        # that of another name
-        fits = (warm is not None and backend == "patchright"
-                and warm.profile_dir == pdir and warm.headless == headless
+        fits = (warm is not None and warm.profile_dir == pdir and warm.headless == headless
                 and proxy_cfg is None and geo_cfg is None
                 and not gpu_on  # prewarm never launches with GPU, so gpu_on=True → cold
                 and display_cfg is None  # ...nor with a device-scale pin
@@ -1230,15 +1221,13 @@ class SessionRegistry:
             # to spawning a Chrome. (Keeping it out of the signature also means the
             # relaunch/self-heal path and this one are literally the same code.)
             sess = await self._launch_for(name, profile_dir=pdir,
-                                          headless=headless, backend=backend,
+                                          headless=headless,
                                           proxy_cfg=proxy_cfg, geo_cfg=geo_cfg,
                                           gpu_on=gpu_on, gpu_node=gpu_node)
         sess.flags = getattr(sess, "flags", {}) if hasattr(sess, "flags") else {}
         entry = SessionEntry(name=name, profile_dir=pdir, session=sess,
                              ephemeral=ephemeral)
-        # Stash backend choice on the entry so observability tools and the
-        # status handler can report which stealth stack is in use per session.
-        entry.flags["backend"] = backend
+        entry.flags["backend"] = "patchright"       # for `fingerprint` and the live view
         return entry
 
     @staticmethod
@@ -1306,7 +1295,7 @@ class SessionRegistry:
         return proxy_cfg, geo_cfg, gpu_on, gpu_node
 
     async def _launch_for(self, name: str, *, profile_dir: Path,
-                          headless: bool, backend: str,
+                          headless: bool,
                           proxy_cfg=_UNSET, geo_cfg=_UNSET, gpu_on=_UNSET,
                           gpu_node=_UNSET,
                           allow_install: bool = True) -> BrowserSession:
@@ -1340,9 +1329,8 @@ class SessionRegistry:
         # quietly on channel Chrome. Raises on an unusable pin — see
         # browser_binary.py for why that fails instead of degrading.
         from ..browser_binary import resolve_browser_binary
-        binary, binary_source = resolve_browser_binary(profile_dir, name=name)
-        bin_kw = ({"executable_path": binary, "executable_source": binary_source}
-                  if binary else {})
+        binary, _ = resolve_browser_binary(profile_dir, name=name)
+        bin_kw = {"executable_path": binary} if binary else {}
         # 0.20.0: the persona is read here unconditionally, exactly like the
         # display posture, so a self-heal relaunch keeps the same screen. Passed
         # only when set: a default launch keeps the pre-0.20 keyword set.
@@ -1361,7 +1349,7 @@ class SessionRegistry:
             _keep_logins(profile_dir)
             try:
                 return await _starting.launch(_backends.launch(
-                    backend, profile_dir, headless=headless, pw=pw, proxy=proxy_cfg,
+                    profile_dir, headless=headless, pw=pw, proxy=proxy_cfg,
                     timezone_id=(geo_cfg or {}).get("timezone_id"), gpu=bool(gpu_on),
                     gpu_node=gpu_node,
                     device_scale_factor=(display_cfg or {}).get("scale"), **bin_kw), note, _backends.close)
@@ -1440,7 +1428,6 @@ class SessionRegistry:
         sess = await asyncio.wait_for(
             self._launch_for(name, profile_dir=entry.profile_dir,
                              headless=old.headless,
-                             backend=entry.flags.get("backend", "patchright"),
                              allow_install=False),  # see _launch_for: no install under wait_for(30)
             timeout=30)
         # A concurrent session_close/session_delete (mutate_lock — disjoint from
@@ -1479,8 +1466,7 @@ class SessionRegistry:
         entry.last_recovered_at = time.time()
         entry.touch()
         log.warning("self-heal: RELAUNCHED session %s (recovered=%d) "
-                    "headless=%s backend=%s", name, entry.recovered,
-                    old.headless, entry.flags.get("backend", "patchright"))
+                    "headless=%s", name, entry.recovered, old.headless)
         return entry
 
     async def attach(self, name: str, cdp_url: str) -> SessionEntry:

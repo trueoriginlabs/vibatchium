@@ -78,14 +78,11 @@ defend or extend that, not chase a commodity the giants already own.
 
    - **patchright** already passes it — every running session's renderer
      cmdline carries it. Adding it again changes nothing.
-   - **nodriver** never enables `AutomationControlled` in the first place: its
-     13 default browser args do not include `--enable-automation`, which is what
-     turns that blink feature on. Disabling something nothing enabled is noise.
    - **attach** connects to a Chrome that is *already running*. No launch flag
      can be added after the fact — the only fix there is telling the operator to
      pass it themselves, which the README's attach section now does.
 
-   If you believe a specific backend is missing it, check
+   If you believe it is missing, check
    `/proc/<renderer-pid>/cmdline` on a live session first. That is a two-minute
    check and it has settled this question twice.
 

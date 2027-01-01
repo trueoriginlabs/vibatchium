@@ -99,7 +99,7 @@ vb --session work fetch https://api.example.com/v1/me
 vb search "site reliability postmortem" -n 20 --urls
 ```
 
-**Status:** alpha, active development. **4,571 tests** green in CI (Linux,
+**Status:** alpha, active development. **4,557 tests** green in CI (Linux,
 Python 3.11–3.14). Coding agents: read [`AGENTS.md`](AGENTS.md) first — the
 one-call recipes and the traps worth skipping.
 
@@ -289,9 +289,6 @@ measured without it are a floor rather than what a GPU-backed deployment gets.
 | sannysoft | patchright | off | real | 100 | OK | 17.78s |
 | creepjs | patchright | off | real | 44 | OK | 7.88s |
 | brotector | patchright | off | real | 10 | OK | 7.13s |
-| sannysoft | nodriver | off | real | 100 | OK | 19.85s |
-| creepjs | nodriver | off | real | 44 | OK | 9.72s |
-| brotector | nodriver | off | real | 10 | OK | 7.73s |
 <!-- /vibatchium-evals -->
 
 **Read these honestly — two of the three are bad.**
@@ -317,12 +314,6 @@ measured without it are a floor rather than what a GPU-backed deployment gets.
   target-scoped and would reintroduce a main-vs-worker mismatch that is a
   *stronger* tell than either leak alone. Publishing this rather than dropping
   the target is the point — a suite that only reports its wins is marketing.
-- **`nodriver` scores identically to `patchright` on all three,** and is to be
-  removed in 0.28.0. It buys nothing measurable *on static scoreboards*; its case rests on the
-  automation-protocol axis these targets don't probe. An earlier run had
-  `nodriver` slightly *ahead* on creepjs (50 vs 44) — but that run silently
-  denied it the GPU while patchright got a real one, so it was scoring from
-  behind. Once both arms get a real renderer the difference disappears.
 
 > **What these do and don't cover.** These are *fingerprint scoreboards* —
 > the static axis. Through 2026 the major anti-bot vendors moved to
@@ -369,7 +360,7 @@ never capture a modal, a hover, or a logged-in view. `--scale` does both.
 `screen == viewport`, and `start` says so with `screen_coherent: false`. Don't
 point a scaled session at a Cloudflare/DataDome wall; browse on a normal one and
 scale a separate session for the picture. Cold start only (`scale_pending` on a
-live session), Patchright only (`scale_ignored` on nodriver), and
+live session), and
 `max_screenshot_px` is denominated in *device* pixels — at 2× a tall page
 truncates at half the CSS height. Details in [`AGENTS.md`](AGENTS.md), under *Retina / 2× captures*.
 
@@ -669,4 +660,4 @@ else, get it in writing.
 
 ## License
 
-Apache-2.0 core. Every default-install extra is permissive too — the `fetch` lane's curl_cffi is **MIT**. The only copyleft option is the opt-in `nodriver` backend (AGPL-3.0, to be removed in 0.28.0) — consult licensing before integrating it commercially. Nothing GPL/AGPL ships in the base install or `[all]`.
+Apache-2.0 core. Every default-install extra is permissive too — the `fetch` lane's curl_cffi is **MIT**. No extra is GPL or AGPL.

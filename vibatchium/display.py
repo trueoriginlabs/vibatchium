@@ -53,9 +53,7 @@ truncates at half the CSS height at scale 2, which is the honest answer.
 
 Resolution: per-session ``display.json`` ``{"scale": float}``, persisted and
 never re-derived, so a self-heal relaunch carries the posture forward exactly
-like gpu.json. Patchright-only: the nodriver backend connects over CDP to a
-context it did not create, so it cannot apply a context option (`start` reports
-``scale_ignored`` rather than silently dropping it).
+like gpu.json.
 """
 from __future__ import annotations
 

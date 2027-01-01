@@ -181,37 +181,6 @@ async def test_viewport_alone_does_not_drop_no_viewport(monkeypatch, tmp_path):
 # ─── backend dispatch ───────────────────────────────────────────────────
 
 
-async def test_backends_launch_threads_scale_to_patchright(monkeypatch, tmp_path):
-    from vibatchium.daemon import backends as B
-    seen = {}
-
-    async def _fake(profile_dir, **kw):
-        seen.update(kw)
-        return SimpleNamespace()
-
-    monkeypatch.setattr(B, "launch_patchright_session", _fake)
-    await B.launch("patchright", tmp_path, headless=True, device_scale_factor=2,
-                   viewport={"width": 800, "height": 600})
-    assert seen["device_scale_factor"] == 2
-    assert seen["viewport"] == {"width": 800, "height": 600}
-
-
-async def test_backends_launch_drops_scale_for_nodriver(monkeypatch, tmp_path):
-    # nodriver spawns Chrome itself and we connect_over_cdp to a context we did NOT
-    # create — a context-creation option can't apply. It must not be forwarded (that
-    # would be a TypeError), and `start` reports scale_ignored instead.
-    from vibatchium.daemon import backends as B
-    seen = {}
-
-    async def _fake(profile_dir, **kw):
-        seen.update(kw)
-        return SimpleNamespace()
-
-    monkeypatch.setattr(B, "launch_nodriver_session", _fake)
-    await B.launch("nodriver", tmp_path, headless=True, device_scale_factor=2)
-    assert "device_scale_factor" not in seen
-
-
 # ─── registry: self-heal re-read + warm-claim guard (no browser) ────────
 
 
@@ -229,7 +198,7 @@ async def test_launch_for_rereads_display_json_on_relaunch(monkeypatch, tmp_path
     monkeypatch.setattr(reg, "_ensure_pw", _mk_async(object()))
     seen = {}
 
-    async def _fake_launch(backend, profile_dir, **kw):
+    async def _fake_launch(profile_dir, **kw):
         seen.clear()
         seen.update(kw)
         return SimpleNamespace(mode="launch")
@@ -237,20 +206,17 @@ async def test_launch_for_rereads_display_json_on_relaunch(monkeypatch, tmp_path
     monkeypatch.setattr(_backends, "launch", _fake_launch)
 
     display.save_session_display(tmp_path, {"scale": 2})
-    await reg._launch_for("s", profile_dir=tmp_path, headless=True,
-                          backend="patchright")
+    await reg._launch_for("s", profile_dir=tmp_path, headless=True)
     assert seen["device_scale_factor"] == 2.0
 
     # A mid-life change is picked up on the next relaunch, like `vb gpu set`.
     display.save_session_display(tmp_path, {"scale": 3})
-    await reg._launch_for("s", profile_dir=tmp_path, headless=True,
-                          backend="patchright")
+    await reg._launch_for("s", profile_dir=tmp_path, headless=True)
     assert seen["device_scale_factor"] == 3.0
 
     # ...and clearing it returns the session to the default posture.
     display.save_session_display(tmp_path, None)
-    await reg._launch_for("s", profile_dir=tmp_path, headless=True,
-                          backend="patchright")
+    await reg._launch_for("s", profile_dir=tmp_path, headless=True)
     assert seen["device_scale_factor"] is None
 
 

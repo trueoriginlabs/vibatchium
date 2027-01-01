@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import click
 
 from . import __version__, updates
-from .gone import CLI_NAMES, GONE, USE_SECRET, cli_refusal
+from .gone import CLI_NAMES, GONE, NODRIVER, USE_SECRET, cli_refusal, refusal
 from .client import call as _ask, daemon_is_running, DaemonError, DaemonNotRunning
 from .daemon.paths import PROFILES_DIR
 from .proxy import cut_login
@@ -479,11 +479,8 @@ def _cli_resolve_headless(explicit, *, isatty: bool) -> bool:
                    "`VIBATCHIUM_DEFAULT_HEADLESS=1` forces headless; "
                    "explicit --headless / --headed always wins.")
 @click.option("--backend", default="patchright",
-              type=click.Choice(["patchright", "nodriver", "auto"]),
-              help="Stealth backend. patchright (default) = current Patchright stack. "
-                   "nodriver = launch via the nodriver library (needs vibatchium[nodriver]); "
-                   "to be removed in 0.28.0. "
-                   "auto = start with patchright, advisory on first wall.")
+              type=click.Choice(["patchright", "auto", "nodriver"]), metavar="patchright|auto",
+              help="There is only one left, patchright. auto is the same.")
 @click.option("--ephemeral", is_flag=True,
               help="Delete this session's profile dir when it closes. For one-shot "
                    "work that shouldn't leave cookies/login state on disk — prevents "
@@ -502,14 +499,14 @@ def _cli_resolve_headless(explicit, *, isatty: bool) -> bool:
                    "Playwright refuses it with no_viewport, so a scaled session "
                    "PINS a viewport (1280x800; resize with `vb viewport`) and "
                    "emulates device metrics — a capture posture, not one to point "
-                   "at Cloudflare. `--scale 1` clears it. Patchright backend only.")
+                   "at Cloudflare. `--scale 1` clears it.")
 @click.option("--browser-binary", "browser_binary", default=None, metavar="PATH",
               help="Launch this Chromium executable instead of the system Chrome "
                    "channel (persisted per session like --gpu/--scale, so a "
                    "self-heal relaunch reuses it). `--browser-binary \"\"` clears "
                    "it. VIBATCHIUM_BROWSER_BINARY in the daemon's env sets a "
                    "daemon-wide default. Operator-only: refused over MCP. "
-                   "Patchright backend only. Branded channel Chrome stays the "
+                   "Branded channel Chrome stays the "
                    "stealth default — a Chromium/CfT build is a different "
                    "fingerprint.")
 @click.pass_context
@@ -521,6 +518,8 @@ def start(ctx, profile, headless, backend, ephemeral, gpu, scale, browser_binary
     (headless). Set `--headless` / `--headed` to override, or
     `VIBATCHIUM_DEFAULT_HEADLESS=1` to force headless everywhere.
     """
+    if why := refusal("start", {"backend": backend}):
+        _gone(why)
     args = {}
     if profile:
         args["profile"] = profile
@@ -2828,7 +2827,7 @@ def download():
 @download.command("arm")
 @click.pass_context
 def download_arm(ctx):
-    """Record downloads in an attached Chrome or with the nodriver backend. Other sessions do it by themselves."""
+    """Record downloads in an attached Chrome. Other sessions do it by themselves."""
     _emit(call("download_arm"), ctx.obj["json"])
 
 
@@ -3191,11 +3190,11 @@ def secret(args):
 def evals():
     """Run the stealth-eval benchmark matrix and emit markdown/JSON tables.
 
-    Replaces the README's '70-90%' guesses with measured numbers per backend
-    and per humanize-on/off. Use in CI with --min-score to catch regressions.
+    Replaces the README's '70-90%' guesses with measured numbers,
+    per humanize-on/off. Use in CI with --min-score to catch regressions.
 
         vb evals run                                # default matrix → markdown
-        vb evals run --backends patchright,nodriver --humanize on,off
+        vb evals run --humanize on,off
         vb evals run --json --out evals.json
         vb evals run --update-readme                # patches README in-place
         vb evals run --min-score 80                 # exit 1 if any cell <80
@@ -3206,7 +3205,7 @@ def evals():
 @click.option("--targets", default="sannysoft",
               help="Comma-separated target names or URLs (default: sannysoft).")
 @click.option("--backends", default="patchright",
-              help="Comma-separated backend names. nodriver requires vibatchium[nodriver].")
+              help="There is only one left, patchright.")
 @click.option("--humanize", default="off",
               help="Comma-separated 'on','off' modes (default: off).")
 @click.option("--settle-ms", default=5000, type=int)
@@ -3230,6 +3229,8 @@ def evals_run(ctx, targets, backends, humanize, settle_ms, out_path,
     from . import evals as _evals
     targets_list = [t.strip() for t in targets.split(",") if t.strip()]
     backends_list = [b.strip() for b in backends.split(",") if b.strip()]
+    if "nodriver" in backends_list:
+        _gone(NODRIVER)
     humanize_modes = []
     for m in humanize.split(","):
         m = m.strip().lower()
@@ -4160,9 +4161,7 @@ def fingerprint(ctx, target, url, extract, settle_ms):
       creepjs    — CreepJS canvas/audio/timing detector
       brotector  — Brotector (Patchright authors' own gauntlet)
 
-    Use to replace the README's '70-90%' guesses with measured numbers per
-    backend. Run with `--backend nodriver` (via `vb start --backend ...`)
-    to compare stealth stacks on the same target.
+    Use to replace the README's '70-90%' guesses with measured numbers.
     """
     args = {"target": target, "settle_ms": settle_ms}
     if url:

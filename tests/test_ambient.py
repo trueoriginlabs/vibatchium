@@ -104,7 +104,7 @@ class FakePage:
         return [c for c in self.calls if c[0] == "move"]
 
 
-def _daemon(monkeypatch, page=None, *, mode="launch", backend="patchright"):
+def _daemon(monkeypatch, page=None, *, mode="launch"):
     monkeypatch.setenv("VIBATCHIUM_PLUGINS", "0")
     from vibatchium.daemon.server import Daemon
     d = Daemon()
@@ -113,7 +113,6 @@ def _daemon(monkeypatch, page=None, *, mode="launch", backend="patchright"):
         context=types.SimpleNamespace(pages=[page]), page=page, crashed=CrashedTabs(), **NO_INPUTS, frame_ref=None,
         mode=mode, headless=True)
     e = SessionEntry(name="t", profile_dir=Path("/tmp/vbtest-ambient"), session=sess)
-    e.flags["backend"] = backend
     page.entry = e
     d.registry._entries["t"] = e
     return d, e, page
@@ -439,12 +438,9 @@ async def test_disable_and_reap_stop_the_task(monkeypatch):
     assert st.task.done() and not d._ambient.is_on("t")
 
 
-async def test_refused_on_attach_and_nodriver(monkeypatch):
+async def test_refused_on_attach(monkeypatch):
     d, e, _ = _daemon(monkeypatch, mode="attach")
     with pytest.raises(RuntimeError, match="attach"):
-        d._ambient.enable("t", e)
-    d, e, _ = _daemon(monkeypatch, backend="nodriver")
-    with pytest.raises(RuntimeError, match="patchright"):
         d._ambient.enable("t", e)
 
 

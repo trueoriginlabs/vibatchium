@@ -4,11 +4,10 @@ Runs the `fingerprint` scorer across a matrix of (target × backend × humanize)
 and emits a markdown/JSON table. Used to:
   - replace the README's "70-90%" guesses with measured numbers
   - prove regressions in CI (--min-score gates pass-rate)
-  - compare backends on the same targets
 
 Cells in the matrix:
   - target: sannysoft | creepjs | brotector (built-ins) or custom URL
-  - backend: patchright (default) | nodriver
+  - backend: patchright
   - humanize: on | off
 
 For each cell, we spawn an isolated session (`vibatchium_evals_<uuid>`),
@@ -39,7 +38,7 @@ log = logging.getLogger("vibatchium.evals")
 
 
 BUILTIN_TARGETS = ("sannysoft", "creepjs", "brotector")
-BUILTIN_BACKENDS = ("patchright",)  # nodriver is opt-in; user passes explicitly
+BUILTIN_BACKENDS = ("patchright",)
 
 
 def run_eval_matrix(client_call, *, targets=BUILTIN_TARGETS,

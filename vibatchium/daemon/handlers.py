@@ -1024,7 +1024,8 @@ def register_all(daemon) -> None:
         # whole daemon back into headed. Interactive `vb start` sends headed
         # explicitly so humans at a terminal still get a window.
         headless = resolve_headless(args)
-        backend = args.get("backend") or "patchright"
+        if why := refusal("start", args):
+            raise ValueError(why)
 
         # First everything that can refuse this start, then what it writes: a refused one leaves
         # nothing behind. `check_start` and `create` below are under one `mutate_lock`.
@@ -1045,7 +1046,7 @@ def register_all(daemon) -> None:
                 refuse_throwaway(profile_dir)
         else:
             from .backends import check_backend
-            check_backend(backend)
+            check_backend(args.get("backend") or "patchright")
             # Honesty guard: a headed launch on a display-less daemon is doomed —
             # Chromium exits with "Missing X server or $DISPLAY" and shows no window
             # (the recurring "I don't see a headed session" trap). Refuse BEFORE the
@@ -1055,7 +1056,7 @@ def register_all(daemon) -> None:
             if _no_display:
                 raise HeadedNoDisplayError(_no_display)
             d.registry.check_start(name, profile_dir, want_ephemeral)
-            d.registry.check_launch(name, profile_dir, backend, binary)
+            d.registry.check_launch(name, profile_dir, binary)
 
         # `--browser-binary PATH` persists to browser.json, the same pattern as
         # --gpu/--scale below: before the already-running return, resolved from disk
@@ -1143,7 +1144,7 @@ def register_all(daemon) -> None:
         ephemeral = want_ephemeral
         entry = await d.registry.create(
             name, profile_dir=profile_dir, headless=headless,
-            backend=backend, ephemeral=ephemeral,
+            ephemeral=ephemeral,
         )
         if fspolicy.in_agent_scope():
             entry.flags["agent_started"] = True
@@ -1151,7 +1152,7 @@ def register_all(daemon) -> None:
         out = {"started": True, "mode": "launch",
                "session": name, "profile": str(entry.profile_dir),
                "profile_name": entry.profile_dir.name,
-               "backend": backend, "ephemeral": ephemeral,
+               "backend": "patchright", "ephemeral": ephemeral,
                "gpu": bool(getattr(entry.session, "gpu", False)),
                "scale": float(getattr(entry.session, "device_scale_factor", 1.0)),
                # None = channel Chrome. The version is what the browser itself
@@ -1166,14 +1167,13 @@ def register_all(daemon) -> None:
             out["note"] = ("WebGL renderer is real; screen still == viewport in "
                            "headless (v1 is WebGL-only)")
         else:
-            # GPU was configured-on but the effective launch is NOT GPU (nodriver
-            # backend ignores it, headed no-op, or the host has no render node) —
+            # GPU was configured-on but the effective launch is NOT GPU (headed
+            # no-op, or the host has no render node) —
             # surface it in the RESPONSE, not just the daemon log, so `--gpu` never
             # silently contradicts itself.
             from ..gpu import load_session_gpu
             if (load_session_gpu(profile_dir) or {}).get("on"):
-                reason = ("nodriver backend (patchright-only in v1)" if backend == "nodriver"
-                          else "headed (GPU is headless-only)" if not headless
+                reason = ("headed (GPU is headless-only)" if not headless
                           else "no accessible /dev/dri/renderD* on this host")
                 out["gpu_ignored"] = True
                 out["note"] = f"GPU WebGL configured but not applied: {reason}"
@@ -1196,31 +1196,8 @@ def register_all(daemon) -> None:
                   f"`vb viewport W H` — the scale survives). This is a capture "
                   f"posture: device metrics are emulated, so screen == viewport. "
                   f"Use an unscaled session for walls.")
-        else:
-            # Configured-on but the effective launch is 1x — only the nodriver
-            # backend can do that (connect_over_cdp can't set a context-creation
-            # option). Surface it in the RESPONSE like gpu_ignored, never a silent
-            # drop. Read from disk, not from this call's args, so a session that
-            # persisted a scale earlier still reports the mismatch on a bare start.
-            from ..display import load_session_display
-            _want = (load_session_display(profile_dir) or {}).get("scale")
-            if _want:
-                out["scale_ignored"] = True
-                _note(f"scale {_want}x configured but not applied: {backend} "
-                      f"backend (deviceScaleFactor is a context-creation option; "
-                      f"patchright-only)")
-        # A configured binary the launch didn't use can only be the env default
-        # on nodriver (a per-session pin there is refused before launch). Say so
-        # rather than let `browser_binary: null` read as "not configured".
-        if out["browser_binary"] is None:
-            from ..browser_binary import ENV_BROWSER_BINARY
-            _env_bin = (os.environ.get(ENV_BROWSER_BINARY) or "").strip()
-            if _env_bin:
-                out["browser_binary_ignored"] = True
-                _note(f"{ENV_BROWSER_BINARY}={_env_bin} not applied: {backend} "
-                      f"backend spawns its own Chrome (patchright-only)")
         # 0.20.0: persona — report what was applied, or why a configured one
-        # wasn't (headed / scaled / nodriver), never a silent drop.
+        # wasn't (headed / scaled), never a silent drop.
         _p = getattr(entry.session, "persona", None)
         if _p:
             out["persona"] = {"screen": "x".join(map(str, _p["screen"])),
@@ -1228,8 +1205,7 @@ def register_all(daemon) -> None:
         else:
             from ..persona import load_session_persona
             if load_session_persona(profile_dir):
-                reason = ("nodriver backend (patchright-only)" if backend == "nodriver"
-                          else "headed (the real display owns screen/window)"
+                reason = ("headed (the real display owns screen/window)"
                           if not headless else "scaled capture posture "
                           "(viewport emulation owns the screen)")
                 out["persona_ignored"] = True
@@ -2917,12 +2893,11 @@ def register_all(daemon) -> None:
                      "status=%s title=%r",
                      name, wall, s.page.url, status, title[:80])
             entry = d.registry.get(name)
-            current_backend = entry.flags.get("backend") if entry else None
             if wall in ("cloudflare", "reddit", "kasada"):
                 out["advice"] = _wall_advice(
                     wall, url=s.page.url, name=name, title=title,
                     prof=entry.profile_dir.name if entry else name)
-            elif current_backend in (None, "patchright"):
+            else:
                 # Headed drops the headless screen/GPU/scrollbar tells the UA
                 # override can't reach, and keeps the cookies (same profile).
                 # Copy-paste-safe URL (walled URLs carry bare `&`/`?`), and point

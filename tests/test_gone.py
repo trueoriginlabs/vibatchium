@@ -107,7 +107,8 @@ async def test_mcp_and_rest_say_so_under_any_caps(monkeypatch):
     ["act", "fill Password with hunter2"], ["--session", "s", "observe", "hunter2", "--llm"], ["observe-clear-cache"],
     ["vision-type", "the box", "hunter2"], ["vision", "budget", "--reset", "all"], ["vision"],
     ["handle", "create", "hunter2"], ["handle", "clear"],
-    ["skill", "write", "x.test", "--body", "hunter2"]])
+    ["skill", "write", "x.test", "--body", "hunter2"],
+    ["start", "--backend", "nodriver"], ["evals", "run", "--backends", "patchright,nodriver"]])
 def test_the_cli_says_so_without_calling_the_daemon(monkeypatch, args):
     monkeypatch.setattr("vibatchium.cli.call", lambda *a, **k: pytest.fail("called the daemon"))
     r = CliRunner().invoke(cli, args)

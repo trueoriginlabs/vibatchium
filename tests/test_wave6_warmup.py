@@ -56,7 +56,7 @@ async def test_headed_request_does_not_claim_headless_prewarm(monkeypatch):
     from .local_site import PAGE
     calls = {"launch": 0, "closed": []}
 
-    async def fake_launch(backend, pdir, *, headless, pw=None, proxy=None,
+    async def fake_launch(pdir, *, headless, pw=None, proxy=None,
                           timezone_id=None, gpu=False, gpu_node=None,
                           device_scale_factor=None, viewport=None):
         calls["launch"] += 1

@@ -406,6 +406,7 @@ They answer with one line that says what to use instead.
 | `observe`, `observe-clear-cache` | `map`, then `click @e3` |
 | `research` | `read URL`, or `explore URL -o DIR` with a folder for each page. `research` marked text that reads like instructions to an agent in what it saved, these two only report it, and `explore -o` not in the file. To have it marked there, run `safety set wrap` first, or start the daemon with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. Its profiles are still there: `session delete research-1`, and so on |
 | `skill ...`, `VIBATCHIUM_SKILLS` | your agent's own instructions. The notes are still there, as Markdown files in `~/.config/vibatchium/skills` |
+| `start --backend nodriver` | `start` |
 | `vision-click`, `vision-find`, `vision-type`, `vision ...` | `screenshot -o page.png`, look at it, `mouse click X Y`, then `type :focus TEXT`. After `start --scale 2`, divide X and Y by 2 |
 
 ## Going in 0.28.0
@@ -416,7 +417,6 @@ These still work, and say so once per session. If you or your user needs one, sa
 | Going | Instead |
 |-|-|
 | `profile list / new / use / delete` | `session list / new / use / delete`. With `--json`, `session list` has objects with a `name` where `profile list` has names |
-| `start --backend nodriver` | `start` |
 
 ## Logins
 
@@ -497,7 +497,7 @@ $VB oracle run                   # grade the BEHAVIOURAL axis (trajectory/dwell/
 $VB oracle ambient               # pointer events per page view / per idle gap, ambient off-vs-on, + a no-click/no-hover safety audit
 $VB --session work persona set   # stable per-identity screen/window (+ balanced GPU node) — default headless sessions all report 800x600; applies next start (or self-heal relaunch)
 $VB fleet-check --spawn 4 --before-after   # twin score across sessions on this box, before vs after personas
-$VB evals run --min-score 80     # fingerprint scoreboard matrix per backend — CI regression gate
+$VB evals run --min-score 80     # fingerprint scoreboard matrix — CI regression gate
 $VB bench run --live --targets-file t.json   # cold pass-rate against real Cloudflare/DataDome/PerimeterX walls
 ```
 
@@ -588,8 +588,6 @@ Three things that will otherwise cost you an afternoon:
   below.)
 - `max_screenshot_px` is denominated in **device** pixels, so at 2× a tall page
   truncates at half the CSS height it used to. That's arithmetic, not a bug.
-- Patchright only. The nodriver backend connects over CDP to a context it didn't
-  create; you get `scale_ignored: true` in the response.
 
 `viewport` reports `scale` + `device_width`/`device_height` on a scaled session —
 read it instead of multiplying by hand.
@@ -628,8 +626,7 @@ and start to apply.
   infobar and a fingerprint signal).
 - **Stealth:** branded channel Chrome stays the default for a reason. A
   Chromium/CfT build is a different fingerprint; don't point one at a wall to
-  "try something". Patchright only: nodriver refuses a session pin and skips the
-  env default (`browser_binary_ignored: true`).
+  "try something".
 - **Brave** works headless with its own client hints (`"Chromium";v="148",
   "Brave";v="148", …`). Until 2026-11-03 the headless UA override blanked them
   (`sec-ch-ua` empty), because Brave ships `UACHOverrideBlank` on.
@@ -669,7 +666,7 @@ not a native window.
 ## Output
 
 - `explore` → JSON to stdout `{url, title, text, screenshot_path?, screenshot_reason?, status, elapsed_ms, closed, blocked?, hint?, walled?, advice?, check_waited_ms?, still_rendering?, queued_ms?}`. `blocked: true` means a 401/403/429/503 or a bot check that vb recognises (`walled`), also with status 200: the text is most likely not the page, and for a check `advice` says what can be done. If Cloudflare checks the browser by itself ("Just a moment..."), `explore` waits up to 20 s for the real page (`check_waited_ms`), less if the check shows a box for a person to tick; `go` doesn't wait. **Text-first.** The MCP tool captures a screenshot *only* as a fallback when the page yields no usable text or is walled (`screenshot` = `auto`|`always`|`never`, `min_text_chars` tunes the auto threshold); when it does, the PNG comes back as a viewable image block, not base64. The CLI does the same: `--screenshot` forces one, `--no-screenshot` forbids it. It writes the PNG to a folder of its own (`screenshot_path`), and the first explore after a day deletes it. `-o <dir>` writes a chosen dir + markdown summary, `--inline-screenshot` returns base64 inline.
-- Any session command → `page_events`, first in the answer, if something happened beside it: `{"dialog": "confirm", "message": "Delete order 7?", "answered": "no"}`, `{"new_tab": "https://…", "active": true}` (the session is on it), `{"download": "a.pdf", "index": 0}` (`vb download save 0 PATH`; no `download arm` needed, except after `attach` and with nodriver), `{"script_ended": "…"}`, `{"load_stopped": "…"}` or `{"tab_replaced": "…"}` (the page before was silent, see *A page whose script never ends*). vb answers dialogs by itself: no, unless you pass `click --accept-dialog` or set `vb dialog accept`. It lets a page be left, without an event. `click` and `press` also give `url` if the address changed, `refused_fields` if the browser refused fields of the form, and `still_loading: true` if the click went out but the new page hasn't answered in time: don't click again. The CLI prints one value and says the rest on stderr, in lines that start with `vb: `.
+- Any session command → `page_events`, first in the answer, if something happened beside it: `{"dialog": "confirm", "message": "Delete order 7?", "answered": "no"}`, `{"new_tab": "https://…", "active": true}` (the session is on it), `{"download": "a.pdf", "index": 0}` (`vb download save 0 PATH`; no `download arm` needed, except after `attach`), `{"script_ended": "…"}`, `{"load_stopped": "…"}` or `{"tab_replaced": "…"}` (the page before was silent, see *A page whose script never ends*). vb answers dialogs by itself: no, unless you pass `click --accept-dialog` or set `vb dialog accept`. It lets a page be left, without an event. `click` and `press` also give `url` if the address changed, `refused_fields` if the browser refused fields of the form, and `still_loading: true` if the click went out but the new page hasn't answered in time: don't click again. The CLI prints one value and says the rest on stderr, in lines that start with `vb: `.
 - `back` and `forward` → like `go`: `{url, title, status, still_rendering?, blocked?, …}`, or an error if the tab has no such page, if it doesn't load, or if it was the answer to a form that Chrome hasn't kept (`go` with its address opens it without sending; `reload` refuses such a page too). Another page is loaded again: what its scripts held is gone, and if it sends something by itself when it loads, it sends it again. After 30 s without an answer it is an error, and the tab stays on its page (what that page was still loading is stopped too), unless the error says that it may still move. After `attach`, Chrome may show a page it has kept instead, as it was, with `status: null`. Iframes that such a page adds while it comes back, as pages with ads do, can be missing, and `wait load` and `wait url` can run into their limit, until you `reload`.
 - `type` and `press` → an error if the keys would go elsewhere: it names what has the keyboard. Target the field itself, or its label. They first wait 5 s for a field that is hidden, disabled or (`type`) read-only.
 - `expect` (MCP and SDK, no `vb` command) → `{passed, failures[]}`. Waits up to `timeout_ms` (10 s) until the element, the text and the address are as asked.

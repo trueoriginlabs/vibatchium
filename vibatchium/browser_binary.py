@@ -47,10 +47,6 @@ executable). A pinned binary that vanished FAILS the launch with a pointer to
 the clear command instead of silently running a different browser — unlike a
 corrupt scale, which degrades harmlessly, a swapped browser changes what the
 caller is testing.
-
-Patchright-only. The nodriver backend spawns Chrome itself; a per-session pin is
-refused there, and the env default is ignored (``start`` reports
-``browser_binary_ignored``).
 """
 from __future__ import annotations
 

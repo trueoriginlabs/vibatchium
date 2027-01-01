@@ -51,7 +51,7 @@ def _wire(monkeypatch, procs: dict[int, int]) -> FakeProc:
     return fake
 
 
-def _entry(mode="launch", headless=True, backend="patchright"):
+def _entry(mode="launch", headless=True):
     sess = types.SimpleNamespace(
         context=types.SimpleNamespace(pages=[]),
         page=types.SimpleNamespace(url="about:blank", is_closed=lambda: False,
@@ -59,7 +59,6 @@ def _entry(mode="launch", headless=True, backend="patchright"):
         frame_ref=None, mode=mode, headless=headless, crashed=CrashedTabs(), **NO_INPUTS)
     e = SessionEntry(name="t", profile_dir=Path("/tmp/vbtest-freeze"),
                      session=sess)
-    e.flags["backend"] = backend
     return e
 
 
@@ -92,7 +91,6 @@ def test_eligible_matrix():
     assert freeze.eligible(_entry())
     assert not freeze.eligible(_entry(mode="attach"))     # human's browser?
     assert not freeze.eligible(_entry(headless=False))    # human-driven?
-    assert not freeze.eligible(_entry(backend="nodriver"))
     none_sess = SessionEntry(name="n", profile_dir=Path("/tmp/x"), session=None)
     assert not freeze.eligible(none_sess)
 

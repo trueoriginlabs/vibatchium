@@ -480,22 +480,6 @@ async def test_scaled_launch_ignores_persona(monkeypatch, tmp_path):
     assert sess.persona is None
 
 
-async def test_backends_forward_persona_only_when_set(monkeypatch, tmp_path):
-    from vibatchium.daemon import backends as _backends
-    seen = {}
-
-    async def _fake(profile_dir, **kw):
-        seen.clear()
-        seen.update(kw)
-        return SimpleNamespace()
-
-    monkeypatch.setattr(_backends, "launch_session", _fake)
-    await _backends.launch("patchright", tmp_path, headless=True)
-    assert "persona" not in seen, "default launch grew a keyword (breaks fakes)"
-    await _backends.launch("patchright", tmp_path, headless=True, persona={"v": 1})
-    assert seen["persona"] == {"v": 1}
-
-
 async def test_launch_for_rereads_persona_on_relaunch(monkeypatch, tmp_path):
     from vibatchium.daemon import backends as _backends
     from vibatchium.daemon.registry import SessionRegistry
@@ -503,17 +487,17 @@ async def test_launch_for_rereads_persona_on_relaunch(monkeypatch, tmp_path):
     monkeypatch.setattr(reg, "_ensure_pw", _mk_async(object()))
     seen = {}
 
-    async def _fake_launch(backend, profile_dir, **kw):
+    async def _fake_launch(profile_dir, **kw):
         seen.clear()
         seen.update(kw)
         return SimpleNamespace(mode="launch")
 
     monkeypatch.setattr(_backends, "launch", _fake_launch)
-    await reg._launch_for("s", profile_dir=tmp_path, headless=True, backend="patchright")
+    await reg._launch_for("s", profile_dir=tmp_path, headless=True)
     assert "persona" not in seen
     p = persona.generate_persona("relaunch")
     persona.save_session_persona(tmp_path, p)
-    await reg._launch_for("s", profile_dir=tmp_path, headless=True, backend="patchright")
+    await reg._launch_for("s", profile_dir=tmp_path, headless=True)
     assert seen["persona"] == p
 
 

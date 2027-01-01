@@ -45,7 +45,7 @@ def test_every_notice_says_when_what_instead_and_where_to_object():
 
 @pytest.mark.parametrize("cmd, args, result, what", [
     ("profile_use", {}, {}, "profile"),
-    ("start", {"backend": "nodriver"}, {}, "nodriver"), ("start", {"backend": "auto"}, {}, None), ("start", {}, {}, None),
+    ("start", {}, {}, None),
     ("go", {}, {}, None), ("session_list", {}, {}, None),
     ("checkpoint_save", {}, {}, None), ("eval", {}, {}, None), ("geo_set", {}, {}, None)])
 def test_what_goes(cmd, args, result, what):
@@ -112,13 +112,6 @@ def test_what_the_texts_name_works(vb, wants):
     vb.go("/")
     code, out, err = run(vb, *wants)
     assert code == 0 and "to be removed" not in err, (out, err)
-
-
-def test_nodriver_that_is_not_installed(monkeypatch):
-    from vibatchium.daemon import backends
-    monkeypatch.setitem(sys.modules, "nodriver", None)
-    with pytest.raises(RuntimeError, match="to be removed in vibatchium 0.28.0"):
-        backends.nodriver_library()
 
 
 @pytest.mark.parametrize("display", [None, ":99"])

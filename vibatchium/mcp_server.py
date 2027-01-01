@@ -77,8 +77,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
          "headless": _bool("Headless mode — the MCP default. UA is de-Headless'd "
                            "automatically; headed clears residual GPU/screen tells "
                            "and is worth a retry on hard walls."),
-         "backend": _str("patchright (default) | nodriver | auto. "
-                         "nodriver is to be removed in 0.28.0."),
+         "backend": _str("patchright (default) | auto, which is the same."),
          "ephemeral": _bool("Delete this session's profile dir on close — for "
                             "one-shot work that shouldn't leave login state on "
                             "disk. Prevents profile bloat from per-run sessions.",
@@ -501,7 +500,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
                      "text": _str("Prompt input text on accept.")},
       "required": ["action"]},
      "dialog_policy", None),
-    ("download_arm", "Record downloads in an attached Chrome or with the nodriver backend. Other sessions do it by themselves.",
+    ("download_arm", "Record downloads in an attached Chrome. Other sessions do it by themselves.",
      {"type": "object", "properties": {}}, "download_arm", None),
     ("download_list", "List captured downloads.",
      {"type": "object", "properties": {}}, "download_list", None),

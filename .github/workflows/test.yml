@@ -33,8 +33,7 @@ jobs:
           python -m pip install -U pip
           # [all] = annotate + fetch + liveview + rest; [secrets] reads an old vault.
           # Required so those tests can actually run rather than
-          # crashing on ModuleNotFoundError. GPL/AGPL extras (stealth-mouse,
-          # nodriver) remain opt-in and are not exercised by the CI suite.
+          # crashing on ModuleNotFoundError.
           pip install -e ".[all,secrets]"
           pip install pytest pytest-asyncio pytest-timeout
 

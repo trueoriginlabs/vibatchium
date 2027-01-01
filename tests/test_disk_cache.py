@@ -117,33 +117,6 @@ def test_disk_cache_size_omitted_when_zero(monkeypatch, tmp_path):
     assert not any(a.startswith("--disk-cache-size=") for a in args)
 
 
-async def test_nodriver_backend_pins_the_cache_too(monkeypatch, tmp_path):
-    """nodriver launches Chrome itself and inherits nothing from launch_session
-    — the same gap the file already documents for the de-Headless UA flag. A pin
-    on only the patchright path leaves `--backend nodriver` leaking."""
-    import sys
-    import types as _t
-    from vibatchium.daemon import backends as BK
-
-    captured = {}
-
-    async def fake_start(**kwargs):
-        captured.update(kwargs)
-        raise RuntimeError("stop here — we only want the args")
-
-    fake_uc = _t.ModuleType("nodriver")
-    fake_uc.start = fake_start
-    monkeypatch.setitem(sys.modules, "nodriver", fake_uc)
-    monkeypatch.delenv("VIBATCHIUM_DISK_CACHE_MB", raising=False)
-
-    with pytest.raises(RuntimeError, match="stop here"):
-        await BK.launch_nodriver_session(tmp_path / "ndprof", headless=True)
-
-    args = captured.get("browser_args") or []
-    assert f"--disk-cache-dir={tmp_path / 'ndprof' / 'ChromeCache'}" in args, args
-    assert f"--disk-cache-size={B.DISK_CACHE_MB_DEFAULT * 1024 * 1024}" in args, args
-
-
 # ─── deleting a profile takes its twin ───────────────────────────────────
 def _profiles_at(monkeypatch, tmp_path):
     """Point every module's PROFILES_DIR at a temp config tree."""
@@ -273,7 +246,7 @@ def _ephemeral_registry(monkeypatch, tmp_path):
     monkeypatch.setenv("VIBATCHIUM_MAX_EPHEMERAL", "4")
     reg = R.SessionRegistry()
 
-    async def fake_launch(name, *, profile_dir, headless, backend,
+    async def fake_launch(name, *, profile_dir, headless,
                           proxy_cfg=None, geo_cfg=None, gpu_on=None, gpu_node=None):
         profile_dir.mkdir(parents=True, exist_ok=True)
         return types.SimpleNamespace(mode="launch", headless=headless,

@@ -314,8 +314,7 @@ def test_show_close_stops_only_the_chrome_of_its_own_window(tmp_path, monkeypatc
 # ─── the default tools of an agent ──────────────────────────────────────
 
 
-@pytest.mark.parametrize("verb", ["clean", "session_close_all", "session_delete",
-                                  "profile_delete"])
+@pytest.mark.parametrize("verb", ["clean", "session_close_all", "session_delete"])
 def test_an_agent_gets_no_tool_that_hits_other_sessions_by_default(verb):
     for spec in ("lean", "min", "session"):
         assert not caps.verb_in_caps(verb, caps.resolve_caps(spec))
@@ -332,7 +331,7 @@ async def test_a_chrome_that_is_still_starting_is_closed_and_not_forgotten(reg, 
         events.append("starts")
         await asyncio.sleep(0.2)
         events.append("started")
-        return types.SimpleNamespace(profile_dir=a[1], headless=True, mode="launch")
+        return types.SimpleNamespace(profile_dir=a[0], headless=True, mode="launch")
 
     async def close(sess):
         events.append("closed")
@@ -359,7 +358,7 @@ def stands_still(monkeypatch):
 
     async def launch(*a, **kw):
         await asyncio.sleep(0.2)
-        return types.SimpleNamespace(profile_dir=a[1], headless=True, mode="launch")
+        return types.SimpleNamespace(profile_dir=a[0], headless=True, mode="launch")
 
     async def close(sess):
         await asyncio.Event().wait()
@@ -426,7 +425,7 @@ async def test_a_relaunch_leaves_no_note_behind(reg, monkeypatch, ends, ephemera
         await asyncio.sleep(0.6 if ends == "is closed late" else 0.2)
         if ends.endswith("fails"):
             raise RuntimeError("no such browser")
-        return types.SimpleNamespace(profile_dir=a[1], headless=True, mode="launch", noticed=None)
+        return types.SimpleNamespace(profile_dir=a[0], headless=True, mode="launch", noticed=None)
 
     async def close(sess):
         closed.append(sess)

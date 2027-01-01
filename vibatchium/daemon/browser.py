@@ -318,7 +318,7 @@ class BrowserSession:
     # 0.19.3: the devicePixelRatio this session launched with (1.0 = the default
     # no_viewport posture). Recorded for observability (`status`) and the
     # warm-claim/self-heal posture check, mirroring `gpu`. Only ever > 1 on a
-    # patchright launch — nodriver connects over CDP to a context it didn't create.
+    # launch — an attached Chrome has contexts that vb didn't create.
     device_scale_factor: float = 1.0
     # The executable this session launched (`start --browser-binary` /
     # VIBATCHIUM_BROWSER_BINARY), or None for channel Chrome. Recorded for the
@@ -844,8 +844,8 @@ async def launch_session(profile_dir: Path, headless: bool = False,
     # `context.add_init_script(...)` against a Patchright context is a
     # silent no-op. We accept the trade-off: chrome.runtime stays
     # undefined, but no CDP automation-shape leaks. Sites that hard-require
-    # chrome.runtime can use `--backend nodriver` (which doesn't filter)
-    # or attach mode (real user Chrome).
+    # chrome.runtime can use
+    # attach mode (real user Chrome).
     page = context.pages[0] if context.pages else await context.new_page()
     sess = BrowserSession(pw=pw, context=context, page=page, mode="launch",
                           profile_dir=profile_dir, owns_pw=owns_pw,

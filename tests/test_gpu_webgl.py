@@ -279,7 +279,7 @@ async def test_warm_guard_refuses_gpu_claim(monkeypatch, tmp_path):
     reg._warm_sessions["w"] = warm
     rec = {"cold": 0, "closed": []}
 
-    async def fake_launch_for(name, *, profile_dir, headless, backend,
+    async def fake_launch_for(name, *, profile_dir, headless,
                               proxy_cfg=None, geo_cfg=None, gpu_on=None, gpu_node=None):
         rec["cold"] += 1
         return SimpleNamespace(mode="launch", headless=headless, gpu=bool(gpu_on),
@@ -307,7 +307,7 @@ async def test_launch_for_relaunch_rereads_gpu_from_disk(monkeypatch, tmp_path):
     reg = SessionRegistry()
     seen = []
 
-    async def fake_launch(backend, pdir, *, headless, pw=None, proxy=None,
+    async def fake_launch(pdir, *, headless, pw=None, proxy=None,
                           timezone_id=None, gpu=False, gpu_node=None, **kw):
         # **kw so this fake doesn't pin backends.launch's keyword list — it grew a
         # device_scale_factor in 0.19.3 and will grow again.
@@ -318,28 +318,10 @@ async def test_launch_for_relaunch_rereads_gpu_from_disk(monkeypatch, tmp_path):
     monkeypatch.setattr(_b, "launch", fake_launch)
     monkeypatch.setattr(reg, "_ensure_pw", _mk_async(object()))
     # simulate create() then a self-heal relaunch: both re-read from disk (gpu_on omitted)
-    await reg._launch_for("s", profile_dir=tmp_path, headless=True,
-                          backend="patchright", allow_install=False)
-    await reg._launch_for("s", profile_dir=tmp_path, headless=True,
-                          backend="patchright", allow_install=False)
+    await reg._launch_for("s", profile_dir=tmp_path, headless=True, allow_install=False)
+    await reg._launch_for("s", profile_dir=tmp_path, headless=True, allow_install=False)
     assert seen == [(True, None), (True, None)], \
         f"relaunch did not re-read gpu=True from disk: {seen}"
-
-
-async def test_launch_forwards_gpu_to_nodriver(monkeypatch, tmp_path):
-    """backends.launch threads gpu through to the nodriver launcher (which WARNs +
-    ignores it in v1 — but the kwarg must reach it, not be dropped en route)."""
-    from vibatchium.daemon import backends as _b
-    seen = {}
-
-    async def fake_nd(profile_dir, *, headless=False, pw=None, proxy=None,
-                      timezone_id=None, gpu=False):
-        seen["gpu"] = gpu
-        return SimpleNamespace(mode="launch", headless=headless, gpu=bool(gpu))
-
-    monkeypatch.setattr(_b, "launch_nodriver_session", fake_nd)
-    await _b.launch("nodriver", tmp_path, headless=True, gpu=True)
-    assert seen["gpu"] is True
 
 
 # ─── v2 de-twinning: node → EGL-vendor resolution (host-independent) ────

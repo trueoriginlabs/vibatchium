@@ -342,9 +342,8 @@ REFUSED = {
     "backend": ("other", {"backend": "netscape"}, "netscape"),
     "cap": ("other", {}, "VIBATCHIUM_MAX_SESSIONS"),
     "memory": ("other", {}, "memory admission floor"),
-    "nodriver-given-binary": ("other", {"backend": "nodriver"}, "patchright-only"),
-    "nodriver-saved-binary": ("other", {"profile": "pinned", "backend": "nodriver", "browser_binary": None}, "patchright-only"),
-    "nodriver-missing": ("other", {"backend": "nodriver", "browser_binary": ""}, "vibatchium[nodriver]"),
+    "nodriver": ("other", {"backend": "nodriver"}, "removed in 0.28.0"),
+    "nodriver-while-it-runs": ("reader", {"backend": "nodriver"}, "removed in 0.28.0"),
     "proxy": ("other", {"profile": "proxied"}, "saved proxy that can't be used"),
     "saved-binary-gone": ("other", {"profile": "gone", "browser_binary": None}, "'/nowhere/at/all' does not exist"),
     "default-binary-gone": ("other", {"browser_binary": ""}, "VIBATCHIUM_BROWSER_BINARY is unusable"),
@@ -376,8 +375,6 @@ async def test_a_refused_start_writes_nothing(held, monkeypatch, tmp_path, why):
         monkeypatch.setenv("VIBATCHIUM_MAX_SESSIONS", "2")
     if why == "memory":
         monkeypatch.setattr("vibatchium.daemon.registry._ram_floor_blocked", lambda: 5)
-    if why == "nodriver-missing":
-        monkeypatch.setitem(sys.modules, "nodriver", None)
     if why == "default-binary-gone":
         monkeypatch.setenv("VIBATCHIUM_BROWSER_BINARY", "/nowhere/at/all")
     if args.get("profile") == "PATH":
@@ -394,11 +391,10 @@ async def test_a_refused_start_writes_nothing(held, monkeypatch, tmp_path, why):
 
 
 @pytest.mark.parametrize("saved, args", [
-    (sys.executable, {"backend": "nodriver", "browser_binary": ""}), ("/nowhere/at/all", {"browser_binary": ""}),
-    ("/nowhere/at/all", {"browser_binary": sys.executable})], ids=["nodriver", "clear", "another"])
+    ("/nowhere/at/all", {"browser_binary": ""}),
+    ("/nowhere/at/all", {"browser_binary": sys.executable})], ids=["clear", "another"])
 async def test_what_the_error_about_a_saved_binary_names_repairs_it(held, monkeypatch, saved, args):
     """What counts is the browser as it will be, not the one that is still saved."""
-    monkeypatch.setitem(sys.modules, "nodriver", SimpleNamespace())
     account = _profile(held.profiles, "account")
     _pin(account, saved)
     held.go_on.set()
@@ -417,6 +413,16 @@ async def test_the_settings_of_a_running_session_go_to_its_own_folder(held):
     out = await held.call("start", "job", headless=True, profile="other", gpu=True)
     assert out["result"]["gpu_pending"] is True, out
     assert (held.profiles / "account/gpu.json").exists() and not (held.profiles / "other/gpu.json").exists()
+    held.registry._entries.clear()
+
+
+@pytest.mark.parametrize("backend", ["patchright", "auto"])
+async def test_both_names_of_the_backend_are_the_same(held, monkeypatch, backend):
+    async def launch(*_a, **_k):
+        return _entry(held.profiles / "job").session
+    monkeypatch.setattr(held.registry, "_launch_for", launch)
+    out = await held.call("start", "job", headless=True, backend=backend)
+    assert out["result"]["backend"] == held.registry._entries["job"].flags["backend"] == "patchright"
     held.registry._entries.clear()
 
 

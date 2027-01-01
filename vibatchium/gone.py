@@ -40,6 +40,8 @@ GONE: dict[str, str] = {
                     "Your notes are still there, as Markdown files in ~/.config/vibatchium/skills."),
 }
 USE_SECRET = "Nothing was filled. " + _SIGN_IN
+NODRIVER = ("Nothing was started. The nodriver backend was removed in 0.28.0. Start without `--backend`, or with "
+            "\"patchright\": in vb's own measurements both backends scored the same.")
 
 # What a removed command was called on the command line, and its name in GONE. For a group, its first word is
 # enough; an entry with the second word as well comes first.
@@ -74,6 +76,8 @@ def refusal(cmd: str, args: dict | None) -> str | None:
         return GONE[cmd]
     if cmd == "fill" and args and (args.get("use_secret") or args.get("allow_cross_origin")):
         return USE_SECRET
+    if cmd == "start" and args and args.get("backend") == "nodriver":
+        return NODRIVER
     return None
 
 
@@ -95,8 +99,6 @@ def _notice(what: str, instead: str) -> str:
 GOING: dict[str, str] = {
     "profile": _notice(
         "The `profile` commands are", "`vb session list`, `new`, `use` and `delete` do the same."),
-    "nodriver": _notice(
-        "The nodriver backend is", "Start without `--backend`: in vb's own measurements both backends scored the same."),
 }
 _GOING_COMMANDS = {
     **dict.fromkeys(("profile_list", "profile_new", "profile_use", "profile_delete"), "profile"),
@@ -105,6 +107,4 @@ _GOING_COMMANDS = {
 
 def going(cmd: str, args: dict | None = None, result: dict | None = None) -> str | None:
     """The key in GOING of what this command used, or None."""
-    if cmd == "start" and (args or {}).get("backend") == "nodriver":
-        return "nodriver"
     return _GOING_COMMANDS.get(cmd)

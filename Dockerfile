@@ -7,7 +7,6 @@
 # Build:    docker build -t vibatchium:0.5.0 .
 # Run:      docker run -p 8000:8000 -p 9223:9223 vibatchium:0.5.0
 #           # REST shim on 8000; live-view on 9223.
-# Variants: --build-arg EXTRAS=all,nodriver for the optional stealth backend.
 
 ARG PYTHON_VERSION=3.13
 ARG EXTRAS=annotate,liveview,rest

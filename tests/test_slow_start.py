@@ -772,7 +772,7 @@ def test_a_relaunch_waits_until_the_one_before_is_cleared_away(tmp_path, monkeyp
         monkeypatch.setattr(starting.Marked, "end", lambda _: asyncio.get_running_loop().call_later(0.3, first_ends.set))
 
         def relaunch(limit):
-            return asyncio.wait_for(reg._launch_for("s", profile_dir=tmp_path, headless=True, backend="patchright",
+            return asyncio.wait_for(reg._launch_for("s", profile_dir=tmp_path, headless=True,
                                                     allow_install=False), limit)
         with pytest.raises(TimeoutError):
             await relaunch(0.1)

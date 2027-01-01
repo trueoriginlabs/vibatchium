@@ -97,10 +97,10 @@ def test_chrome_object_is_present_with_real_chrome_subproperties(local_server):
     assert "loadTimes" in result["chrome_keys"]
     assert "csi" in result["chrome_keys"]
     # Documented trade-off — chrome.runtime stays undefined on patchright
-    # backend. If we ever switch to nodriver or remove the CDP scrub, this
+    # backend. If we ever remove the CDP scrub, this
     # assertion can flip.
     assert result["runtime"] == "undefined", (
-        "chrome.runtime is now defined — either nodriver backend or someone "
+        "chrome.runtime is now defined — someone "
         "added an init-script shim. Update the test + the README trade-off "
         "note if this was intentional."
     )

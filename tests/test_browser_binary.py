@@ -377,43 +377,6 @@ async def test_sandbox_abort_gets_an_actionable_error(monkeypatch, tmp_path):
 # ─── backend dispatch ───────────────────────────────────────────────────
 
 
-async def test_backends_thread_binary_to_patchright(monkeypatch, tmp_path):
-    from vibatchium.daemon import backends as B
-    seen = {}
-
-    async def _fake(profile_dir, **kw):
-        seen.update(kw)
-        return SimpleNamespace()
-
-    monkeypatch.setattr(B, "launch_patchright_session", _fake)
-    await B.launch("patchright", tmp_path, headless=True,
-                   executable_path="/opt/x/chrome", executable_source="session")
-    assert seen["executable_path"] == "/opt/x/chrome"
-
-
-async def test_nodriver_refuses_a_session_pin(monkeypatch, tmp_path):
-    from vibatchium.daemon import backends as B
-    monkeypatch.setattr(B, "launch_nodriver_session", _mk_async(SimpleNamespace()))
-    with pytest.raises(ValueError, match="patchright-only"):
-        await B.launch("nodriver", tmp_path, headless=True,
-                       executable_path="/opt/x/chrome", executable_source="session")
-
-
-async def test_nodriver_skips_the_env_default(monkeypatch, tmp_path):
-    # A daemon-wide default must not break every nodriver session.
-    from vibatchium.daemon import backends as B
-    seen = {}
-
-    async def _fake(profile_dir, **kw):
-        seen.update(kw)
-        return SimpleNamespace()
-
-    monkeypatch.setattr(B, "launch_nodriver_session", _fake)
-    await B.launch("nodriver", tmp_path, headless=True,
-                   executable_path="/opt/x/chrome", executable_source="env")
-    assert "executable_path" not in seen
-
-
 # ─── registry: self-heal re-read, warm-claim guard, no auto-install ─────
 
 
@@ -425,21 +388,18 @@ async def test_launch_for_rereads_browser_json_on_relaunch(monkeypatch, tmp_path
     monkeypatch.setattr(reg, "_ensure_pw", _mk_async(object()))
     seen = {}
 
-    async def _fake_launch(backend, profile_dir, **kw):
+    async def _fake_launch(profile_dir, **kw):
         seen.clear()
         seen.update(kw)
         return SimpleNamespace(mode="launch")
 
     monkeypatch.setattr(_backends, "launch", _fake_launch)
     bb.save_session_browser(tmp_path, str(fake_bin))
-    await reg._launch_for("s", profile_dir=tmp_path, headless=True,
-                          backend="patchright")
+    await reg._launch_for("s", profile_dir=tmp_path, headless=True)
     assert seen["executable_path"] == str(fake_bin)
-    assert seen["executable_source"] == "session"
 
     bb.save_session_browser(tmp_path, None)
-    await reg._launch_for("s", profile_dir=tmp_path, headless=True,
-                          backend="patchright")
+    await reg._launch_for("s", profile_dir=tmp_path, headless=True)
     assert "executable_path" not in seen
 
 
@@ -455,15 +415,14 @@ async def test_custom_binary_never_triggers_chrome_auto_install(monkeypatch, tmp
         called.append(exc)
         return True
 
-    async def _boom(backend, profile_dir, **kw):
+    async def _boom(profile_dir, **kw):
         raise RuntimeError("Executable doesn't exist at /opt/x/chrome")
 
     monkeypatch.setattr(R, "_maybe_autoinstall_chrome", _fake_install)
     monkeypatch.setattr(_backends, "launch", _boom)
     bb.save_session_browser(tmp_path, str(fake_bin))
     with pytest.raises(RuntimeError, match="Executable"):
-        await reg._launch_for("s", profile_dir=tmp_path, headless=True,
-                              backend="patchright")
+        await reg._launch_for("s", profile_dir=tmp_path, headless=True)
     assert called == []
 
 

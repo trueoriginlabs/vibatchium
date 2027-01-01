@@ -72,7 +72,7 @@ def test_mint_ephemeral_name_unique_and_internal():
 
 # ─── UNIT: create() splits the two budgets (stubbed launch) ──────────────
 def _patch_launch(reg, monkeypatch):
-    async def fake(name, *, profile_dir, headless, backend,
+    async def fake(name, *, profile_dir, headless,
                    proxy_cfg=None, geo_cfg=None, gpu_on=None, gpu_node=None):
         return types.SimpleNamespace(mode="launch", headless=headless, gpu=bool(gpu_on),
                                      gpu_node=gpu_node, flags={})

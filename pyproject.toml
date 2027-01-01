@@ -45,9 +45,6 @@ annotate = ["pillow>=13.0.0,<14.0"]
 # Builds before 0.17.0 carry a Brotli hole that is being exploited
 # (CVE-2026-111497); vibatchium/fetch.py refuses to run on them.
 fetch = ["curl_cffi>=0.17.1,<1.0"]
-# Wave 5.4: nodriver backend for the hardest Cloudflare gates. AGPL-3.0
-# (copyleft); commercial integrators should consult licensing.
-nodriver = ["nodriver>=0.50.0,<1.0"]
 # Wave 6.1a: live-view server (WebSocket frame stream + takeover). Pulls
 # aiohttp for the HTTP+WS surface; ~5 MB install footprint.
 # Floor: 3.14.4 fixes the advisories against 3.14.3 (CVE-2026-111064, CVE-2026-123817 and others).
@@ -58,7 +55,7 @@ secrets = ["pynacl>=1.5,<2.0", "keyring>=24.0,<26.0"]
 # (Docker / hosted mode / language-agnostic agents). FastAPI + uvicorn.
 rest = ["fastapi>=0.110,<2.0", "uvicorn[standard]>=0.27,<1.0"]
 # Convenience meta-extras
-# `all` = every advertised feature except the GPL/AGPL `nodriver` backend.
+# `all` = every advertised feature.
 # Matches the README install guidance — keep these in sync.
 all = [
     "pillow>=13.0.0,<14.0",      # annotate

@@ -43,8 +43,7 @@ from urllib.parse import urlparse
 log = logging.getLogger("vibatchium.bench")
 
 # Tier → posture. 'standard' is the default headless lane. 'hardened' goes
-# HEADED (drops the headless screen/GPU/scrollbar tells) — NOT nodriver, which
-# is an opt-in optional dependency, not a posture.
+# HEADED (drops the headless screen/GPU/scrollbar tells).
 TIER_HEADLESS = {"standard": True, "hardened": False}
 
 VALID_WAFS = ("cloudflare", "datadome", "perimeterx")
