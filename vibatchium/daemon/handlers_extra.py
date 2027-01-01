@@ -16,11 +16,11 @@ import time
 from io import BytesIO
 from pathlib import Path
 
-from . import elements, observe as _observe_mod
+from . import elements
 from .browser import is_crash_error
 from .registry import current_session_ctx as _session_ctx
 from .reach import after_a_move, reach, reach_point
-from .settle import INPUT_TIMEOUT_S, MayHaveActed, bounded, picture
+from .settle import INPUT_TIMEOUT_S, bounded, picture
 from .. import fspolicy
 
 
@@ -1925,143 +1925,6 @@ def register_extra(daemon) -> None:
                 pass
         d._handles.clear()
         return {"disposed": n}
-
-    # ─── observe → act ────────────────────────────────────────────────────
-
-    @daemon.handler("observe")
-    async def _observe(d, args):
-        s = _session(d)
-        intent = args["intent"]
-        use_llm = bool(args.get("llm", False))
-        force = bool(args.get("force", False))
-        return await _observe_mod.observe(s.page, intent, use_llm=use_llm,
-                                          force_refresh=force, daemon=d)
-
-    @daemon.handler("act")
-    async def _act(d, args):
-        """Execute a previously-observed (or freshly-computed) plan.
-
-        Wave 5.3 self-heal: on cache hit, prefer the step's `_durable` selector
-        (role+name) over the snapshot-specific @eN. If the durable selector
-        fails (page changed), invalidate the cache, re-observe, retry once
-        with the fresh plan. Reduces LLM calls for repeated intents on stable
-        pages; gracefully recovers when pages drift.
-
-        Returns include `via: durable|ref|self_healed` per step so callers
-        can see how each action resolved.
-        """
-        s = _session(d)
-        intent = args["intent"]
-        use_llm = bool(args.get("llm", False))
-
-        result = await _observe_mod.observe(s.page, intent, use_llm=use_llm,
-                                            force_refresh=False, daemon=d)
-        plan = result.get("plan") or []
-        if not plan:
-            return {"executed": 0, "intent": intent, "reason": "empty plan"}
-
-        async def _do_step(step: dict, prefer_durable: bool) -> tuple:
-            """Run one step. Return (inner_result, via_label).
-
-            On cache hit (`prefer_durable=True`):
-              - Try the durable role+name selector with a TIGHT 3s timeout
-                (cache is supposed to "just work"; slow = page changed).
-              - On failure, raise — caller triggers self-heal (re-observe)
-                rather than falling back to the snapshot-specific @eN, which
-                is stale after navigation/mutation.
-
-            On cache miss (`prefer_durable=False`):
-              - Use the @eN ref directly with the verb's default timeout.
-                The snapshot was just taken in observe(), so @eN is fresh.
-            """
-            verb = step["verb"]
-            base_args = {"target": step["target"]}
-            if verb == "fill":
-                if "text" not in step:
-                    raise ValueError("the intent names a field but no value: "
-                                     "say `fill <field> with <value>`")
-                base_args["text"] = step["text"]
-            elif verb == "select":
-                if "text" not in step:
-                    raise ValueError("the intent names no option to select")
-                base_args["label"] = step["text"]
-            if prefer_durable:
-                durable = step.get("_durable")
-                if not durable:
-                    # Cache hit but no durable info — happens for plans saved
-                    # before Wave 5.3. Force self-heal.
-                    raise RuntimeError("cached plan lacks durable selector")
-                return (
-                    await d._handlers[verb](d, {**base_args, "target": durable,
-                                               "timeout_ms": 3_000}),
-                    "durable",
-                )
-            return (await d._handlers[verb](d, base_args), "ref")
-
-        executed = []
-        self_healed = False
-        cached = bool(result.get("cached"))
-        i = 0
-        while i < len(plan):
-            step = plan[i]
-            try:
-                inner, via = await _do_step(step, prefer_durable=cached)
-                executed.append({"step": step, "result": inner, "via": via})
-                i += 1
-            except MayHaveActed as exc:
-                # A second try could be a second click, and nothing says that the plan is wrong.
-                executed.append({"step": step, "error": str(exc)})
-                break
-            except Exception as exc:  # noqa: BLE001
-                # First failure on a cached plan → invalidate + re-observe + retry once.
-                if cached and not self_healed:
-                    self_healed = True
-                    _observe_mod.cache_invalidate(s.page.url, intent)
-                    fresh = await _observe_mod.observe(
-                        s.page, intent, use_llm=use_llm,
-                        force_refresh=True, daemon=d,
-                    )
-                    fresh_plan = fresh.get("plan") or []
-                    if not fresh_plan:
-                        executed.append({"step": step, "error": str(exc),
-                                         "self_heal": "no_fresh_plan"})
-                        break
-                    # Swap to fresh plan, retry from index i (re-aligning if length differs).
-                    plan = fresh_plan
-                    result = fresh
-                    cached = False
-                    if i >= len(plan):
-                        i = 0  # short fresh plan — start over
-                    continue
-                # Already self-healed or never cached → terminal failure.
-                executed.append({"step": step, "error": str(exc)})
-                break
-
-        # cache_status is a first-class field, not something to infer from
-        # `source` or dig out of a step's `via`: it is the direct answer to
-        # "why did that step cost an LLM call?", and a stale hit that we
-        # self-healed is a materially different outcome from a clean hit.
-        if not bool(result.get("cached")):
-            cache_status = "miss"
-        elif self_healed:
-            cache_status = "stale"      # hit, but the plan no longer fit
-        else:
-            cache_status = "hit"
-        failed = next((e["error"] for e in executed if "error" in e), None)
-        out = {
-            "executed": sum("error" not in e for e in executed),
-            "intent": intent,
-            "source": result.get("source"),
-            "self_healed": self_healed,
-            "cache_status": cache_status,
-            "steps": executed,
-        }
-        if failed:
-            out["error"] = failed
-        # They are the page's words: the scan (safety.EVENT_FIELDS) looks for them at the top.
-        if refused := [f for e in executed for f in (e.get("result") or {}).pop("refused_fields", ())]:
-            out["refused_fields"] = refused
-        return out
 
     # ─── Wave 6.1a: live-view server ─────────────────────────────────────
 

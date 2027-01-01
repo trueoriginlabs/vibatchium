@@ -99,7 +99,7 @@ PLACES = {
     "closed": TITLE + "<x-box><template shadowrootmode=closed>" + FIELDS + "</template></x-box><iframe name=q src=/inner></iframe>" + WORDS,
 }
 ARGS = {
-    **ARGS, "attr": {"target": "#a", "name": "href"}, "act": {"intent": "press Send"}, "observe": {"intent": "press Send"},
+    **ARGS, "attr": {"target": "#a", "name": "href"},
     "candidates": {"target": "#p"}, "count": {"target": "#p"}, "highlight": {"target": "#p"}, "is": {"target": "#p"},
     "hover": {"target": "#p"}, "wait_selector": {"selector": "#p"}, "scroll": {"target": "#p"},
     "expect": {"target": "#p", "text_contains": "words", "url_contains": "http"},

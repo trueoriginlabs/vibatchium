@@ -20,14 +20,14 @@ PAGES["/closer"] = """<title>closer</title><button id=x onclick='window.close()'
 <input id=k onkeydown='if (event.key == "Enter") window.close()'>"""
 
 ARGS = {
-    "act": {"intent": "press b"}, "attr": {"target": "h1", "name": "id"}, "candidates": {"target": "h1"},
+    "attr": {"target": "h1", "name": "id"}, "candidates": {"target": "h1"},
     "check": {"target": "#c"}, "checkpoint_save": {"name": "c"}, "click": {"target": "#b"}, "count": {"target": "h1"},
     "dblclick": {"target": "#b"}, "eval": {"expr": "1"}, "eval_handle": {"expr": "1"},
     "expect": {"url_contains": "http", "text_contains": "Form"}, "extract_fields": {"fields": {"a": "h1"}},
     "fill": {"target": "#i", "text": "a"}, "find": {"kind": "text", "query": "Form"}, "focus": {"target": "#i"},
     "frame": {"name": "q"}, "handle_eval": {"handle": "h_1", "expr": "x => 1"}, "highlight": {"target": "h1"},
     "hover": {"target": "h1"}, "is": {"target": "h1"}, "keys": {"keys": "a"}, "mouse": {"action": "move", "x": 5, "y": 5},
-    "observe": {"intent": "press b"}, "press": {"target": "#i", "keys": "a"}, "scroll": {"dy": 5},
+    "press": {"target": "#i", "keys": "a"}, "scroll": {"dy": 5},
     "select": {"target": "#s", "value": "1"}, "type": {"target": "#i", "text": "a"}, "uncheck": {"target": "#c"},
     "upload": {"target": "#f", "files": [__file__]}, "upload_next": {"files": [__file__]}, "value": {"target": "#i"},
     "wait_fn": {"expr": "1"}, "wait_ref": {"ref": "@e1"}, "wait_selector": {"selector": "h1"},
@@ -555,4 +555,4 @@ def test_a_wait_does_not_take_over_the_tab_that_was_chosen_meanwhile(site, monke
 def test_each_page_command_is_a_read_or_acts():
     assert Daemon.READ_VERBS < Daemon.PAGE_VERBS
     assert not Daemon.READ_VERBS & {"click", "press", "keys", "mouse", "fill", "type", "select", "check", "eval",
-                                    "eval_handle", "act", "upload", "dismiss_banners", "checkpoint_save"}
+                                    "eval_handle", "upload", "dismiss_banners", "checkpoint_save"}

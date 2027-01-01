@@ -20,7 +20,7 @@ from vibatchium.gone import GONE
 SIGN_IN = ("secret_init", "secret_set", "secret_list", "secret_delete", "secret_totp",
            "wait_email_code")
 REMOVED_IN = {"0.23.0": {*SIGN_IN, *(c for c in GONE if c.startswith("goal_"))},
-              "0.28.0": {"research"}}
+              "0.28.0": {"research", "act", "observe", "observe_clear_cache"}}
 KEY = base64.b64encode(b"\x07" * 32).decode()
 
 
@@ -100,7 +100,8 @@ async def test_mcp_and_rest_say_so_under_any_caps(monkeypatch):
     ["goal", "new", "buy it", "--budget", "steps=3"], ["goal"],
     ["fill", "#p", "--use-secret", "x.test:password"],
     ["fill", "#p", "--use-secret", "x.test:password", "--allow-cross-origin"],
-    ["research", "--target", "https://x.test", "--intent", "hunter2"], ["research", "--help"]])
+    ["research", "--target", "https://x.test", "--intent", "hunter2"], ["research", "--help"],
+    ["act", "fill Password with hunter2"], ["--session", "s", "observe", "hunter2", "--llm"], ["observe-clear-cache"]])
 def test_the_cli_says_so_without_calling_the_daemon(monkeypatch, args):
     monkeypatch.setattr("vibatchium.cli.call", lambda *a, **k: pytest.fail("called the daemon"))
     r = CliRunner().invoke(cli, args)

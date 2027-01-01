@@ -148,7 +148,7 @@ Limits: a click that waits for something covering its button can't be called
 off, only kept from being repeated. In the last second of their time limit,
 `click`, `dblclick`, `fill`, `check` and `uncheck` can't be called off. `hover`,
 `select` and `upload` go on without their client once they have begun. They and
-all others, such as `mouse` and `act`, aren't kept from being repeated. A retry
+all others, such as `mouse`, aren't kept from being repeated. A retry
 that names the element differently is another command. REST clients that hang up
 aren't noticed, nor an MCP client that gives up without a cancel.
 The client waits 120s, or 30s longer than the command's own `--timeout`.
@@ -401,6 +401,8 @@ They answer with one line that says what to use instead.
 
 | Removed | Instead |
 |-|-|
+| `act` | `click "@role:button[name=Sign up]"`, `fill "@role:textbox[name=Email]" TEXT`, `select "@label:State" --label Texas`, `dismiss-banners --prefer accept` |
+| `observe`, `observe-clear-cache` | `map`, then `click @e3` |
 | `research` | `read URL`, or `explore URL -o DIR` with a folder for each page. `research` marked text that reads like instructions to an agent in what it saved, these two only report it, and `explore -o` not in the file. To have it marked there, run `safety set wrap` first, or start the daemon with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. Its profiles are still there: `session delete research-1`, and so on |
 
 ## Going in 0.28.0
@@ -410,8 +412,6 @@ These still work, and say so once per session. If you or your user needs one, sa
 
 | Going | Instead |
 |-|-|
-| `act` | `click "@role:button[name=Sign in]"`, `fill "@role:textbox[name=Email]" TEXT`, `dismiss-banners --prefer accept` |
-| `observe`, `observe-clear-cache` | `map`, then `click @e3` |
 | `vision-click`, `vision-find`, `vision-type`, `vision ...` | `screenshot -o page.png`, look at it, `mouse click X Y` |
 | `handle ...` (`eval_handle`, `handle_*`) | one `eval` that finds the element and uses it |
 | `skill ...`, `VIBATCHIUM_SKILLS` | your agent's own instructions. The notes are Markdown files in `~/.config/vibatchium/skills` |

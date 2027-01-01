@@ -44,7 +44,6 @@ const r = document.querySelector('x-c').attachShadow({{mode: 'closed'}});
 r.innerHTML = '<button id=b>Order now</button><input id=i><button id=late disabled>Later</button><i class=two></i><i class=two></i>';
 for (const b of r.querySelectorAll('button')) b.onclick = () => {BUY};
 setTimeout(() => r.querySelector('#late').disabled = false, 900)</script>""",
-    "/busy-buy": f"""<title>busy buy</title><button onclick="{BUY};const t=Date.now();while(Date.now()-t<5000);">Order now</button>{WORDS}""",
     "/hidden-checked": f"<title>h</title><input id=c type=checkbox checked style='display:none'>{WORDS}",
 }
 
@@ -248,19 +247,6 @@ def test_an_input_that_may_have_gone_out_is_an_error_that_says_so(vb, cmd, args)
     said = vb.error(cmd, timeout_ms=1000, **args)
     assert "may have gone out" in said and "ook at the page" in said and "\n" not in said
     assert vb.site.wait_for("/buy")
-
-
-def test_act_does_not_try_again_after_a_click_that_may_have_gone_out(vb):
-    """With a plan from the cache it asked the page anew after any error, and clicked again."""
-    vb.go("/busy-buy")
-    assert vb("observe", intent="press Order now", force=True)["plan"]
-    out = vb("act", intent="press Order now")
-    vb.js("0")                                  # the page can answer again
-    time.sleep(0.5)
-    assert vb.site.count("/buy") == 1
-    assert "may have gone out" in out["error"] and out["steps"][-1]["error"] == out["error"] and len(out["steps"]) == 1
-    assert out["executed"] == 0 and out["self_healed"] is False and out["cache_status"] == "hit"
-    assert vb("observe", intent="press Order now")["cached"] is True        # nothing says that the plan is wrong
 
 
 def test_the_time_limit_is_kept_and_the_error_names_it(vb):

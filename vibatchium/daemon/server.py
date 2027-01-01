@@ -434,11 +434,11 @@ class Daemon:
     # Commands about the page itself. After a crash they get an error, not the blank tab that
     # took the page's place. (Plugin verbs aren't here: they often open a page themselves.)
     PAGE_VERBS = frozenset({
-        "act", "attr", "back", "candidates", "check", "checkpoint_save", "click", "count",
+        "attr", "back", "candidates", "check", "checkpoint_save", "click", "count",
         "dblclick", "detect_forms", "diff_map", "dismiss_banners", "eval", "eval_handle",
         "expect", "extract", "extract_fields", "fill", "find", "focus", "forward", "frame",
         "frames", "handle_eval", "highlight", "hover", "html", "is", "keys", "map",
-        "map_compact", "mouse", "observe", "pdf", "press", "reload", "screenshot",
+        "map_compact", "mouse", "pdf", "press", "reload", "screenshot",
         "screenshot_annotate", "scroll", "select", "text", "title", "type", "uncheck",
         "upload", "upload_next", "url", "value", "vision_click", "vision_find", "vision_type",
         "wait_fn", "wait_load", "wait_ref", "wait_selector", "wait_url",
@@ -450,7 +450,7 @@ class Daemon:
     READ_VERBS = frozenset({
         "attr", "back", "candidates", "count", "detect_forms", "diff_map", "expect", "extract",
         "extract_fields", "find", "forward", "frame", "frames", "html", "is", "map",
-        "map_compact", "observe", "pdf", "reload", "screenshot", "screenshot_annotate", "text",
+        "map_compact", "pdf", "reload", "screenshot", "screenshot_annotate", "text",
         "title", "url", "value", "vision_find",
         "wait_fn", "wait_load", "wait_ref", "wait_selector", "wait_url",
     })

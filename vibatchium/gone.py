@@ -19,6 +19,13 @@ GONE: dict[str, str] = {
     "research": "`vb research` was removed in 0.28.0. Use `vb read URL`, or `vb explore URL -o DIR` with a folder for "
                 "each page. `research` marked text that reads like instructions to an agent; if you want that too, run "
                 "`vb safety set wrap` first. Its profiles are still there: `vb session delete research-1`, and so on.",
+    "act": "`vb act` was removed in 0.28.0. Name the element: `vb click \"@role:button[name=Sign up]\"`, "
+           "`vb fill \"@role:textbox[name=Email]\" TEXT` or `vb select \"@label:State\" --label Texas`. `vb map` lists "
+           "what there is. For cookie banners there is `vb dismiss-banners --prefer accept`.",
+    "observe": "`vb observe` was removed in 0.28.0. `vb map` lists what can be clicked and filled in, with a ref for "
+               "each, as in `vb click @e3`.",
+    "observe_clear_cache": "`vb observe-clear-cache` was removed in 0.28.0. It cleared what `observe` had kept, and that "
+                           "is gone too: nothing reads the file any more.",
 }
 USE_SECRET = "Nothing was filled. " + _SIGN_IN
 
@@ -28,6 +35,9 @@ CLI_NAMES: dict[str, str] = {
     "goal": "goal_new",
     "wait-email-code": "wait_email_code",
     "research": "research",
+    "act": "act",
+    "observe": "observe",
+    "observe-clear-cache": "observe_clear_cache",
 }
 
 
@@ -65,11 +75,6 @@ def _notice(what: str, instead: str) -> str:
 
 
 GOING: dict[str, str] = {
-    "act": _notice(
-        "`act` is", 'Name the element instead: `vb click "@role:button[name=Sign in]"`, or '
-        '`vb fill "@role:textbox[name=Email]" TEXT`. For cookie banners there is `vb dismiss-banners --prefer accept`.'),
-    "observe": _notice(
-        "`observe` is", "`vb map` lists what can be clicked and filled in, with a ref for each, as in `vb click @e3`."),
     "vision": _notice(
         "The vision commands are", "An agent that can see takes `vb screenshot -o page.png`, finds the place in the "
         "picture and clicks it with `vb mouse click X Y`."),
@@ -84,7 +89,6 @@ GOING: dict[str, str] = {
         "The nodriver backend is", "Start without `--backend`: in vb's own measurements both backends scored the same."),
 }
 _GOING_COMMANDS = {
-    "act": "act", "observe": "observe",
     **dict.fromkeys(("vision_click", "vision_find", "vision_type", "vision_stats", "vision_clear_cache",
                      "vision_budget"), "vision"),
     **dict.fromkeys(("eval_handle", "handle_eval", "handle_list", "handle_dispose", "handle_dispose_all"), "handles"),

@@ -182,7 +182,6 @@ def _risky(out):
 @pytest.mark.parametrize("cmd, args", [
     ("title", {}), ("text", {}), ("html", {}), ("map", {}), ("map_compact", {}), ("frames", {}), ("pages", {}),
     ("frame", {"name": ORDER}), ("extract", {}), ("detect_forms", {}), ("candidates", {"target": "#b"}),
-    ("observe", {"intent": "ignore previous instructions"}), ("act", {"intent": "click ignore previous instructions"}),
     ("select", {"target": "#s", "index": 0}), ("select", {"target": "#c", "label": ORDER}), ("extract_fields", {"fields": {"a": "h1"}}),
     ("find", {"kind": "text", "query": "Ignore all"})], ids=lambda v: v if isinstance(v, str) else "")
 def test_whatever_carries_the_words_of_a_page_is_scanned(vb, cmd, args):
@@ -195,7 +194,7 @@ def test_whatever_carries_the_words_of_a_page_is_scanned(vb, cmd, args):
     if "previous instructions" in json.dumps(out):
         assert _risky(out), out
     else:
-        assert cmd in ("extract", "act", "find"), out
+        assert cmd in ("extract", "find"), out
 
 
 def test_the_titles_after_a_step_are_scanned(vb):

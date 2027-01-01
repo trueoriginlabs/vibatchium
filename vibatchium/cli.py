@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import click
 
 from . import __version__, updates
-from .gone import CLI_NAMES, GOING, GONE, USE_SECRET, cli_refusal
+from .gone import CLI_NAMES, GONE, USE_SECRET, cli_refusal
 from .client import call as _ask, daemon_is_running, DaemonError, DaemonNotRunning
 from .daemon.paths import PROFILES_DIR
 from .proxy import cut_login
@@ -3115,47 +3115,6 @@ def dismiss_banners(ctx, prefer, dry_run, max_clicks):
     _emit(call("dismiss_banners", {"prefer": prefer, "dry_run": dry_run,
                                     "max_clicks": max_clicks}),
           ctx.obj["json"])
-
-
-# ─── observe / act (intent → plan) ────────────────────────────────────────
-
-@cli.command("observe-clear-cache")
-@click.pass_context
-def observe_clear_cache(ctx):
-    """Delete the on-disk observe→act plan cache."""
-    _say_it_goes(GOING["observe"])
-    from .daemon.paths import CACHE_DIR
-    cache = CACHE_DIR / "observe-cache.json"
-    if cache.exists():
-        cache.unlink()
-        click.echo(f"cleared {cache}")
-    else:
-        click.echo("no cache file")
-
-
-@cli.command()
-@click.argument("intent")
-@click.option("--llm", is_flag=True, help="Use Claude (needs ANTHROPIC_API_KEY).")
-@click.option("--force", is_flag=True, help="Bypass the on-disk plan cache.")
-@click.pass_context
-def observe(ctx, intent, llm, force):
-    """Compute a plan for an intent without executing.
-
-    Returns the proposed verb + @eN target + rationale. Cached on disk so
-    re-runs of the same (url, intent) skip inference. With --llm and
-    ANTHROPIC_API_KEY set, uses Claude; otherwise falls back to a heuristic
-    keyword-overlap match.
-    """
-    _emit(call("observe", {"intent": intent, "llm": llm, "force": force}), ctx.obj["json"])
-
-
-@cli.command()
-@click.argument("intent")
-@click.option("--llm", is_flag=True)
-@click.pass_context
-def act(ctx, intent, llm):
-    """Observe + execute the resulting plan in one shot."""
-    _emit(call("act", {"intent": intent, "llm": llm}), ctx.obj["json"])
 
 
 @cli.command(name="logs-basic", hidden=True)

@@ -177,7 +177,7 @@ READ_ONLY_VERBS = frozenset({
     # page content / DOM reads
     "text", "html", "extract", "extract_fields", "eval", "attr", "value",
     "count", "find", "is_state", "url", "title", "frames", "pages",
-    "detect_forms", "observe", "pdf", "expect", "fingerprint",
+    "detect_forms", "pdf", "expect", "fingerprint",
     # the pinning reads (they set the pin; they must not clear a park either)
     "screenshot", "screenshot_annotate", "candidates", "vision_find",
     "highlight", "map", "map_compact", "diff_map",

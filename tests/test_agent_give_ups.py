@@ -27,7 +27,6 @@ from vibatchium import mcp_server as mcp
 from vibatchium.daemon import settle
 from vibatchium.daemon.action_errors import explain_action_timeout
 from vibatchium.daemon.elements import _looks_like_plain_text
-from vibatchium.daemon.observe import SnapEntry, heuristic_plan, infer_verb
 
 from .test_integration_daemon import IsolatedDaemon
 
@@ -167,47 +166,6 @@ def test_other_errors_keep_their_own_text():
     assert explain_action_timeout(ValueError("no such option")) is None
 
 
-# ─── act's planner ───────────────────────────────────────────────────────
-ENTRIES = [
-    SnapEntry(ref="@e1", role="textbox", name="Email", raw=""),
-    SnapEntry(ref="@e2", role="combobox", name="State", raw=""),
-    SnapEntry(ref="@e3", role="option", name="North Carolina", raw=""),
-    SnapEntry(ref="@e4", role="checkbox", name="Accept terms", raw=""),
-    SnapEntry(ref="@e5", role="button", name="Checkout", raw=""),
-]
-
-
-@pytest.mark.parametrize("intent,value", [
-    ("fill the email field with a@b.co", "a@b.co"),
-    ("fill email with 'a b'", "a b"),
-    ("type a@b.co into the email field", "a@b.co"),
-    ("enter a@b.co in email", "a@b.co"),
-])
-def test_fill_value_is_only_the_value(intent, value):
-    step = heuristic_plan(intent, ENTRIES[:1])[0]
-    assert (step["verb"], step["text"]) == ("fill", value)
-
-
-def test_fill_with_no_value_has_none():
-    assert "text" not in heuristic_plan("fill the email field", ENTRIES[:1])[0]
-
-
-def test_uncheck_is_not_check_and_checkout_is_not_check():
-    assert infer_verb("uncheck the terms", "checkbox") == "uncheck"
-    assert infer_verb("tick the terms", "checkbox") == "check"
-    assert infer_verb("go to checkout", "button") == "click"
-
-
-def test_select_targets_the_dropdown_with_the_option_as_value():
-    step = heuristic_plan("select North Carolina in state", ENTRIES)[0]
-    assert (step["verb"], step["target"], step["text"]) == ("select", "@e2", "North Carolina")
-
-
-def test_select_named_by_dropdown():
-    step = heuristic_plan("choose Texas from state", ENTRIES[1:2])[0]
-    assert (step["verb"], step["text"]) == ("select", "Texas")
-
-
 # ─── target grammar ──────────────────────────────────────────────────────
 @pytest.mark.parametrize("target", [
     'button:has-text("Pay now")',
@@ -254,7 +212,6 @@ def test_trimmed_verbs_offer_max_chars():
 
 def test_settled_read_is_loaded_up_front():
     assert "text" in mcp._ALWAYS_LOAD
-    assert "act" not in mcp._ALWAYS_LOAD
 
 
 def test_instructions_carry_the_routing_rule():

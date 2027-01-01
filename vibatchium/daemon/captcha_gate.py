@@ -47,7 +47,7 @@ log = logging.getLogger("vibatchium.captcha_gate")
 # Verbs that put input into the page (or move it). Reads, navigation and
 # session management are not gated.
 GATED_VERBS = frozenset({
-    "act", "click", "dblclick", "fill", "type", "keys", "press", "hover",
+    "click", "dblclick", "fill", "type", "keys", "press", "hover",
     "focus", "check", "uncheck", "select", "upload", "mouse", "scroll",
     "vision_click", "vision_type", "dismiss_banners",
 })

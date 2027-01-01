@@ -55,7 +55,7 @@ CAP_BUCKETS: dict[str, set[str]] = {
                  "console_start", "console_stop", "console_dump",
                  "eval_handle", "handle_eval", "handle_list",
                  "handle_dispose", "handle_dispose_all"},
-    "agent":    {"observe", "act", "dismiss_banners", "expect"},
+    "agent":    {"dismiss_banners", "expect"},
     "stealth":  {"fingerprint"},
     # 0.9.0: `fetch` is a curl_cffi authenticated HTTP lane that reuses the
     # session's cookies — categorically higher blast-radius than browsing
@@ -118,8 +118,7 @@ CAP_BUCKETS: dict[str, set[str]] = {
 #                  daemon's MAX_SESSIONS budget.
 #   (+ status, ALWAYS_EXPOSED.)
 #
-# Left out on purpose: start (go auto-starts), act and observe (agents with
-# refs don't use them), html (extract), type (fill), wait_* (expect), back/reload
+# Left out on purpose: start (go auto-starts), html (extract), type (fill), wait_* (expect), back/reload
 # (go), tabs, frames, and every opt-in lane. Anything else is a `--caps min,<bucket>` away.
 MIN_VERBS: frozenset[str] = frozenset({
     "explore", "go", "extract", "screenshot", "text", "map_compact", "click",

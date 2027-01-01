@@ -1,52 +1,5 @@
-"""Tests for observe/act planning and profile management."""
-import re
-
+"""Tests for profile management."""
 from vibatchium.client import call
-
-
-def test_observe_heuristic_match(local_server):
-    call("go", {"url": f"{local_server}/simple.html"})
-    res = call("observe", {"intent": "click the Increment button"})
-    assert res["source"] == "heuristic"
-    assert res["plan"], "expected at least one step"
-    step = res["plan"][0]
-    assert step["verb"] == "click"
-    assert re.fullmatch(r"@(f\d+)?e\d+", step["target"])
-    assert "Increment" in step["rationale"]
-
-
-def test_observe_caches(local_server):
-    call("go", {"url": f"{local_server}/simple.html"})
-    a = call("observe", {"intent": "open the link", "force": True})
-    b = call("observe", {"intent": "open the link"})
-    assert b.get("cached") is True
-    assert a["plan"][0]["target"] == b["plan"][0]["target"]
-
-
-def test_observe_unknown_intent_empty(local_server):
-    call("go", {"url": f"{local_server}/simple.html"})
-    res = call("observe", {"intent": "xyzzy quux foobar", "force": True})
-    assert res["plan"] == []
-
-
-def test_act_executes_plan(local_server):
-    call("go", {"url": f"{local_server}/simple.html"})
-    # initial counter is 0
-    assert call("text", {"selector": "#counter"})["text"] == "0"
-    res = call("act", {"intent": "press the Increment button"})
-    assert res["executed"] >= 1
-    assert call("text", {"selector": "#counter"})["text"] == "1"
-
-
-def test_act_fill_with_text(local_server):
-    call("go", {"url": f"{local_server}/simple.html"})
-    # heuristic should infer fill + extract text from the intent
-    res = call("act", {"intent": "type hello into the Search field"})
-    if res["executed"] >= 1:
-        # if the heuristic targeted the textbox, the value should be set
-        val = call("value", {"selector": "#q"})["value"]
-        # we don't enforce exact text since heuristic may pick textbox without text extraction
-        assert val == "hello" or "hello" in val or val == ""
 
 
 def test_profile_lifecycle():

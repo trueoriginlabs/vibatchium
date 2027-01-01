@@ -19,7 +19,7 @@ services:
       - "127.0.0.1:8000:8000"   # REST shim
       - "127.0.0.1:9223:9223"   # live-view
     environment:
-      # Anthropic API key for vision-first / LLM observe (optional)
+      # Anthropic API key for vision-first (optional)
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
       # Max concurrent browser sessions
       VIBATCHIUM_MAX_SESSIONS: "4"

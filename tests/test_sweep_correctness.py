@@ -1,8 +1,7 @@
-"""Three fixes from the 2026-07 competitive sweep.
+"""Two fixes from the 2026-07 competitive sweep.
 
 - proxy country -> session timezone (host-TZ vs exit-IP is a bot tell that
   used to fire by default),
-- action-cache key normalization (one `?utm_source=` busted every entry),
 - MCP tool annotations (we shipped zero, while marketing on content safety).
 """
 from __future__ import annotations
@@ -30,75 +29,6 @@ def test_inferred_country_maps_to_a_real_timezone():
     from vibatchium.geo import COUNTRY_TZ, country_from_proxy_url, resolve_geo
     cc = country_from_proxy_url("brightdata://u:p@z?country=jp")
     assert resolve_geo(country=cc)["timezone_id"] == COUNTRY_TZ["jp"]
-
-
-# ─── action-cache key normalization ──────────────────────────────────────
-
-
-def test_tracking_params_do_not_bust_the_cache():
-    from vibatchium.daemon.observe import _cache_key
-    base = _cache_key("https://x.com/p", "buy it")
-    assert _cache_key("https://x.com/p?utm_source=email", "buy it") == base
-    assert _cache_key("https://x.com/p?fbclid=abc&gclid=d", "buy it") == base
-    assert _cache_key("https://x.com/p#section", "buy it") == base
-
-
-def test_param_order_does_not_bust_the_cache():
-    from vibatchium.daemon.observe import _cache_key
-    assert _cache_key("https://x.com/p?a=1&b=2", "go") == \
-           _cache_key("https://x.com/p?b=2&a=1", "go")
-
-
-def test_meaningful_params_still_separate_entries():
-    """The conservative half: `?id=42` selects different content, so
-    collapsing it would serve a stale plan for the wrong page."""
-    from vibatchium.daemon.observe import _cache_key
-    assert _cache_key("https://x.com/p?id=42", "go") != \
-           _cache_key("https://x.com/p?id=43", "go")
-    assert _cache_key("https://x.com/p?page=2", "go") != \
-           _cache_key("https://x.com/p", "go")
-
-
-def test_hash_router_routes_are_separate_entries():
-    """0.18.6: hash-router SPA views live under `#/…` / `#!/…` on one
-    scheme+host+path. Dropping the fragment collapsed them to one key, so
-    `act` on `#/invoices` could HIT the plan cached for `#/orders` and replay
-    its durable selector on the wrong view."""
-    from vibatchium.daemon.observe import _cache_key
-    assert _cache_key("https://app.x.com/#/orders", "click New") != \
-           _cache_key("https://app.x.com/#/invoices", "click New")
-    assert _cache_key("https://app.x.com/#!/orders", "click New") != \
-           _cache_key("https://app.x.com/#!/invoices", "click New")
-    # a route also differs from the bare path
-    assert _cache_key("https://app.x.com/#/orders", "click New") != \
-           _cache_key("https://app.x.com/", "click New")
-
-
-def test_scroll_anchor_fragment_still_collapses():
-    """A `#section` scroll anchor does NOT select content, so it must still
-    share one entry (the hit-rate win) — unlike a `#/route`."""
-    from vibatchium.daemon.observe import _cache_key
-    base = _cache_key("https://x.com/p", "go")
-    assert _cache_key("https://x.com/p#section", "go") == base
-    assert _cache_key("https://x.com/p#footer", "go") == base
-
-
-def test_ref_param_is_content_selecting_and_no_longer_stripped():
-    """0.18.6: bare `ref` selects content on real sites (GitHub
-    `?ref=<branch>`) — stripping it collapsed distinct pages. It stays in the
-    key now; the unambiguous referral/campaign markers are still dropped."""
-    from vibatchium.daemon.observe import _cache_key
-    assert _cache_key("https://github.com/o/r?ref=main", "open") != \
-           _cache_key("https://github.com/o/r?ref=dev", "open")
-    base = _cache_key("https://x.com/p", "go")
-    assert _cache_key("https://x.com/p?ref_src=twsrc", "go") == base
-    assert _cache_key("https://x.com/p?referrer=foo", "go") == base
-    assert _cache_key("https://x.com/p?source=newsletter", "go") == base
-
-
-def test_intent_still_separates_entries():
-    from vibatchium.daemon.observe import _cache_key
-    assert _cache_key("https://x.com/p", "buy") != _cache_key("https://x.com/p", "sell")
 
 
 # ─── MCP tool annotations ────────────────────────────────────────────────

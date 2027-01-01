@@ -17,7 +17,8 @@ from vibatchium.gone import GOING, going
 from .local_site import WORDS, Site, Vb
 
 PAGE = ("<title>Shop</title><h1>Shop</h1>" + WORDS + "<label>Email <input id=mail></label>"
-        "<button onclick=\"document.title='cart'\">Add to cart</button>")
+        "<button onclick=\"document.title='cart'\">Add to cart</button>"
+        "<label>State <select><option>Ohio<option>Texas</select></label>")
 GOES = re.compile(r"\b(vb research|vb act|vb observe|`observe`|`act`|nodriver|vision[-_]click|eval_handle|vb skill|vb profile)\b")
 
 
@@ -43,7 +44,7 @@ def test_every_notice_says_when_what_instead_and_where_to_object():
 
 
 @pytest.mark.parametrize("cmd, args, result, what", [
-    ("act", {}, {}, "act"), ("observe", {}, {}, "observe"), ("vision_budget", {}, {}, "vision"),
+    ("vision_budget", {}, {}, "vision"),
     ("handle_dispose_all", {}, {}, "handles"), ("skill_rm", {}, {}, "skills"), ("profile_use", {}, {}, "profile"),
     ("start", {"backend": "nodriver"}, {}, "nodriver"), ("start", {"backend": "auto"}, {}, None), ("start", {}, {}, None),
     ("go", {}, {"skills": {"host": "x.test"}}, "skills"), ("go", {}, {}, None), ("session_list", {}, {}, None),
@@ -58,9 +59,9 @@ def test_every_command_in_the_table_is_one():
 
 def test_once_per_session_and_first_in_the_answer(vb):
     vb.go("/")
-    first = vb("act", intent="click Add to cart")
-    assert next(iter(first)) == "going_away" and first["going_away"] == GOING["act"] and first["executed"] == 1
-    assert "going_away" not in vb("act", intent="click Add to cart")
+    first = vb("profile_list")
+    assert next(iter(first)) == "going_away" and first["going_away"] == GOING["profile"] and first["profiles"]
+    assert "going_away" not in vb("profile_list")
     # Another group has its own.
     assert vb("eval_handle", expr="document.body")["going_away"] == GOING["handles"]
     assert "going_away" not in vb("handle_list")
@@ -68,7 +69,7 @@ def test_once_per_session_and_first_in_the_answer(vb):
     vb("start", _session="second", headless=True)
     try:
         vb("go", _session="second", url=vb.site.url + "/")
-        assert vb("act", _session="second", intent="click Add to cart")["going_away"]
+        assert vb("profile_list", _session="second")["going_away"]
     finally:
         vb("session_close", name="second")
 
@@ -96,9 +97,9 @@ def test_the_command_line_says_it_on_stderr_and_keeps_its_output(vb):
     vb("start", _session="cli", headless=True)
     try:
         vb("go", _session="cli", url=vb.site.url + "/")
-        code, out, err = run(vb, "--session", "cli", "--json", "observe", "click Add to cart")
-        assert code == 0 and "going_away" not in json.loads(out) and err.splitlines() == ["vb: " + GOING["observe"]]
-        assert run(vb, "--session", "cli", "observe", "click Add to cart")[2] == ""
+        code, out, err = run(vb, "--session", "cli", "--json", "profile", "list")
+        assert code == 0 and "going_away" not in json.loads(out) and err.splitlines() == ["vb: " + GOING["profile"]]
+        assert run(vb, "--session", "cli", "profile", "list")[2] == ""
     finally:
         vb("session_close", name="cli")
 
@@ -120,6 +121,7 @@ def test_what_research_marked_can_be_marked_in_explore(tmp_path):
 
 @pytest.mark.parametrize("wants", [
     ["click", "@role:button[name=Add to cart]"], ["fill", "@role:textbox[name=Email]", "a@b.test"],
+    ["select", "@label:State", "--label", "Texas"],
     ["dismiss-banners", "--prefer", "accept"], ["map"], ["screenshot", "-o", "page.png"], ["mouse", "click", "30", "60"],
     ["eval", "document.querySelector('h1').textContent"], ["candidates", "button"]])
 def test_what_the_texts_name_works(vb, wants):

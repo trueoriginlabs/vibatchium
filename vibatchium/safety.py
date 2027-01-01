@@ -100,7 +100,6 @@ CONTENT_FIELDS: dict[str, tuple[str, ...]] = {
     "fetch": ("body",),
     "read": ("markdown", "title"),
     "search": ("results", "did_you_mean"),
-    "observe": ("plan",),
     "console_dump": ("events",),
     "network_dump": ("events",),
     "pages": ("pages",),
@@ -113,7 +112,6 @@ CONTENT_FIELDS: dict[str, tuple[str, ...]] = {
     "forward": ("title",),
     "frame": ("active",),
     "select": ("selected",),
-    "act": ("steps", "error"),
     "dismiss_banners": ("candidates", "clicked"),
     "download_list": ("downloads",),
 }
@@ -137,7 +135,7 @@ EVENT_FIELDS: dict[str, frozenset[str]] = {"page_events": frozenset({"new_tab"})
 # stays as it is. Only http(s): Chrome keeps the spaces in a `data:` URL, so
 # one can carry a whole sentence. Keyed by verb: in `extract_fields` the
 # caller names the keys, so a field called `url` there is page text like any
-# other. Locators (`detect_forms`' `locator`, `observe`'s `_durable`) carry
+# other. Locators (`detect_forms`' `locator`) carry
 # page text too (`@label:<the label>`), so they are rewritten and stop
 # resolving; the risk on the response says why.
 _URL_KEYS: dict[str, frozenset[str]] = {

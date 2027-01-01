@@ -276,20 +276,6 @@ def test_vision_cache_is_0600(monkeypatch, tmp_path):
     )
 
 
-def test_observe_cache_is_0600(monkeypatch, tmp_path):
-    """Observe cache stores (url, intent) → plan. Same intent-corpus
-    concern as vision. 0600."""
-    from vibatchium.daemon import observe
-    cache_file = tmp_path / "observe-cache.json"
-    monkeypatch.setattr(observe, "CACHE_PATH", cache_file)
-    observe.cache_put("https://example.com", "log in",
-                       {"steps": [{"verb": "click", "target": "@e1"}]})
-    mode = _mode_bits(cache_file)
-    assert mode == 0o600, (
-        f"observe cache {cache_file} mode 0o{mode:03o} != 0o600"
-    )
-
-
 # ─── 3. Sanity: secure_write actually does what it claims ────────────────
 
 

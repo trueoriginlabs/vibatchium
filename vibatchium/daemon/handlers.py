@@ -2406,8 +2406,7 @@ def register_all(daemon) -> None:
         Args:
           url            (str)  target URL — required
           intent         (str)  optional natural-language description of
-                                what to look for (not used in v0, future
-                                hook for `act` integration)
+                                what to look for (not used yet)
           keep_open      (bool) leave session open for follow-up calls
                                 (default: false — auto-close after extract)
           screenshot     (str)  "auto" (default) | "always"/true | "never"/false.

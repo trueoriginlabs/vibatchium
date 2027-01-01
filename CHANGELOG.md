@@ -12,11 +12,17 @@ The old commands answer with one line that says what to use instead, and do noth
 
 | Removed | Instead |
 |-|-|
+| `vb act "click Sign up"` | `vb click "@role:button[name=Sign up]"` |
+| `vb act "fill Email with a@b.test"` | `vb fill "@role:textbox[name=Email]" a@b.test` |
+| `vb act "select Texas in State"` | `vb select "@label:State" --label Texas` |
+| `vb act "accept the cookies"` | `vb dismiss-banners --prefer accept` |
+| `vb observe`, `vb observe-clear-cache` | `vb map`, then `vb click @e3` |
 | `vb research` | `vb read URL`, or `vb explore URL -o DIR` with a folder for each page |
 
 - **`research` marked text that reads like instructions to an agent** in the files that it saved. `read` and `explore`
   only report it, and `explore -o` not in the file. To have it marked, run `vb safety set wrap` first, or start the daemon
   with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. With `--session NAME`, `explore` closes the session, and the setting goes with it.
+- The group of tools `agent` is still there, with `expect` and `dismiss_banners`.
 - The profiles that `research` made are still there: `vb session delete research-1`, and so on.
 
 ### fix: which running copy of vb a command uses

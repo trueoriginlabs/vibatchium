@@ -91,7 +91,7 @@ def test_caps_compact_set_for_basic_agent():
     names = {t[0] for t in _filter_tools(caps)}
     # Full session+navigation+interaction loop is in
     for need in ("start", "session_new", "go", "text", "click", "fill",
-                 "map", "observe", "act"):
+                 "map", "expect", "dismiss_banners"):
         assert need in names, f"{need!r} missing from compact agent caps"
     # Heavy/specialized stuff is OUT
     for omit in ("screenshot_annotate", "har_start", "record_start",

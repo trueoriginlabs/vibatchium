@@ -691,22 +691,6 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
          "max_chars": _int("Cap the returned snapshot.", 40_000),
      }},
      "map_compact", None),
-    ("observe", "Plan a verb + target for an intent without executing.",
-     {"type": "object",
-      "properties": {"intent": _str("Natural-language intent."),
-                     "llm": _bool("Use Claude (needs ANTHROPIC_API_KEY).", False),
-                     "force": _bool("Bypass cache.", False)},
-      "required": ["intent"]},
-     "observe", None),
-    ("act", "Do one action from a short instruction, without naming a selector. It matches "
-            "the words against element names, with no reasoning, so use the page's own "
-            "wording: `click Add to cart`, `fill Email with a@b.co`, `select Texas in "
-            "State`, `tick Accept terms`. One action per call. Check `executed` and `error`.",
-     {"type": "object",
-      "properties": {"intent": _str("One action in the page's own words."),
-                     "llm": _bool("Use Claude.", False)},
-      "required": ["intent"]},
-     "act", None),
     ("profile_list", "List all profiles and the active one (alias of session_list).",
      {"type": "object", "properties": {}}, "profile_list", None),
     ("profile_new", "Create a new named profile (alias of session_new).",
@@ -1303,7 +1287,7 @@ _OPEN_WORLD = frozenset({
     "explore", "extract", "extract_fields", "detect_forms", "candidates",
     "map", "map_compact", "text", "html", "fetch", "read",
     "console_dump", "network_dump", "har_stop", "links", "attr",
-    "screenshot", "tiles", "expect", "find", "observe", "eval",
+    "screenshot", "tiles", "expect", "find", "eval",
 })
 
 # Pure probes: no page mutation, safe to call speculatively / repeatedly.
@@ -1357,8 +1341,7 @@ def _annotations_for(name: str):
 #   screenshot  — the fallback when extract flags structure_loss (tiles=true).
 #   text        — settle=true, the wait-then-read step after every action.
 # Deliberately not here: `click`/`fill` (one search away, and every checkout
-# run found them), and `act`. It was always loaded until 2026-11-05 and was
-# called 0 times in 232 real MCP calls and in 12 clean-agent runs.
+# run found them).
 _ALWAYS_LOAD = ("explore", "go", "extract", "screenshot", "text")
 _ALWAYS_LOAD_META = {"anthropic/alwaysLoad": True}
 
