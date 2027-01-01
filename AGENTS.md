@@ -405,7 +405,7 @@ They answer with one line that says what to use instead.
 | `handle ...` (`eval_handle`, `handle_*`) | one `eval` that finds the element and uses it, such as `eval "document.querySelectorAll('p').length"` |
 | `observe`, `observe-clear-cache` | `map`, then `click @e3` |
 | `profile list / new / use / delete` | `session list / new / use / delete`. With `--json`, `session list` has objects with a `name` where `profile list` had names |
-| `research` | `read URL`, or `explore URL -o DIR` with a folder for each page. Both report text that reads like instructions to an agent, `explore -o` in the first line of its file too. To have the text itself marked, as `research` did, run `safety set wrap` first, or start the daemon with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. Its profiles are still there: `session delete research-1`, and so on |
+| `research` | `read URL`, or `explore URL -o DIR` with a folder for each page. Both report text that reads like instructions to an agent, `explore -o` in the first line of its file too. To have the text itself marked, as `research` did, run `start` and then `safety set wrap` first, or start the daemon with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. Its profiles are still there: `session delete research-1`, and so on |
 | `skill ...`, `VIBATCHIUM_SKILLS` | your agent's own instructions. The notes are still there, as Markdown files in `~/.config/vibatchium/skills` |
 | `start --backend nodriver` | `start` |
 | `vision-click`, `vision-find`, `vision-type`, `vision ...` | `screenshot -o page.png`, look at it, `mouse click X Y`, then `type :focus TEXT`. After `start --scale 2`, divide X and Y by 2 |

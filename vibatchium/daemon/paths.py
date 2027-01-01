@@ -11,9 +11,8 @@ profile concurrently — so the 1:1 mapping is the path of least surprise.
   localStorage, IndexedDB, etc. It persists across `session close` so
   re-opening keeps you logged in.
 
-`active-session` and `active-profile` files are kept in sync (1:1) — for
-backwards-compat with the pre-multi-session API, `profile_*` verbs are aliases
-for the corresponding `session_*` verbs.
+`active-session` and `active-profile` hold the same name: the second is what the
+file was called before there were several sessions, and it is still read.
 """
 from __future__ import annotations
 

@@ -188,6 +188,8 @@ def test_it_is_not_scanned_less_because_of_a_session(vb, pages):
         out = _read(vb, "/late-order", max_chars=1000)
         assert (out["truncated"], out["chars"], out["total_chars"] > 5000) == (True, 1000, True)
         assert out.get("prompt_injection_risk", "none") == "none"
+        vb("safety_set", mode="wrap")
+        assert "<UNTRUSTED_CONTENT" in _read(vb, "/order")["markdown"]
     finally:
         vb("safety_set", mode="flag-only")
 
