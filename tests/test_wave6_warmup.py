@@ -12,13 +12,17 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import tempfile
 import time
 from pathlib import Path
 
+import pytest
+
 from vibatchium.client import call, DaemonError
 from vibatchium.daemon.paths import PROFILES_DIR
 from vibatchium.daemon.registry import get_warm_mode
+from vibatchium.sdk import IsolatedDaemon
 
 
 def _ensure_clean(name: str) -> None:
@@ -178,25 +182,21 @@ def test_warm_mode_all_valid_values():
 # ─── daemon-level tests ─────────────────────────────────────────────────
 
 
-def test_session_new_with_prewarm_off_in_conftest():
-    """Conftest sets VIBATCHIUM_WARM=off, so session_new should NOT schedule
-    a pre-spawn even though the default prewarm arg is True."""
-    name = "vibatchium_test_w6_no_prewarm"
-    _ensure_clean(name)
-    try:
-        res = call("session_new", {"name": name})
-        # prewarm_scheduled is "did caller request it"; the actual scheduling
-        # is gated by get_warm_mode in the daemon. Since VIBATCHIUM_WARM=off,
-        # no Chrome should be spawned. Verify by counting before/after.
-        before = _count_vibatchium_chromes()
-        time.sleep(0.8)  # give any rogue pre-spawn time to fire
-        after = _count_vibatchium_chromes()
-        assert after == before, (
-            f"VIBATCHIUM_WARM=off should have prevented pre-spawn; "
-            f"chrome count went {before} → {after}"
-        )
-    finally:
-        _ensure_clean(name)
+@pytest.mark.parametrize("warm", [False, True])
+def test_only_with_prewarming_on_a_browser_starts_ahead(warm):
+    """A new session asks for one by default, and VIBATCHIUM_WARM decides."""
+    with IsolatedDaemon(extra_env={"VIBATCHIUM_PLUGINS": "0"}, warm=warm) as d:
+        d.call("session_new", {"name": "ahead"})
+        until = time.monotonic() + (30 if warm else 2)
+        while not (ours := _browsers_of(d)) and time.monotonic() < until:
+            time.sleep(0.05)
+        assert bool(ours) is warm, ours
+
+
+def _browsers_of(d: IsolatedDaemon) -> list[str]:
+    """The command lines of the browsers on a profile in this daemon's own home. Other tests have theirs."""
+    lines = subprocess.check_output(["ps", "-e", "-ww", "-o", "args="], text=True, errors="ignore").splitlines()
+    return [line for line in lines if f"--user-data-dir={d.home}/" in line]
 
 
 def test_session_new_returns_prewarm_scheduled_flag():
@@ -223,20 +223,3 @@ def test_session_delete_cancels_inflight_prewarm():
     # Delete should not raise even when nothing to cancel
     res = call("session_delete", {"name": name})
     assert res.get("name") == name
-
-
-def _count_vibatchium_chromes() -> int:
-    """Count Chrome processes whose --user-data-dir lives under our profile root."""
-    import subprocess
-    try:
-        out = subprocess.check_output(
-            ["ps", "-e", "-o", "args="], text=True, errors="ignore", timeout=2,
-        )
-    except Exception:  # noqa: BLE001
-        return 0
-    return sum(
-        1 for line in out.splitlines()
-        if "chrome" in line.lower()
-        and ("/profiles/vibatchium_test" in line or "/vibatchium-test-profile" in line
-             or "/vibatchium-warm" in line)
-    )
