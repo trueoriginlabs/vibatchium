@@ -25,8 +25,9 @@ live, so registry ops, `vb status`, and self-heal keep working; a stopped
 renderer submits no frames, so GPU-process burn stops with it. Renderers are
 found by /proc cmdline (`--type=renderer` + `--user-data-dir=<profile>`, both
 matched as WHOLE ARGUMENTS — see `_cmdline_args`, which has to cope with
-Chrome rewriting its children's process titles), and recorded as
-(pid, starttime) pairs so a recycled pid is never signalled.
+Chrome rewriting its children's process titles) among the descendants of this
+daemon, and recorded as (pid, starttime) pairs so a recycled pid is never
+signalled.
 SIGKILL (teardown) works on stopped processes, but close() still thaws first
 so Chrome's graceful shutdown IPC isn't left waiting on a stopped child.
 
@@ -115,6 +116,24 @@ def _cmdline_args(raw: str) -> list[str]:
     return args
 
 
+def _ours(pid: int) -> bool:
+    """Whether `pid` descends from this daemon: it starts the driver, that the
+    browser, and that its zygotes, which start the renderers. If a process on
+    the way up has ended, the answer is no."""
+    me = os.getpid()
+    for _ in range(64):     # a pid that is given anew meanwhile could make a ring
+        if pid == me:
+            return True
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                pid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            return False
+        if pid <= 1:
+            return False
+    return False
+
+
 def _find_renderers(profile_dir: str) -> list[int]:
     """Renderer pids of the Chrome serving `profile_dir`. Chrome propagates
     --user-data-dir onto its renderer processes, so the pair
@@ -123,18 +142,13 @@ def _find_renderers(profile_dir: str) -> list[int]:
 
     A substring match against the joined cmdline is not session-exact: a
     profile whose path is a prefix of another's (`…/profiles/work` vs
-    `…/profiles/work-2`) matches it, and since this scans all of /proc that
-    freezes renderers belonging to a different session — even one owned by a
-    different daemon. Empty result = fail-safe (nothing gets frozen).
+    `…/profiles/work-2`) matches it. Empty result = fail-safe (nothing gets
+    frozen).
 
-    KNOWN STRUCTURAL LIMIT: victim selection is by profile path over the whole
-    of /proc, not by process ancestry, so correctness rests on profile paths
-    being unique rather than on ownership. Whole-argument matching makes a
-    collision unreachable in practice (two daemons would have to serve the same
-    profile_dir, which Chrome's SingletonLock prevents), but scoping the scan to
-    the daemon's own process tree would make cross-daemon collateral
-    structurally impossible. Not one line: Chrome's browser process is a child
-    of the Playwright driver, so it needs a real ancestry walk."""
+    Only those that descend from this daemon (see `_ours`). The profile alone
+    doesn't say whose they are: if the browser of a session has ended, the
+    session is still there, and another daemon can open the same profile. Its
+    pages may be at work."""
     pids = []
     want = f"--user-data-dir={profile_dir}"
     for ent in os.listdir("/proc"):
@@ -145,7 +159,7 @@ def _find_renderers(profile_dir: str) -> list[int]:
                 args = _cmdline_args(f.read())
         except OSError:
             continue
-        if "--type=renderer" in args and want in args:
+        if "--type=renderer" in args and want in args and _ours(int(ent)):
             pids.append(int(ent))
     return pids
 
@@ -164,10 +178,16 @@ def _signal_checked(pid: int, starttime: int, sig: int) -> bool:
 async def apply(entry) -> int:
     """SIGSTOP every not-yet-frozen renderer of the session. Returns the
     number newly stopped (0 = already fully covered / none found). Re-invoked
-    each poll while the session stays idle. Caller holds ``entry.lock``."""
+    each poll while the session stays idle. One that it stopped and that isn't
+    the session's any more goes on. Caller holds ``entry.lock``."""
+    found = _find_renderers(str(entry.profile_dir))
+    for pid, st in entry.freeze_pids:
+        if pid not in found:
+            _signal_checked(pid, st, signal.SIGCONT)
+    entry.freeze_pids[:] = [(pid, st) for pid, st in entry.freeze_pids if pid in found]
     have = {pid for pid, _ in entry.freeze_pids}
     fresh = 0
-    for pid in _find_renderers(str(entry.profile_dir)):
+    for pid in found:
         if pid in have:
             continue
         st = _starttime(pid)

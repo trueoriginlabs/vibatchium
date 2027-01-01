@@ -4,6 +4,15 @@ All notable changes to vibatchium are documented here. Versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0,
 minor bumps may include breaking changes; we'll always call them out here.
 
+## [Unreleased]
+
+### fix: one daemon no longer pauses the pages of another
+
+- vb pauses the pages of a session that nobody has used for 90 seconds. It found them by their profile only. If the browser
+  of such a session had ended, and a second daemon had opened the same profile, for example with `vb show`, the first one
+  paused the pages of the second again and again. Its commands then got no answer from the page. Now a daemon pauses only
+  pages of browsers that it started itself.
+
 ## [0.27.0] — 2026-12-31
 
 Security: two smaller holes, in the live view and in `verify_url`. If you use the live view, update.

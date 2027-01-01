@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import os
 import signal
 import time
 import types
@@ -356,7 +357,7 @@ def test_non_page_wait_verbs_are_excluded_from_the_thaw_set():
 
 # ─── _find_renderers: argv-exact matching (prefix-collision regression) ────
 
-def _fake_proc(monkeypatch, tmp_path, procs: dict[int, list[str]]):
+def _fake_proc(monkeypatch, tmp_path, procs: dict[int, list[str]], parents: dict[int, int] | None = None):
     """Build a fake /proc and redirect freeze's /proc reads at it.
 
     The cmdline BYTES are written in the shape real Chrome produces — captured
@@ -369,6 +370,8 @@ def _fake_proc(monkeypatch, tmp_path, procs: dict[int, list[str]]):
     This distinction is the whole point of the test: a fixture that wrote
     NUL-separated argv for renderers too would let a matcher that only splits
     on NUL pass while finding nothing at all in production.
+
+    ``parents``: the parent of each process. Without one it is this process, which plays the daemon.
     """
     for pid, argv in procs.items():
         d = tmp_path / str(pid)
@@ -376,6 +379,8 @@ def _fake_proc(monkeypatch, tmp_path, procs: dict[int, list[str]]):
         rewritten = any(a.startswith("--type=") for a in argv)
         raw = " ".join(argv) if rewritten else "\0".join(argv)
         (d / "cmdline").write_bytes(raw.encode() + b"\0")
+        # A process can have spaces and parentheses in its name.
+        (d / "stat").write_text(f"{pid} (chrome (x) y) S {(parents or {}).get(pid, os.getpid())} 1 1 0\n")
     (tmp_path / "notapid").mkdir()          # non-numeric entry must be skipped
 
     real_open = builtins.open
@@ -468,6 +473,58 @@ def test_find_renderers_matches_real_chrome_child_cmdline(monkeypatch, tmp_path)
     })
     assert freeze._find_renderers(f"{base}/workshop") == [100, 101]
     assert freeze._find_renderers(f"{base}/work") == []
+
+
+def _a_browser(pid: int, profile: str) -> dict[int, list[str]]:
+    """Driver, browser, two zygotes and a renderer: pid to pid + 4, each the child of the one before."""
+    return {pid: ["node", "driver"],
+            pid + 1: ["/opt/chrome", f"--user-data-dir={profile}"],
+            pid + 2: ["/opt/chrome", "--type=zygote", f"--user-data-dir={profile}"],
+            pid + 3: ["/opt/chrome", "--type=zygote", f"--user-data-dir={profile}"],
+            pid + 4: ["/opt/chrome", "--type=renderer", f"--user-data-dir={profile}"]}
+
+
+def _chain(pid: int, top: int) -> dict[int, int]:
+    return {pid: top, **{p: p - 1 for p in range(pid + 1, pid + 5)}}
+
+
+def test_find_renderers_only_below_this_daemon(monkeypatch, tmp_path):
+    # Two daemons can have a session on one profile: the browser of the first has ended, and its
+    # session is still there. The renderers are those of the second, which may be at work.
+    _fake_proc(monkeypatch, tmp_path,
+               {**_a_browser(100, "/p/work"), 50: ["python", "another daemon"], **_a_browser(200, "/p/work")},
+               {**_chain(100, os.getpid()), 50: 1, **_chain(200, 50)})
+    assert freeze._find_renderers("/p/work") == [104]
+
+
+def test_find_renderers_tells_the_sessions_of_one_daemon_apart(monkeypatch, tmp_path):
+    _fake_proc(monkeypatch, tmp_path, {**_a_browser(100, "/p/a"), **_a_browser(200, "/p/b")},
+               {**_chain(100, os.getpid()), **_chain(200, os.getpid())})
+    assert freeze._find_renderers("/p/a") == [104]
+    assert freeze._find_renderers("/p/b") == [204]
+
+
+def test_find_renderers_with_a_broken_chain_finds_none(monkeypatch, tmp_path):
+    # Its browser has died and init has it now, or a process on the way up is gone.
+    _fake_proc(monkeypatch, tmp_path,
+               {101: ["/opt/chrome", "--type=renderer", "--user-data-dir=/p/work"],
+                102: ["/opt/chrome", "--type=renderer", "--user-data-dir=/p/work"]},
+               {101: 1, 102: 77})
+    assert freeze._find_renderers("/p/work") == []
+
+
+def test_apply_lets_go_what_is_not_its_own(monkeypatch):
+    fake = _wire(monkeypatch, {100: 5000, 101: 5001})
+    e = _entry()
+    asyncio.run(freeze.apply(e))
+    monkeypatch.setattr(freeze, "_find_renderers", lambda profile_dir: [101])
+    assert asyncio.run(freeze.apply(e)) == 0
+    assert fake.signals[2:] == [(100, signal.SIGCONT)]
+    assert e.frozen and e.freeze_pids == [(101, 5001)]
+    monkeypatch.setattr(freeze, "_find_renderers", lambda profile_dir: [])
+    asyncio.run(freeze.apply(e))
+    assert fake.signals[3:] == [(101, signal.SIGCONT)]
+    assert not e.frozen and e.freeze_pids == []
 
 
 # ─── 0.18.11: a busy session must be distinguishable from a wedged one ──────
