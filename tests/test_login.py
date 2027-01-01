@@ -351,13 +351,16 @@ def a_process():
     started = []
 
     def start(env):
-        started.append(subprocess.Popen([sys.executable, "-I", "-c", "input()"], env=env, stdin=subprocess.PIPE))
+        started.append(subprocess.Popen([sys.executable, "-I", "-c", "print(1, flush=True); input()"], env=env,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+        started[-1].stdout.readline()       # for a moment after the start, its environment reads as empty
         return started[-1].pid
     yield start
     for p in started:
         p.kill()
         p.wait()
         p.stdin.close()
+        p.stdout.close()
 
 
 @pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the environment is read from /proc")
