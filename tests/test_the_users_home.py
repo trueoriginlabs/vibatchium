@@ -24,7 +24,7 @@ def test_a_test_run_does_not_touch_the_users_home(tmp_path):
     before = all_of_it()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "VIBATCHIUM_", "PYTEST"))}
     runs = [subprocess.Popen([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                              "tests/test_observe_profile.py", "-k", "profile"], cwd=ROOT, text=True,
+                              "tests/test_observe_profile.py", "-k", "lifecycle"], cwd=ROOT, text=True,
                              env={**env, "HOME": str(home), "PYTHONPATH": str(ROOT)},
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for _ in range(2)]
     for run in runs:

@@ -17,10 +17,9 @@ CAP_BUCKETS: dict[str, set[str]] = {
                  "explore"},
     "session":  {"session_new", "session_list", "session_use", "session_switch",
                  "session_close", "login_check",
-                 "session_lease", "session_release", "session_lease_info",
-                 "profile_list", "profile_new", "profile_use"},
+                 "session_lease", "session_release", "session_lease_info"},
     # These reach sessions and saved logins of others, so they are not in LEAN_CAPS.
-    "cleanup":  {"session_close_all", "session_delete", "profile_delete", "clean"},
+    "cleanup":  {"session_close_all", "session_delete", "clean"},
     "nav":      {"go", "back", "forward", "reload", "url", "title",
                  "wait_url", "wait_load", "wait_fn",
                  "wait_selector", "wait_ref",

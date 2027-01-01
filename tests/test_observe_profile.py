@@ -1,22 +1,26 @@
-"""Tests for profile management."""
+"""Tests for sessions as folders on disk."""
 from vibatchium.client import call
 
 
-def test_profile_lifecycle():
+def _names(listed):
+    return [s["name"] for s in listed["sessions"]]
+
+
+def test_session_lifecycle():
     # list existing
-    initial = call("profile_list")
-    assert initial["active"] in initial["profiles"]
+    initial = call("session_list")
+    assert initial["active"] in _names(initial)
     # create
-    res = call("profile_new", {"name": "vibatchium_test_prof"})
+    res = call("session_new", {"name": "vibatchium_test_prof"})
     assert res["created"] is True or res.get("exists")
     # listed
-    listed = call("profile_list")
-    assert "vibatchium_test_prof" in listed["profiles"]
+    listed = call("session_list")
+    assert "vibatchium_test_prof" in _names(listed)
     # cannot delete active (skip — would require switching sessions)
     # delete
-    call("profile_delete", {"name": "vibatchium_test_prof"})
-    after = call("profile_list")
-    assert "vibatchium_test_prof" not in after["profiles"]
+    call("session_delete", {"name": "vibatchium_test_prof"})
+    after = call("session_list")
+    assert "vibatchium_test_prof" not in _names(after)
 
 
 def test_count_extra(local_server):

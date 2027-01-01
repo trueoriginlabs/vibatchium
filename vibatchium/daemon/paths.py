@@ -477,8 +477,7 @@ def get_active_session_name() -> str:
 
 
 def set_active_session_name(name: str) -> None:
-    """Persist the active session. Mirrors to ACTIVE_PROFILE_PATH so the legacy
-    `profile_use` verb stays in sync (1:1 model)."""
+    """Persist the active session, also in ACTIVE_PROFILE_PATH, the older name of the file."""
     secure_write(ACTIVE_SESSION_PATH, name)
     secure_write(ACTIVE_PROFILE_PATH, name)
 

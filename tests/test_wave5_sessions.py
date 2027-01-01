@@ -257,14 +257,3 @@ def test_session_close_then_reopen_preserves_cookies(local_server):
         call("session_delete", {"name": name})
 
 
-def test_profile_legacy_aliases_still_work():
-    """profile_list / profile_new / profile_delete remain functional aliases."""
-    name = "vibatchium_test_w5_legacy"
-    _ensure_clean(name)
-    res = call("profile_new", {"name": name})
-    assert res["created"] is True or res.get("exists")
-    listed = call("profile_list")
-    assert name in listed["profiles"]
-    call("profile_delete", {"name": name})
-    after = call("profile_list")
-    assert name not in after["profiles"]

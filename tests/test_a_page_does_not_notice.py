@@ -139,7 +139,7 @@ LEFT_OUT = {
     "has nothing to do with a page": {
         "checkpoint_delete", "checkpoint_list", "clean", "geo_clear", "geo_info", "geo_set", "gpu_clear", "gpu_info", "gpu_set",
         "humanize_off", "humanize_status", "list_verbs", "persona_info", "persona_set", "ping", "plugin_list", "plugin_reload",
-        "plugin_show", "profile_delete", "profile_list", "profile_new", "profile_use", "proxy_clear", "proxy_info", "proxy_set",
+        "plugin_show", "proxy_clear", "proxy_info", "proxy_set",
         "safety_scan", "safety_set", "safety_status", "session_close", "session_close_all", "session_delete", "session_lease",
         "session_lease_info", "session_list", "session_new", "session_release", "session_switch", "session_use", "set_log_verbs",
         "shutdown", "sleep", "start", "status", "stop",

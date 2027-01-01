@@ -38,6 +38,9 @@ GONE: dict[str, str] = {
     **dict.fromkeys(("skill_list", "skill_show", "skill_write", "skill_rm", "skill_import"),
                     "Skill notes per site were removed in 0.28.0. Keep them where your agent keeps its own instructions. "
                     "Your notes are still there, as Markdown files in ~/.config/vibatchium/skills."),
+    **dict.fromkeys(("profile_list", "profile_new", "profile_use", "profile_delete"),
+                    "The `profile` commands were removed in 0.28.0. `vb session list`, `vb session new NAME`, "
+                    "`vb session use NAME` and `vb session delete NAME` do the same. Your profiles are still there."),
 }
 USE_SECRET = "Nothing was filled. " + _SIGN_IN
 NODRIVER = ("Nothing was started. The nodriver backend was removed in 0.28.0. Start without `--backend`, or with "
@@ -58,6 +61,7 @@ CLI_NAMES: dict[str, str] = {
     "vision": "vision_stats",
     "handle": "eval_handle",
     "skill": "skill_list",
+    "profile": "profile_list",
 }
 
 
@@ -88,23 +92,13 @@ GONE_BUCKETS = frozenset({"secrets", "goals", "skills"})
 
 # ─── what the next version removes ──────────────────────────────────────────
 
-GOING_IN = "0.28.0"
-_NEED_IT = "Whoever still needs this can say so: https://github.com/trueoriginlabs/vibatchium/issues"
+GOING_IN = "0.30.0"
+# What goes, by a short name: one line with the version, what to use instead, and where to object:
+# https://github.com/trueoriginlabs/vibatchium/issues
+GOING: dict[str, str] = {}
+_GOING_COMMANDS: dict[str, str] = {}        # a command's name in the daemon -> the short name
 
 
-def _notice(what: str, instead: str) -> str:
-    return f"{what} to be removed in vibatchium {GOING_IN}. {instead} {_NEED_IT}"
-
-
-GOING: dict[str, str] = {
-    "profile": _notice(
-        "The `profile` commands are", "`vb session list`, `new`, `use` and `delete` do the same."),
-}
-_GOING_COMMANDS = {
-    **dict.fromkeys(("profile_list", "profile_new", "profile_use", "profile_delete"), "profile"),
-}
-
-
-def going(cmd: str, args: dict | None = None, result: dict | None = None) -> str | None:
-    """The key in GOING of what this command used, or None."""
+def going(cmd: str) -> str | None:
+    """The key in GOING of this command, or None."""
     return _GOING_COMMANDS.get(cmd)

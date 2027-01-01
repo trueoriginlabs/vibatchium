@@ -45,12 +45,11 @@ def test_caps_core_only_subset():
 
 
 def test_caps_session_only():
-    """`--caps=session` exposes session_* + profile_* aliases."""
+    """`--caps=session` exposes session_*."""
     caps = _resolve_caps("session")
     names = {t[0] for t in _filter_tools(caps)}
     assert "session_new" in names
     assert "session_list" in names
-    assert "profile_list" in names  # legacy alias still in 'session' bucket
     assert "click" not in names
 
 

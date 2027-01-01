@@ -553,9 +553,9 @@ def ensure_md_block(path: Path, block: str, dry_run: bool = False, keep: Path | 
 
 # Here and not from gone.py: `vb update` loads this file into the process of the old version, whose
 # gone.py doesn't know the name.
-_GOING_IN = "0.28.0"
+_GONE_IN = "0.28.0"
 # What a block from before the markers, or the user's own text, may still tell an agent to use.
-_GOES_RE = re.compile(r"\b(?:vb|vibatchium) (?:--session \S+ )?(?:research|act|observe|vision-\w+|handle|skill|profile)\b"
+_GONE_RE = re.compile(r"\b(?:vb|vibatchium) (?:--session \S+ )?(?:research|act|observe|vision-\w+|handle|skill|profile)\b"
                       r"|--backend nodriver")
 
 
@@ -572,9 +572,9 @@ def _write_docs(res: SetupResult, path: Path, binary: str, dry_run: bool) -> Non
         text = path.read_bytes() if path.exists() else b""
         if span := _marked_span(text, path):
             text = text[:span[0]] + text[span[1]:]
-        if old := sorted({m[0] for m in _GOES_RE.finditer(text.decode(errors="replace"))}):
-            res.notes.append(f"{path} still names {', '.join(f'`{o}`' for o in old)} outside of vb's block, to be "
-                             f"removed in {_GOING_IN}. That text isn't vb's to change: please edit it yourself")
+        if old := sorted({m[0] for m in _GONE_RE.finditer(text.decode(errors="replace"))}):
+            res.notes.append(f"{path} still names {', '.join(f'`{o}`' for o in old)} outside of vb's block. "
+                             f"That was removed in {_GONE_IN}, and the text isn't vb's to change: please edit it yourself")
     except (OSError, MarkersError) as e:
         res.docs = "failed"
         res.notes.append(f"{path.name} write failed: {e}")

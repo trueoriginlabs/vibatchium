@@ -986,7 +986,7 @@ def session_prune(ctx, pattern, older_than, keep_list, dry_run, assume_yes):
         click.echo("nothing to prune", err=True)
         _emit({"pruned": [], "dry_run": dry_run}, ctx.obj["json"])
         return
-    # Confirmation gate — parity with `session delete` / `profile delete`.
+    # Confirmation gate — parity with `session delete`.
     # Skipped on --dry-run (read-only) and --yes (explicit override).
     if not dry_run and not assume_yes:
         click.echo(f"About to delete {len(to_prune)} session profile dir(s):", err=True)
@@ -1010,52 +1010,6 @@ def session_prune(ctx, pattern, older_than, keep_list, dry_run, assume_yes):
             except DaemonError as exc:
                 click.echo(f"skip {name}: {exc}", err=True)
     _emit({"pruned": pruned, "dry_run": dry_run}, ctx.obj["json"])
-
-
-# ─── profile (legacy aliases — kept for backwards compat) ────────────
-
-@cli.group()
-def profile():
-    """Manage named browser profiles. Aliased to `session` (1:1 model)."""
-
-
-@profile.command("list")
-@click.pass_context
-def profile_list(ctx):
-    """List all profiles + the active one."""
-    res = call("profile_list")
-    if ctx.obj["json"]:
-        _emit(res, True)
-        return
-    click.echo(f"active: {res['active']}")
-    for p in res["profiles"]:
-        marker = "* " if p == res["active"] else "  "
-        click.echo(f"{marker}{p}")
-
-
-@profile.command("new")
-@click.argument("name")
-@click.pass_context
-def profile_new(ctx, name):
-    """Create a new named profile."""
-    _emit(call("profile_new", {"name": name}), ctx.obj["json"])
-
-
-@profile.command("use")
-@click.argument("name")
-@click.pass_context
-def profile_use(ctx, name):
-    """Set the active profile (applies on next `start`)."""
-    _emit(call("profile_use", {"name": name}), ctx.obj["json"])
-
-
-@profile.command("delete")
-@click.argument("name")
-@click.confirmation_option(prompt="really delete this profile?")
-@click.pass_context
-def profile_delete(ctx, name):
-    """Delete a profile directory (cannot delete active or 'default')."""
-    _emit(call("profile_delete", {"name": name}), ctx.obj["json"])
 
 
 def _human_bytes(n) -> str:

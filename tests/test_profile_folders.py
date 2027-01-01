@@ -93,9 +93,8 @@ async def test_nothing_deletes_the_folder_of_a_start(held, tmp_path, form):
     counts = {k: v["count"] for k, v in out["result"]["categories"].items() if "count" in v}
     assert counts["profiles"] == counts["locks"] == counts["profile_caches"] == 0, counts
     assert (account / "SingletonLock").is_symlink()
-    for cmd in ("session_delete", "profile_delete"):
-        out = await held.call(cmd, name="account")
-        assert not out["ok"] and "'job'" in out["error"], out
+    out = await held.call("session_delete", name="account")
+    assert not out["ok"] and "'job'" in out["error"], out
     # What the daemon does once a day.
     assert await caches.clear(held.registry, held.profiles, idle_s=0) == {}
     assert [f for f in _files(account) if "Singleton" not in f] == ALL and not twin.exists()

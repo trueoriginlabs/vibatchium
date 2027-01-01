@@ -404,19 +404,11 @@ They answer with one line that says what to use instead.
 | `act` | `click "@role:button[name=Sign up]"`, `fill "@role:textbox[name=Email]" TEXT`, `select "@label:State" --label Texas`, `dismiss-banners --prefer accept` |
 | `handle ...` (`eval_handle`, `handle_*`) | one `eval` that finds the element and uses it, such as `eval "document.querySelectorAll('p').length"` |
 | `observe`, `observe-clear-cache` | `map`, then `click @e3` |
+| `profile list / new / use / delete` | `session list / new / use / delete`. With `--json`, `session list` has objects with a `name` where `profile list` had names |
 | `research` | `read URL`, or `explore URL -o DIR` with a folder for each page. `research` marked text that reads like instructions to an agent in what it saved, these two only report it, and `explore -o` not in the file. To have it marked there, run `safety set wrap` first, or start the daemon with `VIBATCHIUM_DEFAULT_SAFETY=wrap`. Its profiles are still there: `session delete research-1`, and so on |
 | `skill ...`, `VIBATCHIUM_SKILLS` | your agent's own instructions. The notes are still there, as Markdown files in `~/.config/vibatchium/skills` |
 | `start --backend nodriver` | `start` |
 | `vision-click`, `vision-find`, `vision-type`, `vision ...` | `screenshot -o page.png`, look at it, `mouse click X Y`, then `type :focus TEXT`. After `start --scale 2`, divide X and Y by 2 |
-
-## Going in 0.28.0
-
-These still work, and say so once per session. If you or your user needs one, say so at
-<https://github.com/trueoriginlabs/vibatchium/issues>.
-
-| Going | Instead |
-|-|-|
-| `profile list / new / use / delete` | `session list / new / use / delete`. With `--json`, `session list` has objects with a `name` where `profile list` has names |
 
 ## Logins
 
@@ -945,8 +937,8 @@ VIBATCHIUM_FILE_ROOTS=<a>:<b>   # daemon env: every caller path must resolve ins
 
 **MCP tool surface (0.8.0).** `vb mcp` exposes the **lean** profile (86 verbs — the 80%-case: browse, extract, interact, screenshot, tabs, multi-session, the agent loop incl. `explore`/`expect`) by default, not all 145. Pass `vb mcp --caps=full` (or `all`) for everything, or a custom bucket CSV. The long tail (network, devtools incl. `console_*`, safety, liveview, storage, **and plugin verbs**) is one re-registration away — note the lean default also hides dotted plugin verbs, so pass `--caps=full` or `--caps=lean,plugins` if an agent needs them over MCP.
 
-**Not in the default tools:** `clean`, `session_close_all`, `session_delete` and
-`profile_delete`, because they reach other agents' sessions and saved logins. If a user wants
+**Not in the default tools:** `clean`, `session_close_all` and `session_delete`,
+because they reach other agents' sessions and saved logins. If a user wants
 an agent to have them, add the bucket: `--caps lean,cleanup`.
 
 **`--caps min` — for clients without tool search.** Claude Code defers MCP tools

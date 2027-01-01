@@ -23,7 +23,8 @@ REMOVED_IN = {"0.23.0": {*SIGN_IN, *(c for c in GONE if c.startswith("goal_"))},
               "0.28.0": {"research", "act", "observe", "observe_clear_cache", "vision_click", "vision_find",
                         "vision_type", "vision_stats", "vision_clear_cache", "vision_budget",
                         "eval_handle", "handle_eval", "handle_list", "handle_dispose", "handle_dispose_all",
-                        "skill_list", "skill_show", "skill_write", "skill_rm", "skill_import"}}
+                        "skill_list", "skill_show", "skill_write", "skill_rm", "skill_import",
+                        "profile_list", "profile_new", "profile_use", "profile_delete"}}
 KEY = base64.b64encode(b"\x07" * 32).decode()
 
 
@@ -108,7 +109,8 @@ async def test_mcp_and_rest_say_so_under_any_caps(monkeypatch):
     ["vision-type", "the box", "hunter2"], ["vision", "budget", "--reset", "all"], ["vision"],
     ["handle", "create", "hunter2"], ["handle", "clear"],
     ["skill", "write", "x.test", "--body", "hunter2"],
-    ["start", "--backend", "nodriver"], ["evals", "run", "--backends", "patchright,nodriver"]])
+    ["start", "--backend", "nodriver"], ["evals", "run", "--backends", "patchright,nodriver"],
+    ["profile", "list"], ["profile", "delete", "hunter2", "--yes"]])
 def test_the_cli_says_so_without_calling_the_daemon(monkeypatch, args):
     monkeypatch.setattr("vibatchium.cli.call", lambda *a, **k: pytest.fail("called the daemon"))
     r = CliRunner().invoke(cli, args)

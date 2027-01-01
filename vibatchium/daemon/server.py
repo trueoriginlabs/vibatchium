@@ -409,7 +409,6 @@ class Daemon:
         "start", "attach", "stop", "shutdown",
         "session_new", "session_list", "session_use", "session_switch",
         "session_close", "session_close_all", "session_delete",
-        "profile_list", "profile_new", "profile_use", "profile_delete",
         # Wave 7.8: housekeeping — prunes profile dirs / caches, no session.
         "clean",
         "proxy_set", "proxy_clear", "proxy_info",
@@ -920,7 +919,7 @@ class Daemon:
                     snapshot = copy.deepcopy(result)
                     result = await asyncio.get_running_loop().run_in_executor(
                         self._scan_pool, _safety.scan_response, cmd, snapshot, mode)
-            return {"id": req_id, "ok": True, "result": self._with_what_goes(cmd, args, result, session_name)}
+            return {"id": req_id, "ok": True, "result": self._with_what_goes(cmd, result, session_name)}
         except _caller.NotDone as exc:
             log.info("%s (session=%s)", exc, session_name)
             return {"id": req_id, "ok": False, "error": str(exc)}
@@ -1105,10 +1104,10 @@ class Daemon:
             result.setdefault("still_rendering", True)
         return self.with_events(entry, result)
 
-    def _with_what_goes(self, cmd, args, result, session_name: str):
+    def _with_what_goes(self, cmd, result, session_name: str):
         """The answer, with a notice if the next version removes what was used. Once per session, and
         once a day for a command without an open one."""
-        if not isinstance(result, dict) or not (what := going(cmd, args, result)) or _caller.gone():
+        if not isinstance(result, dict) or not (what := going(cmd)) or _caller.gone():
             return result
         entry = self.registry.peek(session_name)
         if entry is not None:

@@ -1908,31 +1908,6 @@ def register_all(daemon) -> None:
         deleted = await d.registry.delete_profile_dir(name)
         return {"deleted": deleted, "name": name}
 
-    # ─── profile management (legacy aliases for session_* ─ 1:1 model) ──
-
-    @daemon.handler("profile_list")
-    async def _profile_list(d, args):
-        return {
-            "active": get_active_session_name(),
-            "profiles": list_session_names(),
-        }
-
-    @daemon.handler("profile_new")
-    async def _profile_new(d, args):
-        return await d._handlers["session_new"](d, args)
-
-    @daemon.handler("profile_use")
-    async def _profile_use(d, args):
-        res = await d._handlers["session_use"](d, args)
-        return {**res, "note": "takes effect on next `start`"}
-
-    @daemon.handler("profile_delete")
-    async def _profile_delete(d, args):
-        name = args.get("name")
-        if name == get_active_session_name():
-            raise ValueError(f"profile {name!r} is active — switch first")
-        return await d._handlers["session_delete"](d, args)
-
     @daemon.handler("clean")
     async def _clean(d, args):
         """One-shot housekeeping — reclaim disk from six sources:

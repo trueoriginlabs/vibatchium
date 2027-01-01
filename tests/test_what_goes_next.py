@@ -1,20 +1,20 @@
-"""0.27.0: a command that 0.28.0 removes says so once per session, and vb's own texts stop naming it."""
+"""A command that a later version removes says so once per session, and vb's own texts stop naming it."""
 from __future__ import annotations
 
-import asyncio
-import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from vibatchium import cli, gone, mcp_server, setup_cmd
-from vibatchium.gone import GOING, going
+from vibatchium.daemon.registry import SessionEntry
 
 from .local_site import WORDS, Site, Vb
+from .test_wave8_bloat import _inprocess_daemon
 
 PAGE = ("<title>Shop</title><h1>Shop</h1>" + WORDS + "<label>Email <input id=mail></label>"
         "<button onclick=\"document.title='cart'\">Add to cart</button>"
@@ -37,55 +37,37 @@ def run(vb, *argv):
     return out.returncode, out.stdout, out.stderr
 
 
-def test_every_notice_says_when_what_instead_and_where_to_object():
-    for text in GOING.values():
-        assert "to be removed in vibatchium 0.28.0" in text and "github.com/trueoriginlabs/vibatchium/issues" in text
-        assert "\n" not in text and "session prune" not in text
+def test_today_nothing_is_said_to_go(vb):
+    """The table is empty until the next command is to be removed."""
+    assert not gone.GOING and not gone._GOING_COMMANDS
+    code, out, err = run(vb, "session", "list")
+    assert code == 0 and out and "removed" not in err
 
 
-@pytest.mark.parametrize("cmd, args, result, what", [
-    ("profile_use", {}, {}, "profile"),
-    ("start", {}, {}, None),
-    ("go", {}, {}, None), ("session_list", {}, {}, None),
-    ("checkpoint_save", {}, {}, None), ("eval", {}, {}, None), ("geo_set", {}, {}, None)])
-def test_what_goes(cmd, args, result, what):
-    assert going(cmd, args, result) == what and (what is None or what in GOING)
+async def test_a_command_that_goes_says_so_once_and_first(monkeypatch, tmp_path, capsys):
+    monkeypatch.setitem(gone.GOING, "list", "It goes.")
+    monkeypatch.setitem(gone._GOING_COMMANDS, "session_list", "list")
+    d, *_ = _inprocess_daemon(tmp_path, monkeypatch)
 
-
-def test_every_command_in_the_table_is_one():
-    assert set(gone._GOING_COMMANDS) <= {t[3] for t in mcp_server.TOOLS}
-
-
-def test_once_per_session_and_first_in_the_answer(vb):
-    vb.go("/")
-    first = vb("profile_list")
-    assert next(iter(first)) == "going_away" and first["going_away"] == GOING["profile"] and first["profiles"]
-    assert "going_away" not in vb("profile_list")
-    # Another session hears it too.
-    vb("start", _session="second", headless=True)
+    async def answer(_d, _args):
+        return {"sessions": []}
+    monkeypatch.setitem(d._handlers, "session_list", answer)
+    d.registry._entries["open"] = SessionEntry(name="open", profile_dir=tmp_path, session=SimpleNamespace(noticed=None))
     try:
-        vb("go", _session="second", url=vb.site.url + "/")
-        assert vb("profile_list", _session="second")["going_away"]
+        for session in ("open", "never-started"):       # the second: once a day, for all that aren't open
+            first, again = [(await d.dispatch({"id": "1", "cmd": "session_list", "args": {"_session": session}}))["result"]
+                            for _ in range(2)]
+            assert next(iter(first.items())) == ("going_away", "It goes.") and "sessions" in first
+            assert "going_away" not in again
     finally:
-        vb("session_close", name="second")
-
-
-def test_without_an_open_session_once_a_day(vb):
-    vb("session_new", name="idle")
-    assert vb("profile_list", _session="idle")["going_away"] == GOING["profile"]
-    assert "going_away" not in vb("profile_list", _session="idle")
-    assert "going_away" not in vb("profile_list", _session="never-seen")
-
-
-def test_the_command_line_says_it_on_stderr_and_keeps_its_output(vb):
-    vb("start", _session="cli", headless=True)
-    try:
-        vb("go", _session="cli", url=vb.site.url + "/")
-        code, out, err = run(vb, "--session", "cli", "--json", "profile", "list")
-        assert code == 0 and "going_away" not in json.loads(out) and err.splitlines() == ["vb: " + GOING["profile"]]
-        assert run(vb, "--session", "cli", "profile", "list")[2] == ""
-    finally:
-        vb("session_close", name="cli")
+        d.registry._entries.clear()
+    # The command line says it on stderr and keeps its output.
+    monkeypatch.setattr(cli, "_ask", lambda *a, **k: dict(first))
+    assert "going_away" not in cli.call("session_list") and capsys.readouterr() == ("", "vb: It goes.\n")
+    monkeypatch.setattr(mcp_server, "_plugin_tools", list)
+    monkeypatch.setattr(mcp_server, "_ACTIVE_CAPS", None)
+    said = [t.name for t in await mcp_server.list_tools() if t.description.startswith("To be removed in ")]
+    assert said == ["session_list"]
 
 
 def test_what_research_marked_can_be_marked_in_explore(tmp_path):
@@ -139,14 +121,6 @@ def test_the_texts_for_agents_do_not_name_what_goes():
         assert not GOES.findall(text)
     advice = Path(sys.modules["vibatchium"].__file__).with_name("daemon") / "handlers.py"
     assert "--backend nodriver" not in advice.read_text()
-
-
-def test_the_tool_list_says_what_goes(monkeypatch):
-    monkeypatch.setattr(mcp_server, "_plugin_tools", list)
-    monkeypatch.setattr(mcp_server, "_ACTIVE_CAPS", None)
-    tools = {t.name: t.description for t in asyncio.run(mcp_server.list_tools())}
-    said = {name for name, text in tools.items() if text.startswith("To be removed in 0.28.0. ")}
-    assert said == set(gone._GOING_COMMANDS)
 
 
 # ─── what setup does to a file of the user ──────────────────────────────────
@@ -213,6 +187,7 @@ def test_old_text_outside_of_the_block_is_named_and_left(docs):
     res, now, _ = docs(theirs)
     assert now.startswith(theirs) and len(res.notes) == 1
     assert "`vb research`" in res.notes[0] and "`vb --session s act`" in res.notes[0] and "edit it yourself" in res.notes[0]
+    assert "removed in 0.28.0" in res.notes[0] and "to be removed" not in res.notes[0]
     assert not docs("We do research, and act on it. The vb session list is long.\n")[0].notes
 
 
