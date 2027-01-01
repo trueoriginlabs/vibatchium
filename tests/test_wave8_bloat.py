@@ -487,6 +487,15 @@ async def test_clean_apply_deletes_only_stale_unprotected(tmp_path, monkeypatch)
     assert fresh.exists(), "fresh profile must survive the cutoff"
 
 
+async def test_clean_takes_what_the_removed_commands_left(tmp_path, monkeypatch):
+    d, _profiles, cache = _inprocess_daemon(tmp_path, monkeypatch)
+    left = [cache / name for name in ("vision-cache.json", "vision-spend.json", "observe-cache.json")]
+    for path in left:
+        path.write_text("{}")
+    await _dispatch(d, {"profiles": False, "locks": False, "logs": False, "apply": True})
+    assert not any(path.exists() for path in left)
+
+
 async def test_clean_apply_lock_removal_spares_warming(tmp_path, monkeypatch):
     """The lock loop also keys off the in-use set: a stale lock in a stopped
     profile is removed, but a warming profile's live lock is left alone."""

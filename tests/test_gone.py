@@ -67,13 +67,7 @@ def test_every_command_that_a_text_names_instead_exists():
 def test_the_command_line_knows_every_removed_name():
     assert set(gone.CLI_NAMES.values()) <= set(GONE)
     for name in gone.CLI_NAMES:
-        assert cli.commands[name.split()[0]].hidden
-
-
-def test_a_group_can_have_a_text_for_one_of_its_commands(monkeypatch):
-    monkeypatch.setitem(gone.CLI_NAMES, "goal show", "secret_set")
-    assert gone.cli_refusal("goal", ("show", "--all")) == GONE["secret_set"]
-    assert gone.cli_refusal("goal", ("new", "show")) == gone.cli_refusal("goal") == GONE["goal_new"]
+        assert cli.commands[name].hidden
 
 
 async def test_fill_with_a_vault_reference_touches_nothing(monkeypatch):

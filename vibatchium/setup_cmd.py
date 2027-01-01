@@ -75,7 +75,7 @@ def _doc_block(binary: str) -> str:
 
 # ─── on-system discoverability: lean MCP surface + host-discoverable skill ──
 #
-# The MCP server exposes ~140 verbs. Registering the full surface buries the
+# The MCP server has many more verbs. Registering the full surface buries the
 # ~10 an agent actually reaches for and taxes the host's tool-selection. We
 # register a curated working set by default — enough to browse, extract,
 # interact, screenshot, switch tabs (OAuth/popup login), and run parallel

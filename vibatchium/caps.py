@@ -128,7 +128,7 @@ ALWAYS_EXPOSED: set[str] = {"status"}
 # 0.8.0 (Vibium lesson): named cap PROFILES. `vb mcp` defaults to the `lean`
 # profile — the ~70-verb 80%-case agent surface (browse, extract, interact,
 # screenshot, switch tabs, run parallel sessions, the agent loop) — instead of
-# dumping all ~150 tools into the model's context and taxing tool-selection.
+# dumping all of the tools into the model's context and taxing tool-selection.
 # `--caps=full` (or `all`) restores everything. This is the SAME set `vb setup`
 # already registers, kept here as the single source of truth so the direct
 # `vb mcp` default cannot drift from what setup installs.

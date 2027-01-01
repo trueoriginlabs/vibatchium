@@ -15,6 +15,7 @@ The old commands answer with one line that says what to use instead, and do noth
 | `vb act "click Sign up"` | `vb click "@role:button[name=Sign up]"` |
 | `vb act "fill Email with a@b.test"` | `vb fill "@role:textbox[name=Email]" a@b.test` |
 | `vb act "select Texas in State"` | `vb select "@label:State" --label Texas` |
+| `vb act "check I agree"`, `uncheck ...`, `hover ...` | `vb check "@label:I agree"`, `vb uncheck`, `vb hover` |
 | `vb act "accept the cookies"` | `vb dismiss-banners --prefer accept` |
 | `vb observe`, `vb observe-clear-cache` | `vb map`, then `vb click @e3` |
 | `vb handle create`, `eval`, `list`, `dispose`, `clear` | one `vb eval`, such as `vb eval "document.querySelectorAll('p').length"` |
@@ -30,7 +31,12 @@ The old commands answer with one line that says what to use instead, and do noth
   `vb start` and then `vb safety set wrap` first, both without `--session`, or start the daemon with `VIBATCHIUM_DEFAULT_SAFETY=wrap`.
 - **vb no longer asks a language model, and no longer needs a key for one.** The extra `llm` is gone, so `vibatchium[llm]`
   gives a warning of pip and installs the rest. vb doesn't read `ANTHROPIC_API_KEY` or `VIBATCHIUM_VISION_MAX_*_USD` any more.
-- After `vb start --scale 2`, the picture has twice as many pixels as the page: divide X and Y by 2.
+- On a scaled screen, and after `vb start --scale 2`, a picture has more pixels than the page: divide X and Y by what
+  `vb eval devicePixelRatio` gives.
+- `vb type :focus TEXT` types into the field that you clicked. For a field in an iframe, run
+  `vb frame --url PART_OF_ITS_ADDRESS` first, and `vb frame --clear` after it. In a shadow root, add `--index 1`. Nothing
+  types a whole text into a canvas: `vb keys a` presses one key.
+- `vb clean --apply` also removes `vision-spend.json`, which nothing reads any more.
 - **Your skill notes are still there**, as Markdown files in `~/.config/vibatchium/skills`. `go` and `explore` no longer
   name them. What `vb setup` installs for your agent is something else, and stays. A `--caps` with `skills` in it still works.
 - **There is one backend now, patchright.** In vb's own measurements nodriver scored the same. `--backend patchright` and

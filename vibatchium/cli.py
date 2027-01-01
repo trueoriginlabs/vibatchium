@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import click
 
 from . import __version__, updates
-from .gone import CLI_NAMES, GONE, NODRIVER, USE_SECRET, cli_refusal, refusal
+from .gone import CLI_NAMES, GONE, NODRIVER, USE_SECRET, refusal
 from .client import call as _ask, daemon_is_running, DaemonError, DaemonNotRunning
 from .daemon.paths import PROFILES_DIR
 from .proxy import cut_login
@@ -3104,10 +3104,10 @@ def _add_removed_command(name: str) -> None:
                  context_settings={"ignore_unknown_options": True, "help_option_names": []})
     @click.argument("args", nargs=-1, type=click.UNPROCESSED)
     def removed(args):
-        _gone(cli_refusal(name, args))
+        _gone(GONE[CLI_NAMES[name]])
 
 
-for _name in dict.fromkeys(known.split()[0] for known in CLI_NAMES):
+for _name in CLI_NAMES:
     _add_removed_command(_name)
 
 
@@ -4161,7 +4161,7 @@ def fingerprint(ctx, target, url, extract, settle_ms):
 def mcp(caps, isolated, home, idle_timeout):
     """Run the MCP server (stdio JSON-RPC) — wires the CLI verbs as MCP tools.
 
-    Defaults to the lean tool surface so agents aren't flooded with ~150 tools;
+    Defaults to the lean tool surface so agents aren't flooded with all of the tools;
     `--caps=full` restores the complete surface. `--isolated` runs it on a
     private per-agent daemon.
     """

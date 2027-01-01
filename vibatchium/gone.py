@@ -10,9 +10,11 @@ _SIGN_IN = ("The vault and one-time codes were removed in 0.23.0. Sign in by han
 _GOALS = ("Goals were removed in 0.23.0. Drive the session with the normal commands. "
           "The old goals.db was left where it is.")
 
-_VISION = ("The vision commands were removed in 0.28.0. Take `vb screenshot -o page.png`, find the place in the picture "
-           "and click it with `vb mouse click X Y`; then `vb type :focus TEXT` types there. After `vb start --scale 2`, "
-           "divide X and Y by 2.")
+_VISION = ("The vision commands were removed in 0.28.0. Take `vb screenshot -o page.png`, find the place in the picture, "
+           "divide X and Y by what `vb eval devicePixelRatio` gives, and click with `vb mouse click X Y`; then "
+           "`vb type :focus TEXT` types there. For a field in an iframe, run "
+           "`vb frame --url PART_OF_ITS_ADDRESS` before `type`; in a shadow root, add `--index 1`. Nothing types a whole "
+           "text into a canvas: `vb keys a` presses one key.")
 
 GONE: dict[str, str] = {
     **dict.fromkeys(("secret_init", "secret_set", "secret_list", "secret_delete",
@@ -25,8 +27,8 @@ GONE: dict[str, str] = {
                 "so. To have that text marked, as `research` did, run `vb start` and then `vb safety set wrap` first. Its profiles "
                 "are still there: `vb session delete research-1`, and so on.",
     "act": "`vb act` was removed in 0.28.0. Name the element: `vb click \"@role:button[name=Sign up]\"`, "
-           "`vb fill \"@role:textbox[name=Email]\" TEXT` or `vb select \"@label:State\" --label Texas`. `vb map` lists "
-           "what there is. For cookie banners there is `vb dismiss-banners --prefer accept`.",
+           "`vb fill \"@role:textbox[name=Email]\" TEXT` or `vb select \"@label:State\" --label Texas`. `vb check`, "
+           "`vb uncheck` and `vb hover` take an element in the same way. `vb map` lists what there is. For cookie banners there is `vb dismiss-banners --prefer accept`.",
     "observe": "`vb observe` was removed in 0.28.0. `vb map` lists what can be clicked and filled in, with a ref for "
                "each, as in `vb click @e3`.",
     "observe_clear_cache": "`vb observe-clear-cache` was removed in 0.28.0. It cleared what `observe` had kept, and that "
@@ -47,8 +49,7 @@ USE_SECRET = "Nothing was filled. " + _SIGN_IN
 NODRIVER = ("Nothing was started. The nodriver backend was removed in 0.28.0. Start without `--backend`, or with "
             "\"patchright\": in vb's own measurements both backends scored the same.")
 
-# What a removed command was called on the command line, and its name in GONE. For a group, its first word is
-# enough; an entry with the second word as well comes first.
+# What a removed command was called on the command line, and its name in GONE. A group has its first word here.
 CLI_NAMES: dict[str, str] = {
     "goal": "goal_new",
     "wait-email-code": "wait_email_code",
@@ -64,14 +65,6 @@ CLI_NAMES: dict[str, str] = {
     "skill": "skill_list",
     "profile": "profile_list",
 }
-
-
-def cli_refusal(name: str, args: tuple[str, ...] = ()) -> str:
-    """What the removed command line `vb name args` answers."""
-    for known in (" ".join((name, *args[:1])), name):
-        if known in CLI_NAMES:
-            return GONE[CLI_NAMES[known]]
-    raise KeyError(name)
 
 
 def refusal(cmd: str, args: dict | None) -> str | None:

@@ -1920,8 +1920,8 @@ def register_all(daemon) -> None:
           locks    : leftover Chrome SingletonLock/Socket/Cookie files in
                      non-running profiles (these cause 'profile already in
                      use' launch failures)
-          cache    : regenerable caches (vision-cache, observe-cache,
-                     screenshots/, explores/) — NOT the vision-spend ledger
+          cache    : regenerable caches (screenshots/, explores/), and what the commands
+                     that were removed in 0.28.0 left (vision-*.json, observe-cache.json)
           logs     : truncate daemon.log to its last log_keep_bytes
           profile_caches : in the other profiles that nobody has used for older_than
                      seconds, what Chrome builds again. The daemon does this by
@@ -2040,9 +2040,10 @@ def register_all(daemon) -> None:
                         continue
             cats["locks"] = {"count": count, "bytes": total}
 
-        # ── regenerable caches (never the vision-spend ledger) ──
+        # ── regenerable caches, and files that nothing reads any more ──
         if args.get("cache", True):
             targets = [CACHE_DIR / "vision-cache.json",
+                       CACHE_DIR / "vision-spend.json",
                        CACHE_DIR / "observe-cache.json",
                        CACHE_DIR / "explores",
                        CACHE_DIR / "screenshots"]

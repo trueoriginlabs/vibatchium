@@ -89,7 +89,7 @@ TOOLS: list[tuple[str, str, dict, str, Any]] = [
                        "scaled session pins a viewport and emulates device metrics "
                        "(screen == viewport), so use an unscaled session for "
                        "anti-bot walls. Takes effect on a COLD start — it can't be "
-                       "applied to an already-running browser. Patchright only.",
+                       "applied to an already-running browser.",
                        minimum=1, maximum=4),
      }},
      "start", None),
