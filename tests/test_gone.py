@@ -1,23 +1,25 @@
-"""The vault, one-time codes and goals are gone. Old calls say so in one line, on every
-surface, and do nothing; the old files stay; `vb secret show` reads them for a person."""
+"""Commands that were removed. Old calls say so in one line, on every surface, and do nothing. Of the
+vault and the goals the old files stay; `vb secret show` reads the vault for a person."""
 from __future__ import annotations
 
 import base64
 import json
 import os
 import pty
+import re
 import subprocess
 import sys
 
 import pytest
 from click.testing import CliRunner
 
-from vibatchium import caps
+from vibatchium import caps, gone
 from vibatchium.cli import cli
 from vibatchium.gone import GONE
 
 SIGN_IN = ("secret_init", "secret_set", "secret_list", "secret_delete", "secret_totp",
            "wait_email_code")
+REMOVED_IN = {"0.23.0": {*SIGN_IN, *(c for c in GONE if c.startswith("goal_"))}}
 KEY = base64.b64encode(b"\x07" * 32).decode()
 
 
@@ -29,13 +31,43 @@ def _daemon(monkeypatch):
 
 async def test_the_daemon_says_the_command_is_gone(monkeypatch):
     d = _daemon(monkeypatch)
-    assert len(GONE) == 22
     for cmd in GONE:
         out = await d.dispatch({"cmd": cmd, "args": {"site": "x", "value": "hunter2"}, "id": "1"})
-        assert out["ok"] is False and "removed in 0.23.0" in out["error"]
-        assert "\n" not in out["error"] and "hunter2" not in out["error"]
-        assert ("vb login" in out["error"]) is (cmd in SIGN_IN)
+        assert out["ok"] is False and out["error"] == GONE[cmd]
     assert not set(GONE) & set(d._handlers)
+
+
+def test_every_text_says_when_and_is_one_line():
+    assert len(REMOVED_IN["0.23.0"]) == 22
+    assert set(GONE) == set().union(*REMOVED_IN.values())
+    for version, commands in REMOVED_IN.items():
+        for cmd in commands:
+            assert f"removed in {version}" in GONE[cmd] and "\n" not in GONE[cmd]
+            assert "session prune" not in GONE[cmd]
+    assert all(("vb login" in GONE[cmd]) is (cmd in SIGN_IN) for cmd in REMOVED_IN["0.23.0"])
+
+
+def test_every_command_that_a_text_names_exists():
+    for text in {*GONE.values(), gone.USE_SECRET}:
+        for line in re.findall(r"`vb ([^`]+)`", text):
+            group = cli
+            for word in line.split():
+                if (found := getattr(group, "commands", {}).get(word)) is None:
+                    break
+                group = found
+            assert group is not cli and not group.hidden, line
+
+
+def test_the_command_line_knows_every_removed_name():
+    assert set(gone.CLI_NAMES.values()) <= set(GONE)
+    for name in gone.CLI_NAMES:
+        assert cli.commands[name.split()[0]].hidden
+
+
+def test_a_group_can_have_a_text_for_one_of_its_commands(monkeypatch):
+    monkeypatch.setitem(gone.CLI_NAMES, "goal show", "secret_set")
+    assert gone.cli_refusal("goal", ("show", "--all")) == GONE["secret_set"]
+    assert gone.cli_refusal("goal", ("new", "show")) == gone.cli_refusal("goal") == GONE["goal_new"]
 
 
 async def test_fill_with_a_vault_reference_touches_nothing(monkeypatch):

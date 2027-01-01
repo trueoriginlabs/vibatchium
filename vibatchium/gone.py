@@ -19,6 +19,21 @@ GONE: dict[str, str] = {
 }
 USE_SECRET = "Nothing was filled. " + _SIGN_IN
 
+# What a removed command was called on the command line, and its name in GONE. For a group, its first word is
+# enough; an entry with the second word as well comes first.
+CLI_NAMES: dict[str, str] = {
+    "goal": "goal_new",
+    "wait-email-code": "wait_email_code",
+}
+
+
+def cli_refusal(name: str, args: tuple[str, ...] = ()) -> str:
+    """What the removed command line `vb name args` answers."""
+    for known in (" ".join((name, *args[:1])), name):
+        if known in CLI_NAMES:
+            return GONE[CLI_NAMES[known]]
+    raise KeyError(name)
+
 
 def refusal(cmd: str, args: dict | None) -> str | None:
     """Why this call can't be passed on to a daemon, or None. The daemon may be an older one

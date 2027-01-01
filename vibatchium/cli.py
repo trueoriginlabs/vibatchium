@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import click
 
 from . import __version__, updates
-from .gone import GOING, GONE, USE_SECRET
+from .gone import CLI_NAMES, GOING, GONE, USE_SECRET, cli_refusal
 from .client import call as _ask, daemon_is_running, DaemonError, DaemonNotRunning
 from .daemon.paths import PROFILES_DIR
 from .proxy import cut_login
@@ -3298,29 +3298,23 @@ def safety_scan(ctx, text):
     _emit(call("safety_scan", {"text": text}), ctx.obj["json"])
 
 
-# ─── the vault and goals are gone (0.23.0) ───────────────────────────────
-
-_GONE = {"context_settings": {"ignore_unknown_options": True, "help_option_names": []},
-         "hidden": True}
-
+# ─── commands that were removed ──────────────────────────────────────────
 
 def _gone(message: str):
     click.echo(f"error: {message}", err=True)
     sys.exit(2)
 
 
-@cli.command("goal", **_GONE)
-@click.argument("_args", nargs=-1, type=click.UNPROCESSED)
-def goal(_args):
-    """Removed in 0.23.0."""
-    _gone(GONE["goal_new"])
+def _add_removed_command(name: str) -> None:
+    @cli.command(name, hidden=True, help="Removed.",
+                 context_settings={"ignore_unknown_options": True, "help_option_names": []})
+    @click.argument("args", nargs=-1, type=click.UNPROCESSED)
+    def removed(args):
+        _gone(cli_refusal(name, args))
 
 
-@cli.command("wait-email-code", **_GONE)
-@click.argument("_args", nargs=-1, type=click.UNPROCESSED)
-def wait_email_code(_args):
-    """Removed in 0.23.0."""
-    _gone(GONE["wait_email_code"])
+for _name in dict.fromkeys(known.split()[0] for known in CLI_NAMES):
+    _add_removed_command(_name)
 
 
 @cli.command("secret", context_settings={"ignore_unknown_options": True})
