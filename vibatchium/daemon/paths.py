@@ -95,13 +95,48 @@ def validate_session_ref(name, *, kind: str = "session name") -> str:
             f"bad {kind}: max {_SESSION_REF_MAX_BYTES} bytes")
     return name
 
-_xdg_runtime = os.environ.get("XDG_RUNTIME_DIR")
-if _xdg_runtime and Path(_xdg_runtime).is_dir():
-    CACHE_DIR = Path(_xdg_runtime) / "vibatchium"
-else:
-    CACHE_DIR = Path.home() / ".cache" / "vibatchium"
+HOME_CACHE_DIR = Path.home() / ".cache" / "vibatchium"
 
-CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+def _users_runtime_dir() -> Path | None:
+    """The folder that the system gives this user, for a caller whose environment doesn't say, such as a
+    cron job. Only with the user's own HOME: the profiles come from there, so with another one it is
+    another vb, and mustn't reach the daemon of this one."""
+    if not hasattr(os, "getuid"):
+        return None
+    import pwd
+    uid = os.getuid()
+    base = Path(f"/run/user/{uid}")
+    try:
+        if base.is_dir() and base.stat().st_uid == uid and Path.home().samefile(pwd.getpwuid(uid).pw_dir):
+            return base
+    except (OSError, KeyError):
+        pass
+    return None
+
+
+def _cache_dir(named: str | None) -> Path:
+    """Where the daemon's socket is. ``named``: XDG_RUNTIME_DIR."""
+    if not named:
+        base = _users_runtime_dir()
+        return base / "vibatchium" if base else HOME_CACHE_DIR
+    if not Path(named).is_dir() and re.fullmatch(r"/run/user/\d+/*", named):
+        return HOME_CACHE_DIR       # after `su`, in WSL and in containers
+    return Path(named) / "vibatchium"
+
+
+CACHE_DIR = _cache_dir(os.environ.get("XDG_RUNTIME_DIR"))
+
+
+def missing_runtime_dir() -> Path | None:
+    """The folder that XDG_RUNTIME_DIR names, if it is needed and isn't there: that of a window that is
+    closed, or a slip. A daemon in another place would be a second one that nobody asked for."""
+    base = CACHE_DIR.parent
+    return base if CACHE_DIR != HOME_CACHE_DIR and not base.is_dir() else None
+
+
+if missing_runtime_dir() is None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
 # Wave 7.5d: enforce 0700 on the cache root so other system users can't
 # browse session names / cached data. (mkdir respects umask, which is
 # typically 0022 → 0755; we narrow it explicitly.)
@@ -256,6 +291,9 @@ def drop_cache_mirror(profile_dir: Path) -> bool:
         return False
 
 SOCK_PATH = CACHE_DIR / "daemon.sock"
+# Until 0.27 a caller without XDG_RUNTIME_DIR had a daemon of its own there. It may still run.
+OLD_SOCK_PATH = (HOME_CACHE_DIR / "daemon.sock"
+                 if not os.environ.get("XDG_RUNTIME_DIR") and CACHE_DIR != HOME_CACHE_DIR else None)
 PID_PATH = CACHE_DIR / "daemon.pid"
 # 0.9.1: a daemon holds an exclusive flock on this file for its whole life —
 # the race-free singleton guarantee (one daemon per XDG runtime dir / socket).

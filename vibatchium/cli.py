@@ -4990,15 +4990,16 @@ def daemon_list(ctx):
     verify before killing anything.
     """
     import glob
-    from .client import daemon_is_running
-    from .daemon.paths import PID_PATH, SOCK_PATH, list_session_names
-    from .login import login_runtime_dir
+    from .client import daemon_is_running, socket_path
+    from .daemon.paths import PID_PATH
+    from .login import window_name
 
     sock_live = daemon_is_running()
+    sock = socket_path()
     live_pid = None
     if sock_live:
         try:
-            live_pid = int(PID_PATH.read_text().strip())
+            live_pid = int((sock.parent / PID_PATH.name).read_text().strip())
         except (OSError, ValueError):
             pass
     page = os.sysconf("SC_PAGE_SIZE")
@@ -5032,13 +5033,7 @@ def daemon_list(ctx):
             with open(f"/proc/{pid}/environ", "rb") as f:
                 for var in f.read().split(b"\0"):
                     if var.startswith(b"XDG_RUNTIME_DIR="):
-                        base = os.path.basename(os.fsdecode(var).rstrip("/"))
-                        if base.startswith("vblogin-"):
-                            # The dir name is sanitised ("a.b" -> "a_b");
-                            # `--close` needs the session's real name.
-                            show = next((n for n in list_session_names()
-                                         if login_runtime_dir("", n).name == base),
-                                        base.removeprefix("vblogin-"))
+                        show = window_name(os.fsdecode(var).partition("=")[2])
         except OSError:
             pass
         live = pid == live_pid
@@ -5055,9 +5050,9 @@ def daemon_list(ctx):
     rows.sort(key=lambda r: (not r["live"], r["pid"]))
     if ctx.obj["json"]:
         click.echo(json.dumps(
-            {"socket": str(SOCK_PATH), "live_pid": live_pid, "daemons": rows}, indent=2))
+            {"socket": str(sock), "live_pid": live_pid, "daemons": rows}, indent=2))
         return
-    click.echo(f"socket: {SOCK_PATH}")
+    click.echo(f"socket: {sock}")
     click.echo(f"live_pid: {live_pid if live_pid else '(none reachable)'}")
     for r in rows:
         click.echo(f"  pid {r['pid']:<8} {r['status']:<20} "

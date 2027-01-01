@@ -6,6 +6,21 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+### fix: which running copy of vb a command uses
+
+- **Without `XDG_RUNTIME_DIR`**, as in most cron jobs, vb used a daemon of its own under `~/.cache/vibatchium`, beside the
+  one that everybody else used. Both could want the same profile. Now it is `/run/user/UID` there too, if that folder
+  is there and yours, and `HOME` is your own. Elsewhere, as in Docker and on a Mac, nothing changes.
+  - This may change your jobs: they share the daemon with its sessions now. `vb shutdown` in a job ends it for
+    everybody, and the settings of the daemon are those of whoever started it first.
+  - If a daemon from before still runs in the old place, those callers go on using it until it ends, unless one runs in
+    the right place too.
+- **If `XDG_RUNTIME_DIR` names a folder that isn't there**, such as that of a `vb show` window that is closed, commands
+  say so and start nothing. They used to start a second daemon without a word. Only for `/run/user/UID` itself it is as
+  before, because that is missing after `su`, in WSL and in containers.
+- **If a profile is open elsewhere**, the error says where: in a `vb show` window, in another daemon or in a browser that
+  vb didn't start. For the first two it has the commands to go on there or to close it.
+
 ### fix: one daemon no longer pauses the pages or ends the browser of another
 
 - vb pauses the pages of a session that nobody has used for 90 seconds. It found them by their profile only. If the browser

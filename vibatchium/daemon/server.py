@@ -53,7 +53,7 @@ from .. import updates as _updates
 from ..gone import GOING, GONE, going
 from .paths import (
     CACHE_DIR, DEFAULT_SESSION_NAME, LOCK_PATH, LOG_PATH, NO_DISPLAY_FLAG,
-    PID_PATH, PROFILES_DIR, SOCK_PATH, STATE_DIR, _LOG_SUFFIX, drop_display_if_flagged, get_active_session_name,
+    PID_PATH, PROFILES_DIR, SOCK_PATH, STATE_DIR, _LOG_SUFFIX, drop_display_if_flagged, get_active_session_name, missing_runtime_dir,
     validate_session_ref,
 )
 from . import ambient as _ambient
@@ -1758,6 +1758,9 @@ def main() -> None:
     # full audit trail of every verb dispatched.
     level_name = os.environ.get("VIBATCHIUM_LOG_LEVEL", "INFO").upper()
     level = getattr(logging, level_name, logging.INFO)
+    if missing := missing_runtime_dir():
+        from ..login import about_missing_folder
+        sys.exit(f"[vibatchium] {about_missing_folder(missing)}")
     # 0.9.2: persistent + bounded daemon log. LOG_PATH now resolves to a state
     # dir (see paths.py) so the forensic trail survives reboots/daemon bounces;
     # a RotatingFileHandler caps on-disk size. maxBytes=0 disables rotation.

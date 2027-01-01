@@ -336,6 +336,9 @@ X11/XWayland. Gotchas it removes (these burned earlier debugging):
   instead of Chromium exiting with a cryptic "Missing X server or $DISPLAY" and
   no pointer to the right command.
 
+A profile can be open only once. If it is open elsewhere, the error says where, with the
+command to go on there and the one to close it.
+
 **Captcha hand-off is automatic.** To drive a `vb show` window from the CLI,
 point at its socket: `XDG_RUNTIME_DIR=/run/user/$UID/vblogin-<name> vb --session
 <name> …`. When a captcha challenge is open there (reCAPTCHA/hCaptcha grid,
@@ -929,6 +932,11 @@ VIBATCHIUM_FILE_ROOTS=<a>:<b>   # daemon env: every caller path must resolve ins
 > any orphans (read-only; "orphan?" is relative to the current `XDG_RUNTIME_DIR`).
 > Enable `VIBATCHIUM_DAEMON_IDLE_TIMEOUT` on dogfood/isolated daemons so a stray
 > one-shot daemon self-reaps; leave it off (default) for long-lived bot daemons.
+>
+> Without `XDG_RUNTIME_DIR`, as in cron, it is `/run/user/UID` if that is yours and
+> `HOME` is your own, so a job shares the daemon with everybody else: don't `vb shutdown`
+> in it. Otherwise it is `~/.cache`. If it names a folder that isn't there, such as that
+> of a closed `vb show` window, commands say so and start nothing.
 
 **MCP output limits.** `text`, `html`, `map`, `map_compact` and `explore` return at most 40,000 characters over MCP, with `truncated: true` and `total_chars`; pass `max_chars` for more. The CLI is uncapped.
 

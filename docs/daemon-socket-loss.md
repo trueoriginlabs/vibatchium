@@ -131,9 +131,10 @@ after a dir wipe, versus one on the branch.
   in-process (calling `run()`, handlers that write into `CACHE_DIR`) isn't
   guarded. Such harnesses should set their own `XDG_RUNTIME_DIR` before
   importing vibatchium, as `tests/conftest.py` does.
-- **Phantom daemons from env mismatch.** A client with a different (or unset)
+- **Phantom daemons from env mismatch.** A client with a different
   `XDG_RUNTIME_DIR` talks to a different daemon. That isn't a socket-loss bug,
-  but it looks like one from the client's side.
+  but it looks like one from the client's side. Since 0.28.0 a client without
+  one uses `/run/user/UID`, and one whose folder is gone starts nothing.
 - **A test leaks a daemon per suite run.** In `tests/test_wave7_codex_friction.py`,
   the explore-default-screenshot test runs `vb explore` with a temp HOME and
   no `XDG_RUNTIME_DIR`, and never shuts down the daemon that spawns. It's

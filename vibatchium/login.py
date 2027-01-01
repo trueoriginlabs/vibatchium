@@ -34,6 +34,7 @@ import contextlib
 import logging
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -45,7 +46,7 @@ from typing import Any
 
 from . import client as _client
 from . import updates as _updates     # not its names: an old daemon that loads this file has the old module
-from .daemon.paths import PROFILES_DIR, validate_name
+from .daemon.paths import PROFILES_DIR, list_session_names, validate_name
 
 log = logging.getLogger("vibatchium.login")
 
@@ -70,6 +71,57 @@ def login_runtime_dir(base_runtime: str | os.PathLike, name: str) -> Path:
 def sock_for_runtime(runtime_dir: str | os.PathLike) -> Path:
     """Mirror daemon/paths.py: SOCK_PATH = <XDG_RUNTIME_DIR>/vibatchium/daemon.sock."""
     return Path(runtime_dir) / "vibatchium" / "daemon.sock"
+
+
+def window_name(runtime_dir: str | os.PathLike) -> str | None:
+    """The session whose `vb show` window has this folder, or None if it is no such folder. Its name is
+    changed in there ("a.b" -> "a_b"), and the commands need the real one."""
+    base = os.path.basename(os.fspath(runtime_dir).rstrip("/"))
+    if not base.startswith("vblogin-"):
+        return None
+    return next((n for n in list_session_names() if login_runtime_dir("", n).name == base),
+                base.removeprefix("vblogin-"))
+
+
+def about_missing_folder(folder: str | os.PathLike) -> str:
+    """XDG_RUNTIME_DIR names a folder that isn't there."""
+    if name := window_name(folder):
+        name = shlex.quote(name)
+        return (f"the window {name} is closed: XDG_RUNTIME_DIR is still its folder, {folder}. To open it again: "
+                f"`env -u XDG_RUNTIME_DIR vb show {name}`. To work without it: `unset XDG_RUNTIME_DIR`")
+    return (f"XDG_RUNTIME_DIR is {folder}, and there is no such folder, so vb doesn't start a daemon for it. Make the "
+            f"folder, or `unset XDG_RUNTIME_DIR`")
+
+
+def who_has_open(profile_dir: str | os.PathLike) -> str | None:
+    """Who has this profile open, and how to get at it. None if nobody has."""
+    if not chrome_running(profile_dir):
+        return None
+    name = Path(profile_dir).name
+    say = f"the profile {name!r} is already open"
+    quoted = shlex.quote(name)
+    try:
+        pid = parse_singleton_pid(os.readlink(Path(profile_dir) / "SingletonLock"))
+        cmd = _cmdline(pid)
+        env = dict(v.split(b"=", 1) for v in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0") if b"=" in v)
+    except OSError:
+        return f"{say} in another browser. Close that one first"
+    if b"--vb-launch=" not in cmd:
+        return f"{say} in a browser that vb didn't start (pid {pid}). Close that one first"
+    folder = os.fsdecode(env.get(b"XDG_RUNTIME_DIR", b""))
+    if all(env.get(k.encode()) == (os.fsencode(os.environ[k]) if k in os.environ else None)
+           for k in ("XDG_RUNTIME_DIR", "HOME")):       # the daemon that asks: no session of its own has it
+        return (f"{say} in a browser that an earlier vb daemon left behind (pid {pid}). `kill {pid}` closes it in order, "
+                f"then try again")
+    if window := window_name(folder):
+        return (f"{say} in the `vb show` window of {window!r}. To use it there: `XDG_RUNTIME_DIR={shlex.quote(folder)} "
+                f"vb --session {quoted} ...`. To close it: `vb show --close {shlex.quote(window)}`")
+    if folder:
+        return (f"{say} in another vb daemon (browser pid {pid}). To use it there: `XDG_RUNTIME_DIR="
+                f"{shlex.quote(folder)} vb --session {quoted} ...`. To close it: `XDG_RUNTIME_DIR={shlex.quote(folder)} "
+                f"vb session close {quoted}`")
+    return (f"{say} in another vb daemon, one without XDG_RUNTIME_DIR (browser pid {pid}). `vb daemon list` shows it, "
+            f"and `kill` with the daemon's pid closes its sessions in order and ends it")
 
 
 def resolve_display(environ: Mapping[str, str]) -> str | None:

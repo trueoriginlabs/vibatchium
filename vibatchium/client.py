@@ -11,7 +11,7 @@ import time
 import uuid
 from typing import Any
 
-from .daemon.paths import LOCK_PATH, SOCK_PATH
+from .daemon.paths import CACHE_DIR, LOCK_PATH, OLD_SOCK_PATH, SOCK_PATH, missing_runtime_dir
 
 
 class DaemonNotRunning(RuntimeError):
@@ -59,8 +59,24 @@ def _patience(args: dict[str, Any], timeout: float | None) -> float:
         return 120.0        # the daemon will say what is wrong with it
 
 
+def socket_path() -> Any:
+    """Where this caller's daemon is. One from before 0.28 in the old place is used until it ends, so
+    that none is started beside it: its sessions are there, with their profiles."""
+    if OLD_SOCK_PATH is None or not OLD_SOCK_PATH.exists() or _accepts(SOCK_PATH) or not _accepts(OLD_SOCK_PATH):
+        return SOCK_PATH
+    return OLD_SOCK_PATH
+
+
+def _accepts(sock_path: Any) -> bool:
+    try:
+        _connect_path(sock_path).close()
+        return True
+    except (DaemonNotRunning, OSError):
+        return False
+
+
 def _connect(timeout: float = 2.0) -> socket.socket:
-    return _connect_path(SOCK_PATH, timeout=timeout)
+    return _connect_path(socket_path(), timeout=timeout)
 
 
 def _connect_path(sock_path: Any, timeout: float = 2.0) -> socket.socket:
@@ -109,7 +125,7 @@ def daemon_is_running(timeout: float = 1.5, attempts: int = 2) -> bool:
     # 0.9.1: a momentarily-busy daemon (memory pressure, GC pause) must not be
     # misread as "not running" — that used to trigger a duplicate spawn. Retry
     # with a tolerant timeout before concluding it's down.
-    if not SOCK_PATH.exists():
+    if not socket_path().exists():
         return False
     for i in range(attempts):
         try:
@@ -136,8 +152,15 @@ def spawn_daemon(wait: float = 5.0) -> None:
     calling process into the daemon. Safer when vibatchium is invoked from
     long-lived hosts (Claude Code, an MCP shell, a notebook).
     """
+    if missing := missing_runtime_dir():
+        from .login import about_missing_folder
+        raise DaemonError(about_missing_folder(missing))
+    env = dict(os.environ)
+    if OLD_SOCK_PATH is not None:       # the daemon is for everybody, so its browsers find what is in that folder
+        env["XDG_RUNTIME_DIR"] = str(CACHE_DIR.parent)
     proc = subprocess.Popen(
         DAEMON_CMD,
+        env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
