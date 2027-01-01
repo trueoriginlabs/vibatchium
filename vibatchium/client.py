@@ -11,12 +11,12 @@ import time
 import uuid
 from typing import Any
 
-from .daemon import paths as _paths
-from .daemon.paths import CACHE_DIR, LOCK_PATH, SOCK_PATH
-
 # A daemon of 0.27 that loads this file late, after an update, has the old `paths` in memory. So no name that
 # is newer than that may be imported from there, nor from any other module that a daemon has from its start.
-OLD_SOCK_PATH = getattr(_paths, "OLD_SOCK_PATH", None)
+from .daemon import paths as _paths
+from .daemon.paths import LOCK_PATH, SOCK_PATH
+
+NAMED = os.environ.get("XDG_RUNTIME_DIR")       # when this began, as for SOCK_PATH
 
 
 class DaemonNotRunning(RuntimeError):
@@ -65,19 +65,15 @@ def _patience(args: dict[str, Any], timeout: float | None) -> float:
 
 
 def socket_path() -> Any:
-    """Where this caller's daemon is. One from before 0.28 in the old place is used until it ends, so
-    that none is started beside it: its sessions are there, with their profiles."""
-    if OLD_SOCK_PATH is None or not OLD_SOCK_PATH.exists() or _accepts(SOCK_PATH) or not _accepts(OLD_SOCK_PATH):
+    """Where this caller's daemon is. That can change while a program runs: the user logs in or out, and
+    /run/user/UID comes or goes. So if no daemon runs where it was, this is where a new process would look.
+
+    A caller without XDG_RUNTIME_DIR stays with a daemon in ~/.cache until that ends, also if another one
+    starts in /run/user/UID meanwhile: its sessions are there, with their profiles."""
+    if not hasattr(_paths, "HOME_CACHE_DIR"):
         return SOCK_PATH
-    return OLD_SOCK_PATH
-
-
-def _accepts(sock_path: Any) -> bool:
-    try:
-        _connect_path(sock_path).close()
-        return True
-    except (DaemonNotRunning, OSError):
-        return False
+    first = SOCK_PATH if NAMED else _paths.HOME_CACHE_DIR / SOCK_PATH.name
+    return first if _paths.answers(first) else _paths._cache_dir(NAMED) / SOCK_PATH.name
 
 
 def _connect(timeout: float = 2.0) -> socket.socket:
@@ -157,12 +153,13 @@ def spawn_daemon(wait: float = 5.0) -> None:
     calling process into the daemon. Safer when vibatchium is invoked from
     long-lived hosts (Claude Code, an MCP shell, a notebook).
     """
-    if missing := _paths.missing_runtime_dir():
+    folder = socket_path().parent
+    if missing := _paths.missing_runtime_dir(folder):
         from .login import about_missing_folder
         raise DaemonError(about_missing_folder(missing))
     env = dict(os.environ)
-    if OLD_SOCK_PATH is not None:       # the daemon is for everybody, so its browsers find what is in that folder
-        env["XDG_RUNTIME_DIR"] = str(CACHE_DIR.parent)
+    if not NAMED and folder != _paths.HOME_CACHE_DIR:       # it is for everybody, so its browsers find what is there
+        env["XDG_RUNTIME_DIR"] = str(folder.parent)
     proc = subprocess.Popen(
         DAEMON_CMD,
         env=env,
@@ -186,15 +183,15 @@ def spawn_daemon(wait: float = 5.0) -> None:
         time.sleep(0.1)
     if proc.poll() == 2:
         # Our spawn lost the flock, so a daemon holds it — but never answered.
-        pid = _lock_holder_pid()
+        pid, sock = _lock_holder_pid(), socket_path()
         if pid is not None:
-            if not SOCK_PATH.exists():
-                state = (f"but {SOCK_PATH} is gone, so it is running and "
+            if not sock.exists():
+                state = (f"but {sock} is gone, so it is running and "
                          f"unreachable")
             else:
-                state = f"but does not answer on {SOCK_PATH} (busy or wedged)"
+                state = f"but does not answer on {sock} (busy or wedged)"
             raise DaemonError(
-                f"daemon pid {pid} holds {LOCK_PATH} {state}. Recover with "
+                f"daemon pid {pid} holds {sock.with_name(LOCK_PATH.name)} {state}. Recover with "
                 f"`kill {pid}` (it closes its sessions and exits); the next "
                 f"call starts a fresh daemon. If other clients share this "
                 f"daemon, tell them first.")
@@ -202,10 +199,10 @@ def spawn_daemon(wait: float = 5.0) -> None:
 
 
 def _lock_holder_pid() -> int | None:
-    """The pid a daemon wrote into LOCK_PATH, if that process is still a
+    """The pid a daemon wrote into its lock file, if that process is still a
     running vibatchium daemon."""
     try:
-        pid = int(LOCK_PATH.read_text().strip())
+        pid = int(socket_path().with_name(LOCK_PATH.name).read_text().strip())
     except (OSError, ValueError):
         return None
     try:

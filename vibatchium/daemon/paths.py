@@ -150,11 +150,11 @@ def _cache_dir(named: str | None) -> Path:
 CACHE_DIR = _cache_dir(os.environ.get("XDG_RUNTIME_DIR"))
 
 
-def missing_runtime_dir() -> Path | None:
+def missing_runtime_dir(cache_dir: Path = CACHE_DIR) -> Path | None:
     """The folder that XDG_RUNTIME_DIR names, if it is needed and isn't there: that of a window that is
     closed, or a slip. A daemon in another place would be a second one that nobody asked for."""
-    base = CACHE_DIR.parent
-    return base if CACHE_DIR != HOME_CACHE_DIR and not base.is_dir() else None
+    base = cache_dir.parent
+    return base if cache_dir != HOME_CACHE_DIR and not base.is_dir() else None
 
 
 if missing_runtime_dir() is None:
@@ -313,9 +313,6 @@ def drop_cache_mirror(profile_dir: Path) -> bool:
         return False
 
 SOCK_PATH = CACHE_DIR / "daemon.sock"
-# Until 0.27 a caller without XDG_RUNTIME_DIR had a daemon of its own there. It may still run.
-OLD_SOCK_PATH = (HOME_CACHE_DIR / "daemon.sock"
-                 if not os.environ.get("XDG_RUNTIME_DIR") and CACHE_DIR != HOME_CACHE_DIR else None)
 PID_PATH = CACHE_DIR / "daemon.pid"
 # 0.9.1: a daemon holds an exclusive flock on this file for its whole life —
 # the race-free singleton guarantee (one daemon per XDG runtime dir / socket).

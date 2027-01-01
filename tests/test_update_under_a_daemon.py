@@ -24,7 +24,7 @@ def test_late_loaded_files_do_without_the_names_that_are_new():
     subprocess.run([sys.executable, "-c", """
 from vibatchium.daemon import paths
 from vibatchium import gone
-for module, names in (paths, "OLD_SOCK_PATH HOME_CACHE_DIR answers missing_runtime_dir"), (gone, "CLI_NAMES NODRIVER"):
+for module, names in (paths, "HOME_CACHE_DIR answers missing_runtime_dir"), (gone, "CLI_NAMES NODRIVER"):
     for name in names.split():
         delattr(module, name)
 import vibatchium.login, vibatchium.sdk, vibatchium.cli

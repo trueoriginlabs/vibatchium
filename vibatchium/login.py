@@ -120,7 +120,9 @@ def who_has_open(profile_dir: str | os.PathLike) -> str | None:
     use = (f"To use it there: `{there} --session {shlex.quote(session)} ...`" if session else
            f"`{there} session list` shows the sessions there")
     if window := window_name(sock.parent.parent):
-        return f"{say} in the `vb show` window of {window!r}. {use}. To close it: `vb show --close {shlex.quote(window)}`"
+        beside = shlex.quote(str(sock.parent.parent.parent))        # the one who asks can have a folder of its own
+        return (f"{say} in the `vb show` window of {window!r}. {use}. To close it: "
+                f"`XDG_RUNTIME_DIR={beside} vb show --close {shlex.quote(window)}`")
     close = f". To close it: `{there} session close {shlex.quote(session)}`" if session else ""
     return f"{say} in another vb daemon (browser pid {pid}). {use}{close}"
 
@@ -153,11 +155,12 @@ def _where(pid: int, owner: tuple[int, int] | None, profile_dir: Path) -> tuple[
     except OSError:
         return None, None
     env = dict(v.split(b"=", 1) for v in raw.split(b"\0") if b"=" in v)
-    for base in (os.fsdecode(env.get(b"XDG_RUNTIME_DIR", b"")), os.path.join(os.fsdecode(env.get(b"HOME", b"")), ".cache")):
+    users = f"/run/user/{os.getuid()}"      # a daemon can have gone there by itself
+    for base in (os.fsdecode(env.get(b"XDG_RUNTIME_DIR", b"")), os.path.join(os.fsdecode(env.get(b"HOME", b"")), ".cache"), users):
         sock = sock_for_runtime(base)
         if not os.path.isabs(base) or sock == _paths.SOCK_PATH or not _paths.answers(sock):
             continue
-        if owner and _process_at(sock) != owner:
+        if owner and _process_at(sock) != owner or not owner and base == users:
             continue
         session = _session_with(sock, profile_dir)
         if owner or session:        # a daemon from before 0.28 can be anywhere, so it has to say itself that it is the one
@@ -175,7 +178,7 @@ def _session_with(sock: Path, profile_dir: Path) -> str | None:
     except (_client.DaemonError, _client.DaemonNotRunning, OSError):
         return None
     row = next((r for r in rows if r["name"] == profile_dir.name), {})
-    return row.get("in_use_by") or (row["name"] if row.get("running") or row.get("starting") else None)
+    return row.get("in_use_by") or (row["name"] if any(map(row.get, ("running", "starting", "prewarmed"))) else None)
 
 
 def resolve_display(environ: Mapping[str, str]) -> str | None:

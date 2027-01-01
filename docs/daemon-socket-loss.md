@@ -134,7 +134,8 @@ after a dir wipe, versus one on the branch.
 - **Phantom daemons from env mismatch.** A client with a different
   `XDG_RUNTIME_DIR` talks to a different daemon. That isn't a socket-loss bug,
   but it looks like one from the client's side. Since 0.28.0 a client without
-  one uses `/run/user/UID` if a daemon runs there or the user lingers, and one whose folder is gone starts nothing.
+  one uses `/run/user/UID` if a daemon runs there or the user lingers, unless one runs in `~/.cache`: it stays with
+  that one until it ends. One whose folder is gone starts nothing.
 - **A test leaks a daemon per suite run.** In `tests/test_wave7_codex_friction.py`,
   the explore-default-screenshot test runs `vb explore` with a temp HOME and
   no `XDG_RUNTIME_DIR`, and never shuts down the daemon that spawns. It's

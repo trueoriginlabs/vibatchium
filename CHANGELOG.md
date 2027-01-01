@@ -65,6 +65,7 @@ The old commands answer with one line that says what to use instead, and do noth
   form that has all of its text in buttons is still left out.
 - What vb decides by the amount of text, such as whether a form holds the page, goes by the text beside the buttons. In
   `read` a few cards in buttons could take the place of the order form next to them.
+- A page with all of its text in buttons comes as its visible text, without headings and links, as before.
 - `read` opens a browser for a page that has scripts and more text in its forms than outside of them: only a browser can
   say whether such a form is the page.
 - `read` lost everything after a `<noscript>` with a tag in it that has no end tag, and after an `<svg>` without one.
@@ -77,18 +78,19 @@ The old commands answer with one line that says what to use instead, and do noth
   one that everybody else used. Both could want the same profile. Now it is `/run/user/UID` there too, if `HOME` is your
   own and a daemon runs there, or one can stay there: the system removes that folder at your last logout, unless
   `loginctl enable-linger` is on. Elsewhere, as in Docker and on a Mac, nothing changes.
-  - Limit: if such a job starts a daemon in the old place and you log in and start one later, there are two again.
+  - Such a caller stays with a daemon in the old place until that ends, because its sessions are there. That can be one
+    from before, or one that a job started while you weren't logged in.
+  - Limit: if you then log in and start one, there are two until the one of the job ends.
+  - A program that runs on while you log in or out, such as an MCP server, looks again where the daemon is.
   - This may change your jobs: they share the daemon with its sessions now. `vb shutdown` in a job ends it for
     everybody, and the settings of the daemon are those of whoever started it first.
-  - If a daemon from before still runs in the old place, those callers go on using it until it ends, unless one runs in
-    the right place too.
 - **If `XDG_RUNTIME_DIR` names a folder that isn't there**, such as that of a `vb show` window that is closed, commands
   say so and start nothing. They used to start a second daemon without a word. Only for `/run/user/UID` itself it is as
   before, because that is missing after `su`, in WSL and in containers. `vb show` in the shell of a window opens the next
   one beside it.
 - **If a profile is open elsewhere**, the error says where: in a `vb show` window, in another daemon or in a browser that
   vb didn't start. For the first two it has the commands to go on there or to close it. Of a browser from before 0.28
-  it may only say that it isn't known which daemon has it.
+  it may only say that it isn't known which daemon has it. On a Mac it says only that the profile is open.
 
 ### fix: one daemon no longer pauses the pages or ends the browser of another
 

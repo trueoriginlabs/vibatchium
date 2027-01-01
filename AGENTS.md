@@ -930,7 +930,8 @@ VIBATCHIUM_FILE_ROOTS=<a>:<b>   # daemon env: every caller path must resolve ins
 >
 > Without `XDG_RUNTIME_DIR`, as in cron, it is `/run/user/UID` if `HOME` is your own and a
 > daemon runs there or you linger (`loginctl enable-linger`), so a job shares the daemon with
-> everybody else: don't `vb shutdown` in it. Otherwise it is `~/.cache`. If it names a folder that isn't there, such as that
+> everybody else: don't `vb shutdown` in it. Otherwise it is `~/.cache`, and callers without the setting stay with a
+> daemon there until it ends, also if one starts in `/run/user/UID` later. If it names a folder that isn't there, such as that
 > of a closed `vb show` window, commands say so and start nothing.
 
 **MCP output limits.** `text`, `html`, `map`, `map_compact` and `explore` return at most 40,000 characters over MCP, with `truncated: true` and `total_chars`; pass `max_chars` for more. The CLI is uncapped.

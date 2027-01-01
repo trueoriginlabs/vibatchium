@@ -276,7 +276,8 @@ def default_agent_roots(cwd: str | None = None) -> list[str]:
     if tmpdir and os.path.isabs(tmpdir) and not _too_broad(tmpdir):
         out.append(tmpdir)
     out.append(str(_home() / "Downloads"))
-    for d in _runtime_dirs():
+    from .client import socket_path
+    for d in dict.fromkeys([*_runtime_dirs(), str(socket_path().parent)]):      # the daemon's can have moved
         out.extend(os.path.join(d, sub) for sub in _RUNTIME_WRITABLE)
     seen: list[str] = []
     for r in out:
