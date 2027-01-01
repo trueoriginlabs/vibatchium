@@ -80,9 +80,10 @@ class _MarkdownExtractor(HTMLParser):
         self.content_buttons: set[int] = set()          # those that hold content, known only when they end
         self._no_text = self._open_headings = 0         # open ones of `_NO_TEXT` and `_HEADINGS`
         self._content_depth = int(inside_content)       # open article, main and section
-        # How much text is outside of forms, and how much in the forms that are dropped.
+        # How much text is outside of forms, how much of that in the buttons that are kept, and how much
+        # in the forms that are dropped.
         self._in_form = False
-        self.outside_chars = self.form_chars = 0
+        self.outside_chars = self.button_chars = self.form_chars = 0
         self._out: list[str] = []
         self._length = 0
         self._skip_depth = 0          # >0 ⇒ inside a dropped subtree
@@ -163,8 +164,8 @@ class _MarkdownExtractor(HTMLParser):
             return not self._content_depth
         if tag == "button":
             return self._in_buttons[-1][0] not in self._keep_buttons
-        if tag == "form":       # one in a button isn't counted here, nor in the page (dom_js._FORMS_OF)
-            return bool(self._in_buttons) or not self._in_kept_form and self._forms not in self._keep_forms
+        if tag == "form":       # one in a button goes or stays with it
+            return not (self._in_buttons or self._in_kept_form or self._forms in self._keep_forms)
         return tag in _SKIP_SUBTREE or tag == "textarea" and self._in_kept_form
 
     # ── buttons: the label of one is left out, a part of the page in one is kept ──
@@ -215,7 +216,7 @@ class _MarkdownExtractor(HTMLParser):
             # instead of silently swallowing the page's forms. A form nested in an
             # already-skipped subtree (nav>form) returns above, so only top-level
             # content forms are tallied.
-            elif tag == "form" and not self._in_buttons:
+            elif tag == "form":
                 self._forms += 1
                 self.sig["forms"] += 1
                 self._in_form = True
@@ -224,9 +225,10 @@ class _MarkdownExtractor(HTMLParser):
         if tag in _CONTENT:
             self._content_depth += 1
         elif tag == "form" and not self._in_kept_form:
-            self._forms += 1
             self._in_kept_form = True
-            self.sig["forms_kept"] = self.sig.get("forms_kept", 0) + 1
+            if not self._in_buttons:        # the page doesn't count those either (dom_js._FORMS_OF)
+                self._forms += 1
+                self.sig["forms_kept"] = self.sig.get("forms_kept", 0) + 1
         ad = {k: v or "" for k, v in attrs}     # <img alt> has None
         # structure-loss accounting (independent of the emission chain below).
         if tag == "table":
@@ -372,6 +374,7 @@ class _MarkdownExtractor(HTMLParser):
                 self.form_chars += chars
             return
         self.outside_chars += chars
+        self.button_chars += chars if self._in_buttons else 0
         if self._pre_depth:
             if data.startswith("\n"):
                 self._box_edge = False
@@ -391,6 +394,12 @@ class _MarkdownExtractor(HTMLParser):
                 collapsed = collapsed.lstrip()
             self._visible()
             self._emit(collapsed)
+
+    def amounts(self) -> dict[str, int]:
+        """What is decided by the amount of text goes by ``words``. A few cards in buttons don't show that
+        the rest of the page was understood."""
+        return {"words": self.outside_chars - self.button_chars, "button_chars": self.button_chars,
+                "form_chars": self.form_chars}
 
     def result(self) -> str:
         md = "".join(self._out)
@@ -413,7 +422,7 @@ def html_to_markdown(html: str) -> str:
 _EMPTY_SIGNALS: dict[str, object] = {
     "tables": 0, "table_rows": 0, "table_cells": 0, "svg": 0, "svg_icon": 0,
     "canvas": 0, "img": 0, "forms": 0, "text_chars": 0, "html_chars": 0,
-    "structure_loss": False, "words": 0, "form_chars": 0,
+    "structure_loss": False, "words": 0, "button_chars": 0, "form_chars": 0, "beside_buttons": 0,
 }
 
 # With less text than this outside of the forms, a form is the page.
@@ -517,9 +526,11 @@ def extract_with_signals(html: str, *, inside_content: bool = False, keep_forms=
     Returns ``(markdown, signals)`` where ``signals`` carries the element
     counts plus ``text_chars``, ``html_chars`` and a ``structure_loss`` bool.
     ``parse_failed`` is there if the parser gave up on the way. ``words`` is how much text went
-    into the Markdown, without names of pictures and addresses, and ``form_chars`` how much is in
-    the forms that are left out. ``keep_forms``: the numbers of those that stay (`forms_to_keep`),
-    counted from 0 without those in other boxes that are left out.
+    into the Markdown, without names of pictures and addresses, ``button_chars`` how much from buttons
+    comes on top of that, and ``form_chars`` how much is in the forms that are left out.
+    ``beside_buttons`` is the length of the Markdown without any button.
+    ``keep_forms``: the numbers of those that stay (`forms_to_keep`), counted from 0 without those
+    in other boxes that are left out.
     ``inside_content``: the HTML is from inside an article, main or section.
     Pure and cheap, no extra dependency.
     """
@@ -527,14 +538,16 @@ def extract_with_signals(html: str, *, inside_content: bool = False, keep_forms=
         return "", dict(_EMPTY_SIGNALS)
     how = {"inside_content": inside_content, "keep_forms": keep_forms}
     parser, failed = _parse(html, **how)
+    md = parser.result()
+    beside_buttons = len(md)
     if parser.content_buttons and not failed:       # what a button is, is known only when it ends
         again, failed = _parse(html, **how, keep_buttons=parser.content_buttons)
-        parser = parser if failed else again
-    md = parser.result()
+        if not failed:
+            parser, md = again, again.result()
     sig = dict(parser.sig)
     if failed:
         sig["parse_failed"] = True
-    sig["words"], sig["form_chars"] = parser.outside_chars, parser.form_chars
+    sig.update(parser.amounts(), beside_buttons=beside_buttons)
     sig["text_chars"] = len(md)
     sig["html_chars"] = len(html)
     sig["structure_loss"] = _structure_loss(sig, len(md), len(html))

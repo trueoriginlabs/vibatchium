@@ -765,7 +765,8 @@ async def _beside_the_visible_text(md: str, sig: dict, read) -> tuple[str, dict]
     visible text comes after it (`plain_text`). A short one stays as it is, because a confirmation
     is short, and `more_text` says how many characters more the page shows. ``read``: gets that text."""
     broken = sig.get("parse_failed") or not sig.get("words")
-    if len(md) >= _NEARLY_EMPTY and not broken:
+    short = sig.get("beside_buttons", len(md))      # a few cards in buttons don't make it a long one
+    if short >= _NEARLY_EMPTY and not broken:
         return md, {}
     try:
         text = (await read()).strip()
@@ -777,7 +778,7 @@ async def _beside_the_visible_text(md: str, sig: dict, read) -> tuple[str, dict]
     if broken:
         return (f"{md}\n\n{text}".strip(), {"plain_text": True}) if text else (md, {})
     more = len(text) - len(md)
-    return md, {"more_text": more} if more >= _NEARLY_EMPTY and len(text) >= 3 * len(md) else {}
+    return md, {"more_text": more} if more >= _NEARLY_EMPTY and len(text) >= 3 * short else {}
 
 
 async def _markdown(html: str, inside: bool, forms) -> tuple[str, dict]:

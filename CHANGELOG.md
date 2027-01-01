@@ -55,7 +55,10 @@ The old commands answer with one line that says what to use instead, and do noth
   if a heading is in it or around it, or if it has more than 200 characters. Labels such as "Add to cart" are left out as
   before; `map_compact` lists them. `read` had this rule already, and both use the same code now.
 - `read` and `extract` keep a form if it holds the page. They kept none if there was another one in a button that holds
-  a part of the page, and `read` not if there was one in a hidden menu.
+  a part of the page, and `read` not if there was one in a hidden menu. A form in a button that is kept stays with it. A
+  form that has all of its text in buttons is still left out.
+- What vb decides by the amount of text, such as whether a form holds the page, goes by the text beside the buttons. In
+  `read` a few cards in buttons could take the place of the order form next to them.
 
 ### fix: which running copy of vb a command uses
 

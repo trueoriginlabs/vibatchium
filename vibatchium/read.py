@@ -108,7 +108,10 @@ class Page:
 
     @property
     def thin(self) -> bool:
-        return self.framed or self.scripted and (self.prose < THIN or self.signals["words"] < SPARSE * self.signals["html_chars"])
+        sig = self.signals
+        # If most of the text is in forms, only a browser can say whether they are the page.
+        return self.framed or self.scripted and (
+            self.prose < THIN or sig["words"] + sig["button_chars"] < SPARSE * sig["html_chars"] or sig["form_chars"] > sig["words"])
 
 
 class _OutOfTime(Exception):
@@ -349,6 +352,7 @@ def _again(out: Page, wanted, html: str, url: str, **how) -> Page:
     if not wanted or out.signals.get("parse_failed"):
         return out
     more = _read(html, url, **how)[0]
+    more.signals["beside_buttons"] = out.signals["beside_buttons"]
     if more.signals.get("parse_failed"):
         out.signals["parse_failed"] = True
         return out
@@ -364,7 +368,7 @@ def _read(html: str, url: str, **how) -> tuple[Page, set[int]]:
         failed = True
         parser._end_link()
     md = parser.result()
-    sig = {**parser.sig, "words": parser.outside_chars, "form_chars": parser.form_chars, "text_chars": len(md),
+    sig = {**parser.sig, **parser.amounts(), "text_chars": len(md), "beside_buttons": len(md),
            "html_chars": len(html), "structure_loss": _structure_loss(parser.sig, len(md), len(html))}
     if failed:
         sig["parse_failed"] = True

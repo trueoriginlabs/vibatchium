@@ -94,11 +94,29 @@ def test_a_parser_that_fails_says_so(monkeypatch):
     ("<button><div>3:02</div><h3>Headline</h3></button><button>Share</button>", "3:02\n\n### Headline"),
     ("<h2><button>How long?</button></h2><p>Three days.</p>", "## How long?\n\nThree days."),
     ("<nav><h3><button>Menu</button></h3></nav><p>a</p>", "a"), ("<button><svg><title>no</title></svg><script>no</script></button>", ""),
-    ("<button><h3>Card</h3><form>name</form>text</button>", "### Card\n\ntext"),
+    ("<button><h3>Card</h3><form>name</form>text</button>", "### Card\n\nname\ntext"),
     ("<button>one</button><nav><button>two</button></nav><button><h4>Three</h4></button>", "#### Three")])
 def test_a_part_of_the_page_in_a_button_is_kept_and_a_label_is_not(html, md):
     out, sig = extract_with_signals(html)
     assert out == md == read.page(html, "https://a.test/").markdown and not sig["forms"]
+
+
+def test_the_amounts_are_those_beside_the_buttons():
+    page = f"<p>four</p>{ORDER}{_card(1)}<button>Buy</button>"
+    md, sig = extract_with_signals(page)
+    assert (sig["words"], sig["button_chars"] > 100, sig["beside_buttons"]) == (4, True, 4) and "Offer 1" in md
+    signals = read.page(page, "https://a.test/").signals
+    assert {k: signals[k] for k in ("words", "button_chars", "form_chars", "beside_buttons")} == {
+        k: sig[k] for k in ("words", "button_chars", "form_chars", "beside_buttons")}
+
+
+def test_read_keeps_the_form_beside_the_cards():
+    page = ORDER + "".join(map(_card, range(6)))
+    out = read.quick_page(page, "https://a.test/")
+    assert "# Your order" in out.markdown and "### Offer 5" in out.markdown and not out.thin
+    assert read.quick_page(page + "<script>1</script>", "https://a.test/").thin       # the browser says what the form is
+    out = read.quick_page(f"<button>Menu<form><h1>Report</h1>{LONG}</form>", "https://a.test/")
+    assert out.markdown.startswith("Menu\n\n# Report") and out.markdown.count("ordinary words") == 160
 
 
 def test_a_second_look_that_fails_leaves_the_first(monkeypatch):
@@ -108,6 +126,11 @@ def test_a_second_look_that_fails_leaves_the_first(monkeypatch):
 
 
 # ─── with a real page ────────────────────────────────────────────────────
+def _card(n: int) -> str:
+    return f"<button><h3>Offer {n}</h3><p>{'Some words about an offer. ' * 5}</p></button>"
+
+
+ORDER = f"<form><h1>Your order</h1><p>{'The order number 8841 comes on Friday. ' * 4}</p><button>Send</button></form>"
 MENU = "".join(f"<li>Department {n} of the shop</li>" for n in range(40))
 COOKIES = " ".join(["We use cookies for this and that, and a cookie for the rest."] * 40)
 RESULTS = "".join(f"<p>Result number {n} of the search, with some words.</p>" for n in range(40))
@@ -128,6 +151,11 @@ for (const what of ['checkVisibility', 'closest', 'matches']) {{ const real = El
   Element.prototype[what] = function (...a) {{ document.title = +document.title + 1; return real.apply(this, a) }} }}</script>""",
     "/buttons": f"""<title>bt</title><nav><ul>{MENU}</ul></nav><main><p>Pick a size.</p>{BUTTONS}</main>""",
     "/only-buttons": f"""<title>bt</title><p>Something about us</p><main>{BUTTONS}</main>""",
+    "/order-and-cards": f"<title>oc</title><main>{ORDER}{_card(1)}{_card(2)}{_card(3)}</main>",
+    "/plans": "<title>p</title><main><button>Small, 5 a month</button><button><h3>Medium</h3>9 a month</button>"
+              "<button>Large, 15 a month</button><button>Huge, 40 a month</button></main>",
+    "/quiz": f"<title>q</title><button>Red</button><button>Blue</button><button hidden><h2>Well done</h2>{WORDS}</button>",
+    "/button-left-open": f"<title>lo</title><button>Menu<form><h1>Report</h1>{LONG}</form>",
     "/short": "<title>s</title><nav>Home About</nav><p>Only a few words here.</p>",
     "/left-open": f"<title>l</title><div id=all><p>The beginning.</p><div><button>press</div>{LONG}<div><button />press</div><p>The end.</p></div>",
     "/article": f"<title>a</title><article id=a><header><h1>Headline</h1></header>{LONG}</article>{WORDS}",
@@ -148,6 +176,24 @@ def test_a_page_in_one_form_is_read(vb):
     out = vb("extract")
     assert out["markdown"].count("ordinary words") == 160 and "Send" not in out["markdown"]
     assert "plain_text" not in out and "text is in the markdown" in out["forms_hint"] and out["forms"] == 1
+
+
+@pytest.mark.parametrize("args", [{}, {"target": "main"}, {"mode": "main"}])
+def test_cards_in_buttons_do_not_take_the_place_of_the_rest(vb, args):
+    """What is decided by the amount of text was decided by the text of the cards too."""
+    vb.go("/order-and-cards")
+    out = vb("extract", **args)
+    assert "# Your order" in out["markdown"] and "8841" in out["markdown"] and "### Offer 3" in out["markdown"]
+    assert "Send" not in out["markdown"] and out["forms_hint"].startswith("1 form(s) whose text is in")
+
+
+@pytest.mark.parametrize("page, there", [
+    ("/plans", ["### Medium", "Small, 5", "Large, 15", "Huge, 40"]), ("/quiz", ["Red", "Blue"]),
+    ("/button-left-open", ["# Report", "ordinary words"])])
+def test_a_few_buttons_are_not_taken_for_the_page(vb, page, there):
+    vb.go(page)
+    out = vb("extract")
+    assert out["plain_text"] is True and [x for x in there if x not in out["markdown"]] == []
 
 
 @pytest.mark.parametrize("args", [{}, {"target": "body"}])
