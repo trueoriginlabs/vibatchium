@@ -69,6 +69,9 @@ class TooLong(Exception):
 
 
 class _MarkdownExtractor(HTMLParser):
+    # In these a browser sees no tags but their own end, so `<noscript><p>x</noscript>` ends there.
+    CDATA_CONTENT_ELEMENTS = (*HTMLParser.CDATA_CONTENT_ELEMENTS, "noscript", "iframe", "noembed", "noframes")
+
     def __init__(self, *, keep_forms=(), keep_buttons=(), inside_content: bool = False) -> None:
         super().__init__(convert_charrefs=True)
         self._keep_forms = keep_forms                   # their numbers, from 0
@@ -171,11 +174,11 @@ class _MarkdownExtractor(HTMLParser):
     # ── buttons: the label of one is left out, a part of the page in one is kept ──
     def _enter(self, tag: str) -> None:
         self._no_text += tag in _NO_TEXT
-        self._open_headings += tag in _HEADINGS
+        self._open_headings += tag in _HEADINGS and not self._no_text
 
     def _leave(self, tag: str) -> None:
         self._no_text = max(0, self._no_text - (tag in _NO_TEXT))
-        self._open_headings = max(0, self._open_headings - (tag in _HEADINGS))
+        self._open_headings = max(0, self._open_headings - (tag in _HEADINGS and not self._no_text))
         if tag == "button" and self._in_buttons:
             self._judge_button()
 

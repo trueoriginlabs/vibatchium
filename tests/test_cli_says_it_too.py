@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -16,6 +17,25 @@ from click.testing import CliRunner
 from vibatchium import cli, login
 
 from .local_site import WORDS, Site, Vb
+
+HALF = {"url": "https://x.test/", "title": "a\ud800b", "text": "a\ud800b", "status": 200}
+
+
+@pytest.mark.parametrize("coding", ["utf-8", "latin-1"])
+def test_half_a_character_from_a_page_is_written_as_a_question_mark(tmp_path, coding):
+    """`document.title = '\\ud800'` is enough, and no encoding has it."""
+    run = ("import json, sys; from vibatchium import cli; answer = json.loads(sys.argv.pop()); "
+           "cli.call = lambda *a, **k: dict(answer); cli.main()")
+
+    def vb(*argv):
+        return subprocess.run([sys.executable, "-c", run, *argv, json.dumps(HALF)], capture_output=True, text=True, timeout=60,
+                              env={**os.environ, "PYTHONIOENCODING": coding, "VIBATCHIUM_NO_UPDATE_CHECK": "1"})
+    for argv in (["text"], ["title"]):
+        out = vb(*argv)
+        assert (out.returncode, out.stdout) == (0, "a?b\n"), out.stderr
+    out = vb("explore", "https://x.test/", "-o", str(tmp_path))
+    assert out.returncode == 0 and "## text\n\na?b\n" in (tmp_path / "explore.md").read_text(encoding="utf-8"), out.stderr
+
 
 CLICK = {"clicked": "#b", "humanized": False}
 

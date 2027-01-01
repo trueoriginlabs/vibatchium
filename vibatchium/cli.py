@@ -438,6 +438,9 @@ def cli(ctx: click.Context, json_mode: bool, session_name: str | None,
     """
     import os as _os
     ctx.ensure_object(dict)
+    for stream in (sys.stdout, sys.stderr):     # a page can hold half a character, which no encoding has
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     # These two run a server that writes to it: messages, and a log with colours of its own.
     if ctx.invoked_subcommand not in ("mcp", "serve") and _tty(sys.stdout) and not isinstance(sys.stdout, _Terminal):
         sys.stdout = _Terminal(sys.stdout)
@@ -1384,8 +1387,8 @@ def explore(ctx, url, intent, keep_open, screenshot_on, auto_screenshot,
             f"- elapsed: {result.get('elapsed_ms')}ms\n"
             + (f"- screenshot: [landing.png]({shot.name})\n" if b64 else "")
             + (f"- walled: {result['walled']}\n" if result.get("walled") else "")
-            + f"\n## text\n\n{result.get('text', '_(empty)_')}\n"
-        )
+            + f"\n## text\n\n{result.get('text', '_(empty)_')}\n",
+            encoding="utf-8", errors="replace")
         result["markdown_path"] = str(md)
         result.pop("screenshot_b64", None)
     elif b64 and not inline_screenshot:

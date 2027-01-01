@@ -119,6 +119,19 @@ def test_read_keeps_the_form_beside_the_cards():
     assert out.markdown.startswith("Menu\n\n# Report") and out.markdown.count("ordinary words") == 160
 
 
+def test_headings_that_nobody_sees_make_no_button_a_part_of_the_page():
+    page = "<noscript><h2>Please turn on JavaScript</noscript><select><h2></select><p>a</p><button>Add to cart</button>"
+    assert html_to_markdown(page) == "a" == read.page(page, "https://a.test/").markdown
+
+
+@pytest.mark.parametrize("box", ["<noscript><p>x</noscript>", "<noframes><p>x</noframes>", "<noembed><p>x</noembed>",
+                                 "<iframe><p>x</iframe>", "<select><option><p>x</select>", "<object><p>x</object>",
+                                 "<template><p>x</template>", "<svg><g></svg>", "<svg><g>", "<svg><desc><p>x</p></desc></svg>"])
+def test_what_is_open_in_a_box_that_ends_does_not_take_the_rest(box):
+    """`read` gets the HTML as the page wrote it."""
+    assert read.page(f"<p>before</p>{box}<p>after</p>", "https://a.test/").markdown == "before\n\nafter"
+
+
 def test_a_second_look_that_fails_leaves_the_first(monkeypatch):
     monkeypatch.setattr(extract, "_LONGEST", 300)
     md, sig = extract_with_signals(f"<p>first</p><button><h3>{'x' * 290}</h3></button><p>last</p>")
@@ -375,6 +388,8 @@ FORMS = ["<form>a</form>", "<button><h3>Card</h3><form>a</form></button><form>b<
          "<button hidden><form>a</form></button><form>b</form>", "<nav hidden><form>a</form></nav><form>b</form>",
          "<div hidden><form>a</form></div>", "<header hidden><form>a</form></header>",
          "<main><header hidden><form>a</form></header></main>", "<header><section hidden><form>a</form></section></header>",
+         "<template hidden><form>a</form></template><form>b</form>", "<noscript hidden><form>a</form></noscript>",
+         "<div hidden><template><form>a</form></template><noscript><form>a</form></noscript></div><form>b</form>",
          "<aside><button><h3>x</h3><form>a</form></button></aside><form><button>x</button></form>"]
 
 

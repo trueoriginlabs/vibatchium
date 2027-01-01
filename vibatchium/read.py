@@ -92,6 +92,10 @@ _IN_HEAD = frozenset("html head base basefont bgsound link meta title noscript n
 _MORE_ADDRESS = 5_000_000
 #: So many tags and pieces of text between two looks at the time.
 _LOOK_AT = 512
+#: An <svg> ends before these, unless they are in a part of it that holds HTML.
+_ENDS_SVG = frozenset(
+    "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta nobr ol p "
+    "pre ruby s small span strong strike sub sup table tt u ul var".split())
 _RUNS = re.compile(r"^(?:|module|(?:text|application)/(?:x-)?(?:java|ecma|j)script)$", re.I)
 
 
@@ -191,11 +195,12 @@ class _Reader(_MarkdownExtractor):
         return any(self._at.get(h) for h in _HEADINGS)
 
     def _in_a_box(self) -> bool:
-        """Is the form that began last in a box that `extract` leaves out? Like `skipped` in dom_js._FORMS_OF."""
+        """Is the form that began last in a box that `extract` leaves out, or nowhere in the page? Like `skipped`
+        in dom_js._FORMS_OF."""
         header = self._at.get("header") or [len(self._open)]
         content = min((at[0] for k in _CONTENT if (at := self._at.get(k))), default=len(self._open))
         return len(self._at["form"]) > 1 or header[0] < content or any(
-            self._at.get(k) for k in ("nav", "footer", "aside", "button", "select", "svg", "object", "canvas"))
+            self._at.get(k) for k in ("nav", "footer", "aside", "button", "select", "svg", "object", "canvas", "template"))
 
     def close(self) -> None:
         super().close()
@@ -205,6 +210,11 @@ class _Reader(_MarkdownExtractor):
         """What a start tag ends without a word."""
         if tag not in _IN_HEAD:
             self._end_head()
+        if tag in _ENDS_SVG and not self._xml and (pictures := self._at.get("svg", []) + self._at.get("math", [])):
+            html = self._last(("foreignobject", "desc", "annotation-xml"))
+            inner = [at for at in pictures if at > html]
+            if inner and self._last(("title",)) < min(inner):
+                self._end_from(min(inner))
         if tag == "a":              # in a cell the first one goes on in a browser, but Markdown has no link in a link
             self._end_link()
         for ended, walls in ((_ROW_GROUPS, ("table",)) if tag in ("tbody", "thead", "tfoot") else
