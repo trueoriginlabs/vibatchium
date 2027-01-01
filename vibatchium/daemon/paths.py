@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import shutil
+import socket
 from pathlib import Path
 
 # ─── name validation (Wave 7.5b — path-traversal hardening) ──────────────
@@ -95,19 +96,41 @@ def validate_session_ref(name, *, kind: str = "session name") -> str:
     return name
 
 HOME_CACHE_DIR = Path.home() / ".cache" / "vibatchium"
+# Its files are named after the users whose processes, and whose /run/user/UID, outlive their last logout.
+_LINGERING = Path("/var/lib/systemd/linger")
+
+
+def answers(sock_path: str | Path) -> bool:
+    """Is a daemon there? If in doubt, such as when it is too busy to say, yes."""
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(1)
+        try:
+            s.connect(str(sock_path))
+        except (FileNotFoundError, NotADirectoryError, ConnectionRefusedError):
+            return False
+        except OSError:
+            pass
+    return True
 
 
 def _users_runtime_dir() -> Path | None:
     """The folder that the system gives this user, for a caller whose environment doesn't say, such as a
     cron job. Only with the user's own HOME: the profiles come from there, so with another one it is
-    another vb, and mustn't reach the daemon of this one."""
+    another vb, and mustn't reach the daemon of this one.
+
+    If no daemon runs there, one is only started there if it can stay: without lingering, the folder goes
+    with the user's last logout, and the daemon with it."""
     if not hasattr(os, "getuid"):
         return None
     import pwd
     uid = os.getuid()
     base = Path(f"/run/user/{uid}")
     try:
-        if base.is_dir() and base.stat().st_uid == uid and Path.home().samefile(pwd.getpwuid(uid).pw_dir):
+        user = pwd.getpwuid(uid)
+        if not (base.is_dir() and base.stat().st_uid == uid and Path.home().samefile(user.pw_dir)):
+            return None
+        if answers(base / "vibatchium" / "daemon.sock") or (
+                (_LINGERING / user.pw_name).exists() and os.access(base, os.W_OK | os.X_OK)):
             return base
     except (OSError, KeyError):
         pass

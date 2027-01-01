@@ -126,7 +126,7 @@ def _ours(pid: int) -> bool:
                 pid = int(f.read().rsplit(")", 1)[1].split()[1])
         except (OSError, IndexError, ValueError):
             return False
-        if pid <= 1:
+        if pid < 1:
             return False
     return False
 

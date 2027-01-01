@@ -31,10 +31,14 @@ UNSEEN_S = 20.0         # a browser that hasn't shown up by then came and went b
 
 class Marked:
     """One browser that vb starts, with a number of its own on its command line. By that its process is
-    told from every other, also from the next Chrome on the same profile. Without /proc none is seen."""
+    told from every other, also from the next Chrome on the same profile. Without /proc none is seen.
+
+    The number begins with the process of this daemon and when that began: `login.owner_of` reads them."""
 
     def __init__(self, kind: str) -> None:
-        self.arg = f"--vb-{kind}={secrets.token_hex(8)}"
+        from .freeze import _starttime
+        me = os.getpid()
+        self.arg = f"--vb-{kind}={me}-{_starttime(me) or 0}-{secrets.token_hex(8)}"
         self.seen = False
         self._pids: set[int] = set()        # each leads a process group of its own, with its helpers
         self._gone_since: float | None = None

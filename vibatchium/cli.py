@@ -17,7 +17,8 @@ from urllib.parse import urlsplit
 import click
 
 from . import __version__, updates
-from .gone import CLI_NAMES, GONE, NODRIVER, USE_SECRET, refusal
+from . import gone      # not its new names: a daemon of 0.27 that loads this file late has the old module
+from .gone import GONE, USE_SECRET, refusal
 from .client import call as _ask, daemon_is_running, DaemonError, DaemonNotRunning
 from .daemon.paths import PROFILES_DIR
 from .proxy import cut_login
@@ -3104,10 +3105,10 @@ def _add_removed_command(name: str) -> None:
                  context_settings={"ignore_unknown_options": True, "help_option_names": []})
     @click.argument("args", nargs=-1, type=click.UNPROCESSED)
     def removed(args):
-        _gone(GONE[CLI_NAMES[name]])
+        _gone(GONE[gone.CLI_NAMES[name]])
 
 
-for _name in CLI_NAMES:
+for _name in getattr(gone, "CLI_NAMES", ()):
     _add_removed_command(_name)
 
 
@@ -3195,7 +3196,7 @@ def evals_run(ctx, targets, backends, humanize, settle_ms, out_path,
     targets_list = [t.strip() for t in targets.split(",") if t.strip()]
     backends_list = [b.strip() for b in backends.split(",") if b.strip()]
     if "nodriver" in backends_list:
-        _gone(NODRIVER)
+        _gone(gone.NODRIVER)
     humanize_modes = []
     for m in humanize.split(","):
         m = m.strip().lower()

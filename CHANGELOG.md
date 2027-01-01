@@ -72,17 +72,21 @@ The old commands answer with one line that says what to use instead, and do noth
 ### fix: which running copy of vb a command uses
 
 - **Without `XDG_RUNTIME_DIR`**, as in most cron jobs, vb used a daemon of its own under `~/.cache/vibatchium`, beside the
-  one that everybody else used. Both could want the same profile. Now it is `/run/user/UID` there too, if that folder
-  is there and yours, and `HOME` is your own. Elsewhere, as in Docker and on a Mac, nothing changes.
+  one that everybody else used. Both could want the same profile. Now it is `/run/user/UID` there too, if `HOME` is your
+  own and a daemon runs there, or one can stay there: the system removes that folder at your last logout, unless
+  `loginctl enable-linger` is on. Elsewhere, as in Docker and on a Mac, nothing changes.
+  - Limit: if such a job starts a daemon in the old place and you log in and start one later, there are two again.
   - This may change your jobs: they share the daemon with its sessions now. `vb shutdown` in a job ends it for
     everybody, and the settings of the daemon are those of whoever started it first.
   - If a daemon from before still runs in the old place, those callers go on using it until it ends, unless one runs in
     the right place too.
 - **If `XDG_RUNTIME_DIR` names a folder that isn't there**, such as that of a `vb show` window that is closed, commands
   say so and start nothing. They used to start a second daemon without a word. Only for `/run/user/UID` itself it is as
-  before, because that is missing after `su`, in WSL and in containers.
+  before, because that is missing after `su`, in WSL and in containers. `vb show` in the shell of a window opens the next
+  one beside it.
 - **If a profile is open elsewhere**, the error says where: in a `vb show` window, in another daemon or in a browser that
-  vb didn't start. For the first two it has the commands to go on there or to close it.
+  vb didn't start. For the first two it has the commands to go on there or to close it. Of a browser from before 0.28
+  it may only say that it isn't known which daemon has it.
 
 ### fix: one daemon no longer pauses the pages or ends the browser of another
 
@@ -92,8 +96,7 @@ The old commands answer with one line that says what to use instead, and do noth
   pages of browsers that it started itself.
 - If a browser doesn't close when its session does, vb ends it. It took whichever browser had the profile open, so it
   could end that of a second daemon. Now it ends only one that it started itself. If it can't tell, it leaves the browser
-  alone and writes its process number to the log. Limit: a Chrome that somebody starts by hand on a profile of vb, in the
-  same desktop session, looks like its own, so a failed close can still end it.
+  alone and writes its process number to the log.
 
 ## [0.27.0] — 2026-12-31
 

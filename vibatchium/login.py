@@ -46,6 +46,7 @@ from typing import Any
 
 from . import client as _client
 from . import updates as _updates     # not its names: an old daemon that loads this file has the old module
+from .daemon import paths as _paths     # the same
 from .daemon.paths import PROFILES_DIR, list_session_names, validate_name
 
 log = logging.getLogger("vibatchium.login")
@@ -99,29 +100,82 @@ def who_has_open(profile_dir: str | os.PathLike) -> str | None:
         return None
     name = Path(profile_dir).name
     say = f"the profile {name!r} is already open"
-    quoted = shlex.quote(name)
     try:
         pid = parse_singleton_pid(os.readlink(Path(profile_dir) / "SingletonLock"))
         cmd = _cmdline(pid)
-        env = dict(v.split(b"=", 1) for v in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0") if b"=" in v)
     except OSError:
         return f"{say} in another browser. Close that one first"
     if b"--vb-launch=" not in cmd:
         return f"{say} in a browser that vb didn't start (pid {pid}). Close that one first"
-    folder = os.fsdecode(env.get(b"XDG_RUNTIME_DIR", b""))
-    if all(env.get(k.encode()) == (os.fsencode(os.environ[k]) if k in os.environ else None)
-           for k in ("XDG_RUNTIME_DIR", "HOME")):       # the daemon that asks: no session of its own has it
+    owner = owner_of(cmd)
+    if owner and (owner[0] == os.getpid() or _process(owner[0]) != owner):     # no session of the daemon that asks has it
         return (f"{say} in a browser that an earlier vb daemon left behind (pid {pid}). `kill {pid}` closes it in order, "
                 f"then try again")
-    if window := window_name(folder):
-        return (f"{say} in the `vb show` window of {window!r}. To use it there: `XDG_RUNTIME_DIR={shlex.quote(folder)} "
-                f"vb --session {quoted} ...`. To close it: `vb show --close {shlex.quote(window)}`")
-    if folder:
-        return (f"{say} in another vb daemon (browser pid {pid}). To use it there: `XDG_RUNTIME_DIR="
-                f"{shlex.quote(folder)} vb --session {quoted} ...`. To close it: `XDG_RUNTIME_DIR={shlex.quote(folder)} "
-                f"vb session close {quoted}`")
-    return (f"{say} in another vb daemon, one without XDG_RUNTIME_DIR (browser pid {pid}). `vb daemon list` shows it, "
-            f"and `kill` with the daemon's pid closes its sessions in order and ends it")
+    sock, session = _where(pid, owner, Path(profile_dir))
+    if sock is None:
+        whose = (f"in another vb daemon (pid {owner[0]})" if owner else
+                 f"in a browser that a vb before 0.28 started (pid {pid}), and which daemon has it isn't known")
+        return f"{say} {whose}. `vb daemon list` shows the daemons that run"
+    there = f"XDG_RUNTIME_DIR={shlex.quote(str(sock.parent.parent))} vb"
+    use = (f"To use it there: `{there} --session {shlex.quote(session)} ...`" if session else
+           f"`{there} session list` shows the sessions there")
+    if window := window_name(sock.parent.parent):
+        return f"{say} in the `vb show` window of {window!r}. {use}. To close it: `vb show --close {shlex.quote(window)}`"
+    close = f". To close it: `{there} session close {shlex.quote(session)}`" if session else ""
+    return f"{say} in another vb daemon (browser pid {pid}). {use}{close}"
+
+
+def owner_of(cmdline: bytes) -> tuple[int, int] | None:
+    """The daemon that started the browser with this command line: its process, and when that began. None
+    if vb didn't start it, or a version before 0.28. The environment of a browser doesn't say it: two
+    daemons can have the same one, and some Chromes write their command line over it."""
+    m = re.search(rb"--vb-launch=(\d+)-(\d+)-", cmdline)
+    return (int(m[1]), int(m[2])) if m else None
+
+
+def _process(pid: int) -> tuple[int, int]:
+    from .daemon.freeze import _starttime
+    return pid, _starttime(pid) or 0
+
+
+def _process_at(sock: Path) -> tuple[int, int] | None:
+    """The daemon with this socket."""
+    try:
+        return _process(int((sock.parent / "daemon.pid").read_text()))
+    except (OSError, ValueError):
+        return None
+
+
+def _where(pid: int, owner: tuple[int, int] | None, profile_dir: Path) -> tuple[Path | None, str | None]:
+    """The socket of the daemon that has this browser, and the session, as far as that can be said."""
+    try:
+        raw = Path(f"/proc/{owner[0] if owner else pid}/environ").read_bytes()
+    except OSError:
+        return None, None
+    env = dict(v.split(b"=", 1) for v in raw.split(b"\0") if b"=" in v)
+    for base in (os.fsdecode(env.get(b"XDG_RUNTIME_DIR", b"")), os.path.join(os.fsdecode(env.get(b"HOME", b"")), ".cache")):
+        sock = sock_for_runtime(base)
+        if not os.path.isabs(base) or sock == _paths.SOCK_PATH or not _paths.answers(sock):
+            continue
+        if owner and _process_at(sock) != owner:
+            continue
+        session = _session_with(sock, profile_dir)
+        if owner or session:        # a daemon from before 0.28 can be anywhere, so it has to say itself that it is the one
+            return sock, session
+    return None, None
+
+
+def _session_with(sock: Path, profile_dir: Path) -> str | None:
+    """Which session of that daemon has this profile. After `start --profile` it isn't the one with the name
+    of the folder. None if the daemon doesn't say."""
+    if profile_dir.parent.resolve() != PROFILES_DIR.resolve():
+        return None
+    try:
+        rows = _client.call_on(sock, "session_list", timeout=3)["sessions"]
+    except (_client.DaemonError, _client.DaemonNotRunning, OSError):
+        return None
+    row = next((r for r in rows if r["name"] == profile_dir.name), {})
+    return row.get("in_use_by") or (row["name"] if row.get("running") or row.get("starting") else None)
 
 
 def resolve_display(environ: Mapping[str, str]) -> str | None:
@@ -323,7 +377,9 @@ def _spawn_login_daemon(env: dict[str, str], sock_path: Path,
 # ─── orchestrators ───────────────────────────────────────────────────────────
 
 def _base_runtime(base_env: Mapping[str, str]) -> str:
-    return base_env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    """Where the folders of the windows are. A shell that works in a window has the window's own folder."""
+    base = Path(base_env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    return str(base.parent if base.name.startswith("vblogin-") else base)
 
 
 def look_used(profile_dir: Path) -> None:
@@ -340,7 +396,10 @@ def run_login(name: str, *, url: str | None = None,
     dict. Raises NoDisplayError if there's no X display to render into."""
     base_env = os.environ if base_env is None else base_env
     validate_name(name, kind="session name")
-    rt = login_runtime_dir(_base_runtime(base_env), name)
+    base = _base_runtime(base_env)
+    if not os.path.isdir(base) and not re.fullmatch(r"/run/user/\d+/*", base):
+        raise _client.DaemonError(about_missing_folder(base))
+    rt = login_runtime_dir(base, name)
     sock = sock_for_runtime(rt)
     profile_dir = PROFILES_DIR / name
     look_used(profile_dir)
@@ -448,11 +507,13 @@ def _kill_singleton_owner(profile_dir: str | os.PathLike, *,
     return True
 
 
-def _started_by(profile_dir: Path, runtime_dir: Path) -> bool:
-    """Was the Chrome that has this profile open started by the daemon in `runtime_dir`?
-    It inherits that daemon's environment."""
+def _started_by(profile_dir: Path, runtime_dir: Path, daemon: tuple[int, int] | None) -> bool:
+    """Was the Chrome that has this profile open started by the daemon in `runtime_dir`? ``daemon``: its
+    process, if it still ran. Most browsers have that daemon's environment too."""
     try:
         pid = parse_singleton_pid(os.readlink(profile_dir / "SingletonLock"))
+        if daemon and owner_of(_cmdline(pid)) == daemon:
+            return True
         env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
     except OSError:
         return False
@@ -460,22 +521,16 @@ def _started_by(profile_dir: Path, runtime_dir: Path) -> bool:
 
 
 def from_this_daemon(pid: int) -> bool:
-    """Did this daemon start that Chrome? Its parents don't say so once the driver is dead, but it
-    inherits the daemon's environment as it is, and no two daemons share the two folders that decide
-    on the socket (daemon/paths.py)."""
+    """Did this daemon start that Chrome?"""
     try:
-        env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        owner = owner_of(_cmdline(pid))
     except OSError as exc:
         log.warning("whose the browser with pid %s is can't be read (%s), so it is left alone", pid, exc)
         return False
-    for name in ("XDG_RUNTIME_DIR", "HOME"):
-        theirs = next((v for v in env if v.startswith(f"{name}=".encode())), None)
-        mine = os.environ.get(name)
-        if theirs != (None if mine is None else os.fsencode(f"{name}={mine}")):
-            log.warning("another daemon, or somebody else, has the profile open (pid %s), so that browser is left "
-                        "alone", pid)
-            return False
-    return True
+    if owner == _process(os.getpid()):
+        return True
+    log.warning("another daemon, or somebody else, has the profile open (pid %s), so that browser is left alone", pid)
+    return False
 
 
 def close_login(name: str, *,
@@ -496,6 +551,7 @@ def close_login(name: str, *,
     rt = login_runtime_dir(_base_runtime(base_env), name)
     sock = sock_for_runtime(rt)
     closed = False
+    daemon = _process_at(sock)
     # 1. session_close awaits registry.close() — unlike `shutdown` it actually
     #    closes Chrome (bounded by the daemon's own teardown timeout).
     try:
@@ -515,7 +571,7 @@ def close_login(name: str, *,
     #    this window: the profile may be open in a running bot's session instead.
     profile = PROFILES_DIR / name
     out = {"session": name, "closed": closed, "runtime_dir": str(rt), "orphan_killed": False}
-    if _started_by(profile, rt):
+    if _started_by(profile, rt, daemon):
         out["orphan_killed"] = _kill_singleton_owner(profile)
     elif chrome_running(profile):
         out["note"] = (f"{name!r} is still open in another vb session, not in a window of "

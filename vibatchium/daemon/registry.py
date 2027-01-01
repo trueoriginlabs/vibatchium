@@ -1362,7 +1362,8 @@ class SessionRegistry:
         except Exception as exc:  # noqa: BLE001
             # Chrome's own words are a page long, and don't say who has it.
             from .. import login
-            if "ProcessSingleton" in str(exc) and (taken := login.who_has_open(profile_dir)):
+            if "ProcessSingleton" in str(exc) and (
+                    taken := await asyncio.to_thread(login.who_has_open, profile_dir)):
                 raise RuntimeError(taken) from exc
             # 0.8.0: a missing Chrome binary is the #1 onboarding failure. Try a
             # one-time auto-install, then retry the launch exactly once. Any

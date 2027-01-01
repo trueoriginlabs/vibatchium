@@ -11,7 +11,12 @@ import time
 import uuid
 from typing import Any
 
-from .daemon.paths import CACHE_DIR, LOCK_PATH, OLD_SOCK_PATH, SOCK_PATH, missing_runtime_dir
+from .daemon import paths as _paths
+from .daemon.paths import CACHE_DIR, LOCK_PATH, SOCK_PATH
+
+# A daemon of 0.27 that loads this file late, after an update, has the old `paths` in memory. So no name that
+# is newer than that may be imported from there, nor from any other module that a daemon has from its start.
+OLD_SOCK_PATH = getattr(_paths, "OLD_SOCK_PATH", None)
 
 
 class DaemonNotRunning(RuntimeError):
@@ -152,7 +157,7 @@ def spawn_daemon(wait: float = 5.0) -> None:
     calling process into the daemon. Safer when vibatchium is invoked from
     long-lived hosts (Claude Code, an MCP shell, a notebook).
     """
-    if missing := missing_runtime_dir():
+    if missing := _paths.missing_runtime_dir():
         from .login import about_missing_folder
         raise DaemonError(about_missing_folder(missing))
     env = dict(os.environ)

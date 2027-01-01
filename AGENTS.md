@@ -928,9 +928,9 @@ VIBATCHIUM_FILE_ROOTS=<a>:<b>   # daemon env: every caller path must resolve ins
 > Enable `VIBATCHIUM_DAEMON_IDLE_TIMEOUT` on dogfood/isolated daemons so a stray
 > one-shot daemon self-reaps; leave it off (default) for long-lived bot daemons.
 >
-> Without `XDG_RUNTIME_DIR`, as in cron, it is `/run/user/UID` if that is yours and
-> `HOME` is your own, so a job shares the daemon with everybody else: don't `vb shutdown`
-> in it. Otherwise it is `~/.cache`. If it names a folder that isn't there, such as that
+> Without `XDG_RUNTIME_DIR`, as in cron, it is `/run/user/UID` if `HOME` is your own and a
+> daemon runs there or you linger (`loginctl enable-linger`), so a job shares the daemon with
+> everybody else: don't `vb shutdown` in it. Otherwise it is `~/.cache`. If it names a folder that isn't there, such as that
 > of a closed `vb show` window, commands say so and start nothing.
 
 **MCP output limits.** `text`, `html`, `map`, `map_compact` and `explore` return at most 40,000 characters over MCP, with `truncated: true` and `total_chars`; pass `max_chars` for more. The CLI is uncapped.

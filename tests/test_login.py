@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from vibatchium import login
+from vibatchium.daemon.starting import Marked
 
 
 # ─── runtime dir / socket: must be a SIBLING of the shared daemon's default ───────
@@ -350,8 +351,8 @@ def a_process():
     """Starts a process that only waits, with the environment given."""
     started = []
 
-    def start(env):
-        started.append(subprocess.Popen([sys.executable, "-I", "-c", "print(1, flush=True); input()"], env=env,
+    def start(env, *args):
+        started.append(subprocess.Popen([sys.executable, "-I", "-c", "print(1, flush=True); input()", *args], env=env,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE))
         started[-1].stdout.readline()       # for a moment after the start, its environment reads as empty
         return started[-1].pid
@@ -363,20 +364,17 @@ def a_process():
         p.stdout.close()
 
 
-@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the environment is read from /proc")
-@pytest.mark.parametrize("mine", [None, "", "/run/a", "/run/a/"])
-def test_from_this_daemon_goes_by_the_folders_that_decide_on_the_socket(monkeypatch, a_process, mine):
-    monkeypatch.setenv("HOME", "/h")
-    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
-    if mine is not None:
-        monkeypatch.setenv("XDG_RUNTIME_DIR", mine)
-    env = dict(os.environ)
-    assert login.from_this_daemon(a_process(env)) is True
-    assert login.from_this_daemon(a_process({**env, "XDG_RUNTIME_DIR": "/run/b"})) is False
-    assert login.from_this_daemon(a_process({**env, "HOME": "/other"})) is False
-    if mine is not None:
-        del env["XDG_RUNTIME_DIR"]
-        assert login.from_this_daemon(a_process(env)) is False
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the command line is read from /proc")
+@pytest.mark.parametrize("between", [None, " "])
+def test_from_this_daemon_goes_by_the_number_of_the_launch(a_process, between):
+    """Some Chromes write their command line in one piece."""
+    mine = Marked("launch").arg
+    assert mine != Marked("launch").arg
+    pid, began, rest = mine.partition("=")[2].split("-")
+    for arg, ours in ((mine, True), (f"--vb-launch={pid}-{int(began) + 1}-{rest}", False),
+                      (f"--vb-launch=1{pid}-{began}-{rest}", False), (f"--vb-launch={rest}", False), ("--no-first-run", False)):
+        args = ["--a", arg, "--b"]
+        assert login.from_this_daemon(a_process({}, *([between.join(args)] if between else args))) is ours, arg
 
 
 def test_in_doubt_a_browser_is_left_alone(tmp_path, monkeypatch, caplog):

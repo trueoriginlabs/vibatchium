@@ -7,6 +7,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from tests.local_site import Site
 from vibatchium import client, login
 from vibatchium.client import DaemonError
 from vibatchium.daemon import paths
+from vibatchium.daemon.freeze import _starttime
 from vibatchium.sdk import IsolatedDaemon
 
 USERS = Path(f"/run/user/{os.getuid()}")
@@ -39,15 +41,46 @@ def test_without_the_setting_it_is_the_folder_of_the_user(monkeypatch, tmp_path,
     assert paths._cache_dir(named) == paths.HOME_CACHE_DIR
 
 
+@pytest.fixture
+def stays(monkeypatch, tmp_path):
+    """The user lingers."""
+    (tmp_path / pwd.getpwuid(os.getuid()).pw_name).touch()
+    monkeypatch.setattr(paths, "_LINGERING", tmp_path)
+    return tmp_path
+
+
 @pytest.mark.skipif(not USERS.is_dir(), reason="no folder of the user here")
-def test_the_folder_of_the_user_only_with_the_users_own_home(monkeypatch, tmp_path):
+@pytest.mark.parametrize("lingers, writable, runs, there", [
+    (True, True, False, True), (False, True, False, False), (True, False, False, False),
+    (False, True, True, True), (False, False, True, True)])
+def test_the_folder_of_the_user_only_if_a_daemon_runs_or_can_stay_there(monkeypatch, stays, lingers, writable, runs, there):
+    monkeypatch.setenv("HOME", REAL_HOME)
+    monkeypatch.setattr(paths, "_LINGERING", stays if lingers else stays / "nobody")
+    monkeypatch.setattr(paths.os, "access", lambda *a: writable)
+    monkeypatch.setattr(paths, "answers", lambda sock: runs and sock == USERS / "vibatchium/daemon.sock")
+    assert paths._users_runtime_dir() == (USERS if there else None)
+
+
+def test_who_answers(tmp_path):
+    sock = tmp_path / "s"
+    assert not paths.answers(sock) and not paths.answers(tmp_path / "no/such/s")
+    with socket.socket(socket.AF_UNIX) as s:
+        s.bind(str(sock))
+        assert not paths.answers(sock)
+        s.listen(0)
+        assert all(paths.answers(sock) for _ in range(3))       # nobody takes the calls: it is busy
+    assert not paths.answers(sock)
+
+
+@pytest.mark.skipif(not USERS.is_dir(), reason="no folder of the user here")
+def test_the_folder_of_the_user_only_with_the_users_own_home(monkeypatch, tmp_path, stays):
     monkeypatch.setenv("HOME", REAL_HOME)
     assert paths._users_runtime_dir() == USERS
     monkeypatch.setenv("HOME", str(tmp_path))       # another vb, with profiles of its own
     assert paths._users_runtime_dir() is None
 
 
-def test_the_folder_of_the_user_has_to_be_the_users(monkeypatch):
+def test_the_folder_of_the_user_has_to_be_the_users(monkeypatch, stays):
     monkeypatch.setenv("HOME", REAL_HOME)
     monkeypatch.setattr(paths.Path, "is_dir", lambda self: True)
     monkeypatch.setattr(paths.Path, "stat", lambda self, **_: os.stat_result((0o40700, 1, 1, 1, os.getuid() + 1, 0, 0, 0, 0, 0)))
@@ -86,6 +119,16 @@ def test_a_folder_that_goes_while_a_client_runs(monkeypatch, tmp_path):
     monkeypatch.setattr(client.subprocess, "Popen", lambda *a, **k: pytest.fail("started a daemon"))
     with pytest.raises(DaemonError, match="the window x is closed"):
         client.call("url")
+
+
+def test_a_shell_in_a_window_opens_others_beside_it(tmp_path):
+    """Its folder came back with the next window, and then other commands there started a second daemon."""
+    for shell in (tmp_path, tmp_path / "vblogin-x", tmp_path / "vblogin-x/"):
+        assert login._base_runtime({"XDG_RUNTIME_DIR": str(shell)}) == str(tmp_path)
+    gone = tmp_path / "gone"
+    with pytest.raises(DaemonError, match="there is no such folder"):
+        login.run_login("x", base_env={"XDG_RUNTIME_DIR": str(gone), "DISPLAY": ":0"})
+    assert not gone.exists()
 
 
 # ─── a daemon from before, in the old place ─────────────────────────────
@@ -186,7 +229,58 @@ def test_who_has_the_profile(site, tmp_path_factory, folder, says, headless):
             second.call("go", {"url": site.url + "/", "_session": "s"})
 
 
-def _open(monkeypatch, tmp_path, cmd=b"chrome\0--vb-launch=1\0", env=None):
+@pytest.mark.parametrize("binary", [None, "/usr/bin/google-chrome"])        # that one writes over its environment
+def test_two_daemons_with_the_same_settings(site, tmp_path_factory, monkeypatch, binary):
+    """Such as one from before a logout, in ~/.cache, and one from after the next login."""
+    if binary and not os.path.exists(binary):
+        pytest.skip(f"no {binary}")
+    home = tmp_path_factory.mktemp("h")
+    first = second = None
+    folder, more = home / "run", {"browser_binary": binary} if binary else {}
+    env = {**os.environ, "HOME": str(home), "XDG_RUNTIME_DIR": "/run/user/999999", "VIBATCHIUM_WARM": "off"}
+    try:
+        first = subprocess.Popen(client.DAEMON_CMD, env=env, start_new_session=True)
+        sock = home / ".cache/vibatchium/daemon.sock"
+        _until(lambda: paths.answers(sock))
+        client.call_on(sock, "start", {"profile": str(home / ".config/vibatchium/profiles/work"), **more}, session="other")
+        with IsolatedDaemon(home=home, runtime_dir=folder) as second:
+            with pytest.raises(DaemonError) as refused:
+                second.call("start", {"_session": "work", **more})
+            there = f"XDG_RUNTIME_DIR={home}/.cache vb"
+            assert f"`{there} --session other ...`" in str(refused.value) and "kill" not in str(refused.value)
+            assert f"`{there} session close other`" in str(refused.value)
+            out = vb("--session", "other", "url", HOME=str(home), XDG_RUNTIME_DIR=f"{home}/.cache")
+            assert out.returncode == 0, out.stderr
+            client.call_on(sock, "session_close", {"name": "other"})
+            second.call("start", {"_session": "work", **more})
+    finally:
+        if first:
+            first.kill()
+            first.wait()
+
+
+def _until(true, limit=20):
+    end = time.monotonic() + limit
+    while not true():
+        assert time.monotonic() < end
+        time.sleep(0.1)
+
+
+@pytest.mark.skipif(not os.path.exists("/usr/bin/google-chrome"), reason="no /usr/bin/google-chrome")
+def test_a_browser_that_hangs_is_ended_also_without_an_environment(tmp_path):
+    """This Chrome can write its command line over its environment, so that can't say whose it is."""
+    with IsolatedDaemon() as d:
+        d.call("start", {"_session": "s", "browser_binary": "/usr/bin/google-chrome"})
+        pid = login.parse_singleton_pid(os.readlink(d.home / ".config/vibatchium/profiles/s/SingletonLock"))
+        os.kill(pid, 19)
+        client.call_on(d._sock_path, "session_close", {"name": "s"}, timeout=90)
+        _until(lambda: not os.path.exists(f"/proc/{pid}"))
+
+
+ME = f"{os.getpid()}-{_starttime(os.getpid())}"
+
+
+def _open(monkeypatch, tmp_path, cmd=b"chrome\0--vb-launch=1234abcd\0", env=None):
     prof = tmp_path / "work"
     prof.mkdir()
     (prof / "SingletonLock").symlink_to(f"{socket.gethostname()}-{os.getpid()}")
@@ -202,6 +296,13 @@ def test_who_has_the_profile_else(monkeypatch, tmp_path):
             (tmp_path / str(len(list(tmp_path.iterdir())))).mkdir()
             return _open(m, max(tmp_path.iterdir()), **more)
     assert f"vb didn't start (pid {os.getpid()})" in who(cmd=b"chrome\0")
-    assert "without XDG_RUNTIME_DIR" in who(env={"HOME": "/h"})
-    assert "left behind" in who(env={k: os.environ[k] for k in ("HOME", "XDG_RUNTIME_DIR")})
+    for between in ("\0", " "):
+        assert "left behind" in who(cmd=f"chrome{between}--vb-launch={ME}-ab{between}".encode())
+        assert "left behind" in who(cmd=f"chrome{between}--vb-launch={os.getppid()}-1-ab{between}".encode())      # that one is over
+        text = who(cmd=f"chrome{between}--vb-launch={os.getppid()}-{_starttime(os.getppid())}-ab{between}".encode())
+        assert f"in another vb daemon (pid {os.getppid()})" in text and "kill" not in text
+    # One from before 0.28, whatever its environment is.
+    for env in ({}, {"HOME": "/h"}, {k: os.environ[k] for k in ("HOME", "XDG_RUNTIME_DIR")}):
+        text = who(env=env)
+        assert "isn't known" in text and "kill" not in text and "`vb daemon list`" in text
     assert login.who_has_open(tmp_path) is None

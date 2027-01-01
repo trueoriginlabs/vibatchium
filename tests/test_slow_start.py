@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from vibatchium.client import DaemonError
+from vibatchium.daemon.freeze import _cmdline_args
 from vibatchium.sdk import IsolatedDaemon
 
 from .local_site import WORDS, Site
@@ -376,7 +377,7 @@ def _browsers(rig, profile):
     folder, found = f"--user-data-dir={rig.daemon.home}/.config/vibatchium/profiles/{profile}", []
     for pid in filter(str.isdigit, os.listdir("/proc")):
         with contextlib.suppress(OSError):
-            args = open(f"/proc/{pid}/cmdline").read().split("\0")
+            args = _cmdline_args(open(f"/proc/{pid}/cmdline").read())
             if folder in args and not any(a.startswith("--type=") for a in args):
                 found.append(int(pid))
     return found

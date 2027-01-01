@@ -427,6 +427,17 @@ def test_find_renderers_skips_non_renderer_with_matching_profile(
     assert freeze._find_renderers(f"{base}/work") == [100]
 
 
+def test_find_renderers_of_a_daemon_that_is_process_1(monkeypatch, tmp_path):
+    """In a container. Nobody else's are found either: with another daemon there, process 1 isn't on the way up."""
+    _fake_proc(monkeypatch, tmp_path, {
+        1: ["vb"], 50: ["/opt/chrome"], 100: ["/opt/chrome", "--type=renderer", "--user-data-dir=/p/work"],
+    }, parents={1: 0, 50: 1, 100: 50})
+    monkeypatch.setattr(freeze.os, "getpid", lambda: 1)
+    assert freeze._find_renderers("/p/work") == [100]
+    monkeypatch.setattr(freeze.os, "getpid", lambda: 60)
+    assert freeze._find_renderers("/p/work") == []
+
+
 def test_find_renderers_unknown_profile_is_failsafe(monkeypatch, tmp_path):
     base = "/home/u/.config/vibatchium/profiles"
     _fake_proc(monkeypatch, tmp_path, {
