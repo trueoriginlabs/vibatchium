@@ -1,6 +1,8 @@
 """0.25.0: `type` and `press` reach the element that was named, or say what has the keyboard."""
 from __future__ import annotations
 
+import subprocess
+import sys
 import time
 
 import pytest
@@ -26,6 +28,9 @@ PAGES = {
     "/thief": f"""<title>thief</title><input id=amount value=100><iframe name=f src=/in></iframe>{WORDS}
 <script>amount.focus();amount.addEventListener('blur',()=>amount.focus())</script>""",
     "/in": "<input id=deep><input id=deep2>",
+    "/in-nested": """<div id=h></div><script>let at = document.querySelector('#h');
+for (const inner of ['<div></div>', '<div></div>', '<input>']) { const r = at.attachShadow({mode: 'open'}); r.innerHTML = inner; at = r.firstChild }
+</script>""",
     "/play": f"<title>play</title>{WORDS}<p id=o></p><script>addEventListener('keydown',e=>o.textContent+=e.key)</script>",
     "/late": "<title>late</title><input id=amount value=100>" + WORDS + """<script>amount.focus();
 setTimeout(()=>{const i=document.createElement('input');i.id='late';document.body.append(i)},1500)</script>""",
@@ -363,3 +368,28 @@ def test_two_matches_are_not_guessed(vb):
     vb("frame", name="f")
     assert "strict mode" in vb.error("type", target="input", text="7", timeout_ms=3000)
     vb("frame")
+
+
+@pytest.mark.parametrize("page, field, frame, index", [
+    ("/pay", "#name", None, []), ("/frames", "#deep2", "/in", []), ("/shadow", "#inopen", None, ["--index", "1"]),
+    ("/in-nested", "input", None, ["--index", "1"])])
+def test_text_goes_into_the_field_that_was_clicked(vb, page, field, frame, index):
+    """What the removed `vision-type` refers to: a click on a place in the picture, then `vb type :focus TEXT`."""
+    def cli(*args):
+        out = subprocess.run([sys.executable, "-P", "-m", "vibatchium.cli", *args], env=vb.env, capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, out.stderr
+    vb.go(page)
+    if frame:
+        cli("frame", "--url", frame)
+    x, y, w, h = vb("candidates", target=field)["candidates"][0]["bbox"]
+    if frame:
+        cli("frame", "--clear")
+    cli("mouse", "click", str(x + w / 2), str(y + h / 2))
+    if frame:
+        cli("frame", "--url", frame)
+    try:
+        cli("type", ":focus", "a whole text", *index)
+        assert vb("value", target=field)["value"] == "a whole text"
+    finally:
+        if frame:
+            cli("frame", "--clear")
