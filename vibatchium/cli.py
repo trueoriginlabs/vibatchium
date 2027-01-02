@@ -4228,8 +4228,9 @@ def mcp(caps, isolated, home, idle_timeout):
                    "(comma-separated, same names as `mcp --caps`). Without "
                    "this flag, any authenticated client can invoke every verb "
                    "including `eval` and file-writing verbs "
-                   "(local-code-equivalent access). Example: "
-                   "--caps=core,nav,input,vision")
+                   "(local-code-equivalent access), and so it is with `all` "
+                   "and `full`: unlike in `vb mcp`, they set no limit on "
+                   "files either. Example: --caps=core,nav,input,vision")
 def serve(host, port, insecure_no_auth, caps):
     """Run the FastAPI REST shim mirroring every daemon verb at POST /v1/<verb>.
 

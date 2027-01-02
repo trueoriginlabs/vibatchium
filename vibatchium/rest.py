@@ -71,17 +71,12 @@ def _allowed_verbs(caps: str | None) -> set[str] | None:
     """
     if not caps:
         return None  # unrestricted
-    from .caps import look_only
+    from .caps import look_only, resolve_caps
     from .mcp_server import _CAP_BUCKETS, _ALWAYS_EXPOSED
-    parts = {p.strip().lower() for p in caps.split(",") if p.strip()}
-    if "all" in parts:
+    # A list with nothing but commas allows nothing here. For `resolve_caps` it is no limit.
+    parts = resolve_caps(caps) if caps.replace(",", " ").split() else set()
+    if parts is None:
         return None
-    bad = parts - set(_CAP_BUCKETS.keys()) - GONE_BUCKETS
-    if bad:
-        raise ValueError(
-            f"unknown REST caps: {sorted(bad)}. "
-            f"Available: {sorted(_CAP_BUCKETS.keys())}"
-        )
     if look_only(parts):
         raise ValueError("`--caps read` alone is the look-only set, and that is for `vb mcp` only: "
                          "REST doesn't check its rules")
@@ -380,7 +375,7 @@ def serve(*, host: str = "127.0.0.1", port: int = 8000,
         print(f"  token file:   {TOKEN_PATH}", flush=True)
         if caps:
             print(f"  caps:         {caps}", flush=True)
-        else:
+        if _allowed_verbs(caps) is None:
             print("  caps:         (unrestricted — clients have local-code-equivalent access)", flush=True)
         print(flush=True)
     elif not require_auth:

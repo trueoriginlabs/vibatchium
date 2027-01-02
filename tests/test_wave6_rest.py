@@ -282,7 +282,7 @@ def test_caps_tools_endpoint_filters(client_caps_minimal):
 def test_caps_unknown_bucket_raises():
     """An unknown cap name at build time should be a clear error."""
     import pytest as _pt
-    with _pt.raises(ValueError, match="unknown REST caps"):
+    with _pt.raises(ValueError, match="unknown capability bucket.*bogus_bucket"):
         build_app(require_auth=True, token="x", caps="bogus_bucket")
 
 
@@ -291,6 +291,32 @@ def test_caps_all_is_unrestricted():
     from vibatchium.rest import _allowed_verbs
     assert _allowed_verbs("all") is None
     assert _allowed_verbs("all,core") is None
+
+
+def test_caps_takes_the_names_that_mcp_takes():
+    from vibatchium.caps import ALWAYS_EXPOSED, CAP_BUCKETS, LEAN_CAPS, MIN_VERBS
+    from vibatchium.rest import _allowed_verbs
+    lean = _allowed_verbs(LEAN_CAPS)
+    assert _allowed_verbs("lean") == lean and "eval" in lean and "har_start" not in lean
+    assert _allowed_verbs(" Lean,search") == lean | CAP_BUCKETS["search"]
+    assert _allowed_verbs("full") is _allowed_verbs("full,core") is _allowed_verbs("") is _allowed_verbs(None) is None
+    assert _allowed_verbs("min") == MIN_VERBS | ALWAYS_EXPOSED
+    assert _allowed_verbs("core,") == _allowed_verbs("core") == CAP_BUCKETS["core"] | ALWAYS_EXPOSED
+    for nothing in (",", " ", " , ", "secrets,goals"):          # the last two are groups that are gone
+        assert _allowed_verbs(nothing) == ALWAYS_EXPOSED
+    with pytest.raises(ValueError, match="look-only"):
+        _allowed_verbs("read,")
+
+
+@pytest.mark.parametrize("caps, unrestricted", [(None, True), ("all", True), ("full", True), ("lean", False), (",", False)])
+def test_the_banner_says_if_there_is_no_limit(monkeypatch, capsys, caps, unrestricted):
+    import uvicorn
+
+    from vibatchium import rest
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+    monkeypatch.setattr(rest, "get_or_create_token", lambda: "x")
+    rest.serve(caps=caps)
+    assert ("local-code-equivalent" in capsys.readouterr().out) == unrestricted
 
 
 def test_caps_stream_requires_vision(client_caps_minimal, local_server):
