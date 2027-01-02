@@ -4,7 +4,10 @@ All notable changes to vibatchium are documented here. Versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0,
 minor bumps may include breaking changes; we'll always call them out here.
 
-## [Unreleased]
+## [0.28.0] — 2027-01-02
+
+The commands that 0.27.0 announced are gone, and 72 tools are on by default instead of 86. `extract` keeps cards and
+questions that are in buttons. Jobs without `XDG_RUNTIME_DIR` use the daemon that runs already. No security fixes.
 
 **What may change for your scripts**
 
