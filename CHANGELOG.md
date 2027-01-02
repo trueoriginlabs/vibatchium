@@ -6,6 +6,15 @@ minor bumps may include breaking changes; we'll always call them out here.
 
 ## [Unreleased]
 
+**What may change for your scripts**
+
+- **Jobs without `XDG_RUNTIME_DIR`**, such as most cron jobs, can share the daemon with everybody else now, with its
+  sessions. `vb shutdown` in such a job ends it for everybody, and the settings of the daemon are those of whoever started
+  it first. When that is so: "which running copy of vb a command uses", below.
+- **After the update, restart the programs that were started before it and use vb**: MCP servers, `vb serve`, bots. Until
+  then, one without `XDG_RUNTIME_DIR` has a daemon of its own in `~/.cache/vibatchium`, as before. New commands without the
+  setting go to that one while it lives, also in the middle of a job.
+
 ### removed: commands that 0.27.0 announced
 
 The old commands answer with one line that says what to use instead, and do nothing.
@@ -82,8 +91,8 @@ The old commands answer with one line that says what to use instead, and do noth
     from before, or one that a job started while you weren't logged in.
   - Limit: if you then log in and start one, there are two until the one of the job ends.
   - A program that runs on while you log in or out, such as an MCP server, looks again where the daemon is.
-  - This may change your jobs: they share the daemon with its sessions now. `vb shutdown` in a job ends it for
-    everybody, and the settings of the daemon are those of whoever started it first.
+  - A daemon that is started directly, as by a service with `python -m vibatchium.daemon.server`, is in `~/.cache` as
+    before, unless `XDG_RUNTIME_DIR` is set for it.
 - **If `XDG_RUNTIME_DIR` names a folder that isn't there**, such as that of a `vb show` window that is closed, commands
   say so and start nothing. They used to start a second daemon without a word. Only for `/run/user/UID` itself it is as
   before, because that is missing after `su`, in WSL and in containers. `vb show` in the shell of a window opens the next
@@ -100,7 +109,8 @@ The old commands answer with one line that says what to use instead, and do noth
   pages of browsers that it started itself.
 - If a browser doesn't close when its session does, vb ends it. It took whichever browser had the profile open, so it
   could end that of a second daemon. Now it ends only one that it started itself. If it can't tell, it leaves the browser
-  alone and writes its process number to the log.
+  alone and writes its process number to the log. On a Mac it can never tell, so there a browser that doesn't close with
+  its session is left running.
 
 ## [0.27.0] — 2026-12-31
 

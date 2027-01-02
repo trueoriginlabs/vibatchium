@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import socket
+import sys
 from pathlib import Path
 
 # ─── name validation (Wave 7.5b — path-traversal hardening) ──────────────
@@ -138,9 +139,12 @@ def _users_runtime_dir() -> Path | None:
 
 
 def _cache_dir(named: str | None) -> Path:
-    """Where the daemon's socket is. ``named``: XDG_RUNTIME_DIR."""
+    """Where the daemon's socket is. ``named``: XDG_RUNTIME_DIR.
+
+    The daemon itself doesn't choose. Whoever starts one for /run/user/UID names that, and a program from before
+    0.28 that still runs, and starts a daemon from the new files, waits for it in ~/.cache."""
     if not named:
-        base = _users_runtime_dir()
+        base = None if "vibatchium.daemon.server" in sys.orig_argv else _users_runtime_dir()
         return base / "vibatchium" if base else HOME_CACHE_DIR
     if not Path(named).is_dir() and re.fullmatch(r"/run/user/\d+/*", named):
         return HOME_CACHE_DIR       # after `su`, in WSL and in containers

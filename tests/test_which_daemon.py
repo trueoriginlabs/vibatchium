@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from tests.local_site import Site
+from tests.test_update_under_a_daemon import older, update
 from vibatchium import client, login
 from vibatchium.client import DaemonError
 from vibatchium.daemon import paths
@@ -363,9 +364,14 @@ class Box:
 
     def daemon(self, **env):
         self.daemons.append(d := subprocess.Popen(client.DAEMON_CMD, env={**self.env, **env}, start_new_session=True))
-        sock = self.new if self.user.exists() else self.old
+        sock = self.new if "XDG_RUNTIME_DIR" in env else self.old
         _until(lambda: paths.answers(sock))
         return d.pid
+
+    def lingers(self):
+        self.user.mkdir(mode=0o700, exist_ok=True)
+        (self.home / "linger").mkdir()
+        (self.home / "linger" / pwd.getpwuid(os.getuid()).pw_name).touch()
 
     def logout(self):
         self.end(self.new)
@@ -438,9 +444,7 @@ def test_a_folder_that_is_named_and_goes_is_still_missed(box):
 
 def test_who_lingers_gets_the_daemon_for_everybody(box):
     ask = box.program()
-    box.user.mkdir(mode=0o700)
-    (box.home / "linger").mkdir()
-    (box.home / "linger" / pwd.getpwuid(os.getuid()).pw_name).touch()
+    box.lingers()
     pid = ask("status").get("pid")
     assert pid and box.vb("--json", "status", XDG_RUNTIME_DIR=str(box.user)).stdout.count(f'"pid": {pid}') == 1
     assert b"XDG_RUNTIME_DIR=" + os.fsencode(box.user) in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
@@ -460,22 +464,42 @@ def test_a_job_stays_with_its_session(box):
     assert ask("status")["pid"] == int((box.new.parent / "daemon.pid").read_text())
 
 
+@pytest.mark.parametrize("users", ["login", "lingers"])
+def test_a_daemon_that_is_started_directly_is_in_the_home_folder(box, users):
+    """It doesn't choose: whoever starts it waits for it, and a program from before 0.28 does that in ~/.cache."""
+    getattr(box, users)()
+    pid = box.daemon()
+    assert int((box.old.parent / "daemon.pid").read_text()) == pid
+    assert paths.answers(box.new) == (users == "login")
+
+
+@pytest.mark.parametrize("users", ["login", "lingers"])
+def test_a_program_from_before_the_update_gets_its_daemon(box, users):
+    """It has the client of 0.27.0 in its memory, and starts the daemon from the new files."""
+    (box.home / "lib").mkdir()
+    older(box.home / "lib")
+    ask = box.program(PYTHONPATH=os.pathsep.join([str(box.home / "site"), str(box.home / "lib")]))
+    update(box.home / "lib")
+    getattr(box, users)()
+    said = ask("status")
+    assert "error" not in said, said
+    assert said["pid"] == int((box.old.parent / "daemon.pid").read_text())
+    assert f'"pid": {said["pid"]}' in box.vb("--json", "status").stdout       # new commands go to that one
+
+
 def test_a_profile_that_a_service_has_open(box):
     """Its daemon was started without the setting, and it has the browser from before the first command."""
-    box.login()
-    box.end(box.new)
-    (box.home / "linger").mkdir()
-    (box.home / "linger" / pwd.getpwuid(os.getuid()).pw_name).touch()
+    box.lingers()
     box.daemon(VIBATCHIUM_WARM="opportunistic")
-    client.call_on(box.new, "session_new", {"name": "shop"})
+    client.call_on(box.old, "session_new", {"name": "shop"})
     _until(lambda: login.chrome_running(box.home / ".config/vibatchium/profiles/shop"))
     (box.home / "mine").mkdir()
     private = {"XDG_RUNTIME_DIR": str(box.home / "mine")}
     try:
         text = box.vb("--session", "shop", "start", **private).stderr
-        there = f"XDG_RUNTIME_DIR={box.user} vb"
+        there = f"XDG_RUNTIME_DIR={box.home}/.cache vb"
         assert f"`{there} --session shop ...`" in text and f"`{there} session close shop`" in text, text
-        assert box.vb("session", "close", "shop", XDG_RUNTIME_DIR=str(box.user)).returncode == 0
+        assert box.vb("session", "close", "shop", XDG_RUNTIME_DIR=f"{box.home}/.cache").returncode == 0
         out = box.vb("--session", "shop", "start", **private)
         assert out.returncode == 0, out.stderr
     finally:

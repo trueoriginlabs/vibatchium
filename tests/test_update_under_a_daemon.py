@@ -19,6 +19,19 @@ REPO = Path(__file__).resolve().parent.parent
 OLD = "723dcc7"        # 0.27.0. By its number: a clone without tags has it too
 
 
+def older(folder: Path) -> None:
+    """The files of 0.27.0."""
+    old = subprocess.run(["git", "-C", str(REPO), "archive", OLD, "vibatchium"], capture_output=True)
+    if old.returncode:
+        pytest.skip("this clone goes back less far than 0.27.0")
+    tarfile.open(fileobj=io.BytesIO(old.stdout)).extractall(folder, filter="data")
+
+
+def update(folder: Path) -> None:
+    shutil.rmtree(folder / "vibatchium")
+    shutil.copytree(REPO / "vibatchium", folder / "vibatchium", ignore=shutil.ignore_patterns("__pycache__"))
+
+
 def test_late_loaded_files_do_without_the_names_that_are_new():
     """Those that `paths` and `gone` have got since 0.27."""
     subprocess.run([sys.executable, "-c", """
@@ -44,16 +57,12 @@ def _has(process: Path, word: bytes) -> bool:
 
 @pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the browsers are counted in /proc")
 def test_an_older_daemon_goes_on_with_the_new_files_under_it(tmp_path):
-    old = subprocess.run(["git", "-C", str(REPO), "archive", OLD, "vibatchium"], capture_output=True)
-    if old.returncode:
-        pytest.skip("this clone goes back less far than 0.27.0")
-    tarfile.open(fileobj=io.BytesIO(old.stdout)).extractall(tmp_path, filter="data")
+    older(tmp_path)
     site = Site({"/": "<title>t</title><p>hello page</p>"})
     try:
         with IsolatedDaemon(extra_env={"PYTHONPATH": str(tmp_path), "VIBATCHIUM_PLUGINS": "0"}) as vb:
             assert vb.call("status")["version"] == "0.27.0"
-            shutil.rmtree(tmp_path / "vibatchium")
-            shutil.copytree(REPO / "vibatchium", tmp_path / "vibatchium", ignore=shutil.ignore_patterns("__pycache__"))
+            update(tmp_path)
             vb.call("session_new", {"name": "s"})
             vb.call("start", {"_session": "s"})
             vb.call("go", {"url": site.url + "/", "_session": "s"})
