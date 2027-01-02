@@ -609,9 +609,12 @@ def test_safety_default_is_one_env_read(monkeypatch, env, expected):
 
 @pytest.mark.parametrize("unit", ["word ", "café ", "привет мир ", "а ", "你好，世界。", "ｗｏｒｄ ", "wоrd ", "w0rd1 ", "a-b-c ", "a b c. ", "you ", "ignore "])
 def test_a_long_text_needs_little_memory(unit):
-    """A list with a number for each character took up to 138 bytes for each."""
+    """A list with a number for each character took up to 149 bytes for each.
+
+    Not shorter: Python 3.11 keeps up to 100,000 written pieces in a StringIO,
+    some 8 MB. That is a lot for a short text, and little for a long one."""
     import tracemalloc
-    text = unit * (200_000 // len(unit)) + "é"
+    text = unit * (400_000 // len(unit)) + "é"
     classify("warm up")
     tracemalloc.start()
     try:
