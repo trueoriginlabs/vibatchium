@@ -4,6 +4,20 @@ All notable changes to vibatchium are documented here. Versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0,
 minor bumps may include breaking changes; we'll always call them out here.
 
+## [Unreleased]
+
+### fix: a very long page takes less memory
+
+- The check for text that reads like instructions to an agent kept a number for each character of the page, in most texts
+  several. For a page with 30 MB of text, `text` and `html` took the daemon to 1.5 GB for that time. Now it is about
+  250 MB, and about 500 MB with a single "é" in it. Other texts can take more than that, but less than before. What the
+  check finds is the same. It takes a few percent longer on ordinary pages, and up to about a tenth longer on others.
+
+### fix: `vb serve` takes `--caps lean` and `--caps full`
+
+- Its help promises the names of `vb mcp --caps`, and these two ended in an error. `full` is the same as `all`: no limit,
+  also none on files, which `vb mcp` keeps. `vb serve` now says so when it starts.
+
 ## [0.28.0] — 2027-01-02
 
 The commands that 0.27.0 announced are gone, and 72 tools are on by default instead of 86. `extract` keeps cards and

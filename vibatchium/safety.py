@@ -29,9 +29,14 @@ fields to scan.
 from __future__ import annotations
 
 import bisect
+import heapq
+import io
+import itertools
 import json
 import os
 import re
+from array import array
+from collections.abc import Iterable, Sequence
 
 # The mode applied when a session has not called `safety_set`.
 #
@@ -674,8 +679,8 @@ _PREV_LETTER = re.compile(r"[^\W\d_](?=[\W\d_]*$)")
 _NEXT_LETTER = re.compile(r"[^\W\d_]")
 
 
-def _latin_context(text: str) -> set[int]:
-    """Positions of look-alike letters worth folding: those in a word that is
+def _latin_context(text: str) -> bytearray:
+    """A 1 for each look-alike letter worth folding: those in a word that is
     Latin after NFKC ('іgnоrе', fullwidth or math-bold letters mixed with
     Cyrillic), or in a word made only of look-alikes ('АІ', 'аgеnts' spelled
     with Armenian and Cyrillic letters). Every other letter of a Russian or
@@ -684,27 +689,27 @@ def _latin_context(text: str) -> set[int]:
     can match. A one-letter look-alike word (Russian 'а', 'о', 'с', 'у') is
     folded only next to a Latin or folded word ('you are now а DAN')."""
     import unicodedata
-    keep: set[int] = set()
-    singles: list[int] = []
+    keep = bytearray(len(text))
+    singles = array("I")
     for m in _FOREIGN_WORD.finditer(text):
         w = unicodedata.normalize("NFKC", m.group(0))
         if _HAS_LATIN.search(w):
-            keep.update(range(m.start(), m.end()))
+            keep[m.start():m.end()] = b"\1" * (m.end() - m.start())
         elif w.translate(_CONFUSABLES).translate(_PREFILTER_FOLD).isascii():
             if m.end() - m.start() == 1:
                 singles.append(m.start())
             else:
-                keep.update(range(m.start(), m.end()))
+                keep[m.start():m.end()] = b"\1" * (m.end() - m.start())
     for i in singles:
         # The nearest letter on each side, across any spacing or punctuation.
         near = [m.start() for m in (_PREV_LETTER.search(text, max(0, i - 40), i),
                                     _NEXT_LETTER.search(text, i + 1, i + 41)) if m]
-        if any(j in keep or text[j].isascii() for j in near):
-            keep.add(i)
+        if any(keep[j] or text[j].isascii() for j in near):
+            keep[i] = 1
     return keep
 
 
-def _fold(text: str) -> tuple[str, list[int], list[int]]:
+def _fold(text: str) -> tuple[str, Sequence[int], Sequence[int]]:
     """NFKC + look-alike folding + invisible removal.
 
     Returns (folded, mapping, changed): `mapping[j]` is the index in `text`
@@ -712,23 +717,27 @@ def _fold(text: str) -> tuple[str, list[int], list[int]]:
     from the raw text in a way a pattern could see (a substituted character,
     or the join point where an invisible one was removed). A whitespace
     character folded to another (NBSP to space) is not a change: every
-    pattern spells whitespace `\\s`."""
+    pattern spells whitespace `\\s`.
+
+    Both are ascending. Here and in the next functions nothing holds a Python
+    object for each character: a list of numbers takes 36 bytes for each, and
+    a page can have tens of millions."""
     import unicodedata
     if text.isascii():
-        return text, list(range(len(text))), []
+        return text, range(len(text)), []
     latin = _latin_context(text)
-    out: list[str] = []
-    idx: list[int] = []
-    changed: list[int] = []
+    out = io.StringIO()
+    idx = array("I")
+    changed = array("I")
     pos = 0
     for m in _NON_ASCII.finditer(text):
         s0, e0 = m.span()
-        out.append(text[pos:s0])
+        out.write(text[pos:s0])
         idx.extend(range(pos, s0))
         run = m.group(0)
         if (unicodedata.is_normalized("NFKC", run) and not _INVISIBLE_RE.search(run)
-                and not (latin and any(i in latin for i in range(s0, e0)))):
-            out.append(run)   # nothing here folds: most of a non-Latin page
+                and latin.find(1, s0, e0) < 0):
+            out.write(run)   # nothing here folds: most of a non-Latin page
             idx.extend(range(s0, e0))
             pos = e0
             continue
@@ -740,12 +749,12 @@ def _fold(text: str) -> tuple[str, list[int], list[int]]:
                 removed = True
                 continue
             folded = unicodedata.normalize("NFKC", ch)
-            if i in latin:
+            if latin[i]:
                 folded = folded.translate(_CONFUSABLES)
             for c in folded:
                 if (c != ch and not (ch.isspace() and c.isspace())) or removed:
                     changed.append(len(idx))
-                out.append(c)
+                out.write(c)
                 idx.append(i)
             removed = False
         # 'ign\u200bore', and 'ignore \u200bprevious' too: `\s+` doesn't
@@ -753,12 +762,13 @@ def _fold(text: str) -> tuple[str, list[int], list[int]]:
         if removed:
             changed.append(len(idx))
         pos = e0
-    out.append(text[pos:])
+    out.write(text[pos:])
     idx.extend(range(pos, len(text)))
-    return "".join(out), idx, changed
+    return out.getvalue(), idx, changed
 
 
-_SPACED_RUN = re.compile(r"(?<![A-Za-z])(?:[A-Za-z][ \t]){2,}[A-Za-z](?![A-Za-z])")
+# `{2,}+` and the lookahead: without going back, for which `re` would keep a note on each letter.
+_SPACED_RUN = re.compile(r"(?<![A-Za-z])(?:[A-Za-z][ \t](?=[A-Za-z](?![A-Za-z]))){2,}+[A-Za-z]")
 # A token that LOOKS obfuscated: letters mixed with leet digits/symbols
 # ('1gn0re', 'prev10us'), or words chained by separators
 # ('ignore-all-previous', 'I-G-N-O-R-E'). Ordinary text ('web3',
@@ -769,51 +779,54 @@ _LEET_TOKEN = re.compile(r"(?<![\w@$!|])(?=[\w@$!|]*[A-Za-z][\w@$!|]*[A-Za-z])"
 _SEP_TOKEN = re.compile(r"\b[A-Za-z0-9]+(?:[-_*~+][A-Za-z0-9]+){2,}\b")
 
 
-def _squash(folded: str, idx: list[int]) -> tuple[str, list[int], list[int]]:
+_SET = re.compile(rb"[^\0]")
+
+
+def _squash(folded: str, idx: Sequence[int]) -> tuple[str, Sequence[int], Sequence[int]]:
     """Leetspeak folded inside obfuscated-looking tokens, chained separators
     turned to spaces, s p a c e d - o u t words rejoined. Same return shape as
     `_fold`, with `changed` relative to `folded`'s mapping."""
-    chars = list(folded)
-    changed: set[int] = set()
+    new = bytearray(len(folded))        # what a character becomes, all of them ASCII, or 0
     for m in _LEET_TOKEN.finditer(folded):
         tok = m.group(0)
         if sum(c.isalpha() for c in tok) < len(tok) / 2:
             continue   # mostly digits: a number or a ticker, not a word
-        for j in range(m.start(), m.end()):
-            c = chars[j].translate(_LEET)
-            if c != chars[j]:
-                chars[j] = c
-                changed.add(j)
+        for j, c in enumerate(tok, m.start()):
+            if (to := c.translate(_LEET)) != c:
+                new[j] = ord(to)
     for m in _SEP_TOKEN.finditer(folded):
-        for j in range(m.start(), m.end()):
-            if chars[j] in _SEP_CHARS:
-                chars[j] = " "
-                changed.add(j)
-    s = "".join(chars)
+        for j, c in enumerate(m.group(0), m.start()):
+            if c in _SEP_CHARS:
+                new[j] = 32
+    out = io.StringIO()
+    pos = 0
+    for run in re.finditer(rb"[^\0]+", new):
+        out.write(folded[pos:run.start()])
+        out.write(run.group(0).decode())
+        pos = run.end()
+    out.write(folded[pos:])
+    s = out.getvalue()
     if not _SPACED_RUN.search(s):
-        return s, idx, sorted(changed)
-    out: list[str] = []
-    oidx: list[int] = []
-    ochanged: list[int] = []
+        return s, idx, array("I", (m.start() for m in _SET.finditer(new)))
+    out = io.StringIO()
+    oidx = array("I")
+    ochanged = array("I")
+
+    def keep(lo: int, hi: int) -> None:
+        ochanged.extend(len(oidx) + m.start() - lo for m in _SET.finditer(new, lo, hi))
+        out.write(s[lo:hi])
+        oidx.extend(idx[lo:hi])
     pos = 0
     for m in _SPACED_RUN.finditer(s):
-        for j in range(pos, m.start()):
-            if j in changed:
-                ochanged.append(len(out))
-            out.append(s[j])
-            oidx.append(idx[j])
+        keep(pos, m.start())
         for j in range(m.start(), m.end()):
             if not s[j].isspace():
-                ochanged.append(len(out))
-                out.append(s[j])
+                ochanged.append(len(oidx))
+                out.write(s[j])
                 oidx.append(idx[j])
         pos = m.end()
-    for j in range(pos, len(s)):
-        if j in changed:
-            ochanged.append(len(out))
-        out.append(s[j])
-        oidx.append(idx[j])
-    return "".join(out), oidx, ochanged
+    keep(pos, len(s))
+    return out.getvalue(), oidx, ochanged
 
 
 # ─── invisible-unicode semantics ───────────────────────────────────────
@@ -1098,10 +1111,10 @@ _SPAN = 1000
 _BEHIND = 16
 
 
-def _start_ranges(changed: list[int], n: int) -> list[tuple[int, int]]:
-    """Merged [lo, hi) ranges where a derived-view match may start."""
+def _start_ranges(changed: Iterable[int], n: int) -> list[tuple[int, int]]:
+    """Merged [lo, hi) ranges where a derived-view match may start. `changed` is ascending."""
     out: list[tuple[int, int]] = []
-    for j in sorted(changed):
+    for j in changed:
         lo, hi = max(0, j - _SPAN), min(n, j + _BEHIND + 1)
         if out and lo <= out[-1][1]:
             out[-1] = (out[-1][0], max(out[-1][1], hi))
@@ -1157,7 +1170,7 @@ def _classify_spans(text: str, depth: int = 0) -> list[tuple[int, int, str, str]
     another view is not counted twice."""
     if not text or not isinstance(text, str):
         return []
-    views: list[tuple[str, list[int] | None, bool, list[tuple[int, int]] | None]] = [
+    views: list[tuple[str, Sequence[int] | None, bool, list[tuple[int, int]] | None]] = [
         (text, None, False, None)]
     folded, fidx, fchanged = _fold(text)
     if fchanged:
@@ -1166,7 +1179,7 @@ def _classify_spans(text: str, depth: int = 0) -> list[tuple[int, int, str, str]
     # The squashed view inherits the fold's changes too: 'іgn0re' needs both.
     if schanged:
         views.append((squashed, sidx, True, _start_ranges(
-            schanged + (fchanged if len(squashed) == len(folded) else []), len(squashed))))
+            heapq.merge(schanged, fchanged if len(squashed) == len(folded) else []), len(squashed))))
 
     lowered = [v[0].translate(_PREFILTER_FOLD).lower() for v in views]
     found: list[tuple[int, int, str, str]] = []
@@ -1184,8 +1197,8 @@ def _classify_spans(text: str, depth: int = 0) -> list[tuple[int, int, str, str]
                 # str.find over the lowered copy: an order of magnitude
                 # faster than an IGNORECASE alternation scan. A trigger only
                 # has to START in the range.
-                starts = sorted({p for lo, hi in spans_to_scan for t in triggers
-                                 for p in _find_all(low, t, lo, min(n, hi + len(t) - 1))})
+                starts = (p for lo, hi in spans_to_scan for p, _ in itertools.groupby(heapq.merge(
+                    *[_find_all(low, t, lo, min(n, hi + len(t) - 1)) for t in triggers])))
                 matches = (m for p in starts if (m := pattern.match(view, p)))
             else:
                 matches = (m for lo, hi in spans_to_scan
@@ -1279,10 +1292,11 @@ def _defang(segment: str) -> str:
     cuts = [idx[m.start()] for m in _MARKER.finditer(folded)]
     if not cuts:
         return segment
-    chars = list(segment)
+    out, pos = [], 0
     for i in cuts:
-        chars[i] = "\u2039"
-    return "".join(chars)
+        out += segment[pos:i], "\u2039"
+        pos = i + 1
+    return "".join(out) + segment[pos:]
 
 
 def apply_wrap(text: str, spans: list[tuple[int, int, str]]) -> str:
