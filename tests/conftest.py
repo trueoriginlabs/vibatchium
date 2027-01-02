@@ -154,4 +154,11 @@ def _reset_between_tests():
     because that is one more page in the tab's history; each test re-navigates
     to its own fixture and the only cross-test state is page url, which the
     next `go` overrides."""
+    kept = {k: os.environ.get(k) for k in ("VIBATCHIUM_SESSION", "VIBATCHIUM_LEASE")}
     yield
+    # `vb --session s ...` sets these for its own process. With CliRunner that is this one, and every
+    # test after it would work in session `s`.
+    for k, v in kept.items():
+        os.environ.pop(k, None)
+        if v is not None:
+            os.environ[k] = v
